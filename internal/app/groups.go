@@ -89,10 +89,14 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		return nil, err
 	}
 	day := today()
+	needsPasswordSetup := false
 	for _, user := range records {
 		email := ""
 		if user.Email != nil {
 			email = *user.Email
+		}
+		if user.ID == u.ID {
+			needsPasswordSetup = email != "" && user.Password == "" && !user.PasswordSetupSeen
 		}
 		view := userView{
 			ID:              user.ID,
@@ -200,13 +204,14 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		settings.URL = ""
 	}
 	return object{
-		"uid":           u.ID,
-		"admin":         u.Admin,
-		"users":         users,
-		"orgs":          orgViews,
-		"events":        eventViews,
-		"public_places": publicPlaces,
-		"ai":            settings,
+		"uid":                  u.ID,
+		"admin":                u.Admin,
+		"needs_password_setup": needsPasswordSetup,
+		"users":                users,
+		"orgs":                 orgViews,
+		"events":               eventViews,
+		"public_places":        publicPlaces,
+		"ai":                   settings,
 	}, nil
 }
 

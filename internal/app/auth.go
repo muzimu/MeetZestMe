@@ -304,6 +304,53 @@ func (a *app) password(r *http.Request, u actor) (any, error) {
 	return true, err
 }
 
+func (a *app) setupPassword(r *http.Request, u actor) (any, error) {
+	var in struct{ Password string }
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if !validPassword(in.Password) {
+		return nil, bad("密码需为 8–72 字节")
+	}
+	var user User
+	if err := a.db.First(&user, u.ID).Error; err != nil {
+		return nil, err
+	}
+	if user.Password != "" {
+		return nil, bad("账号已设置密码，请通过修改密码流程更新")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	err = a.transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&User{}).Where("id = ? AND password = ''", u.ID).Updates(map[string]any{
+			"password":            string(hash),
+			"password_setup_seen": true,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return bad("账号已设置密码，请通过修改密码流程更新")
+		}
+		return tx.Where("uid = ? AND token <> ?", u.ID, digest(bearer(r))).Delete(&Session{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return true, nil
+}
+
+func (a *app) dismissPasswordSetup(r *http.Request, u actor) (any, error) {
+	var in struct{}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	err := a.db.Model(&User{}).Where("id = ? AND password = ''", u.ID).Update("password_setup_seen", true).Error
+	return true, err
+}
+
 var usernameRE = regexp.MustCompile(`^[a-zA-Z0-9_\p{Han}.-]{2,32}$`)
 
 func (a *app) createUser(r *http.Request, _ actor) (any, error) {

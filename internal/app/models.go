@@ -30,17 +30,18 @@ const (
 )
 
 type User struct {
-	ID              int     `gorm:"primaryKey"`
-	Username        string  `gorm:"size:64;not null;uniqueIndex"`
-	Email           *string `gorm:"size:128;uniqueIndex"`
-	Password        string  `gorm:"type:text;not null;default:''"`
-	Name            string  `gorm:"type:text;not null"`
-	Avatar          string  `gorm:"type:text;not null;default:''"`
-	Places          string  `gorm:"type:text;not null;default:'[]'"`
-	PlaceVisibility string  `gorm:"size:16;not null;default:'activity'"`
-	OrgInviteMode   string  `gorm:"size:16;not null;default:'direct'"`
-	Quota           int     `gorm:"not null;default:3"`
-	Caps            string  `gorm:"type:text;not null;default:'{}'"`
+	ID                int     `gorm:"primaryKey"`
+	Username          string  `gorm:"size:64;not null;uniqueIndex"`
+	Email             *string `gorm:"size:128;uniqueIndex"`
+	Password          string  `gorm:"type:text;not null;default:''"`
+	PasswordSetupSeen bool    `gorm:"not null;default:false"`
+	Name              string  `gorm:"type:text;not null"`
+	Avatar            string  `gorm:"type:text;not null;default:''"`
+	Places            string  `gorm:"type:text;not null;default:'[]'"`
+	PlaceVisibility   string  `gorm:"size:16;not null;default:'activity'"`
+	OrgInviteMode     string  `gorm:"size:16;not null;default:'direct'"`
+	Quota             int     `gorm:"not null;default:3"`
+	Caps              string  `gorm:"type:text;not null;default:'{}'"`
 }
 
 func parsePlaceVisibility(value string) (string, bool) {

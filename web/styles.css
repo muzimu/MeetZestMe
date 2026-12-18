@@ -786,6 +786,43 @@ textarea {
   font-weight: 600;
   padding: 0 2px;
 }
+.password-setup-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--paper);
+}
+.password-setup-copy > span {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 11px;
+  background: var(--coral-soft);
+  color: var(--coral-dark);
+}
+.password-setup-copy b {
+  display: block;
+  font-size: 14.5px;
+}
+.password-setup-copy p {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.password-setup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 18px;
+}
+.password-setup-form .modal-actions {
+  margin-top: 2px;
+}
 .auth-foot {
   margin-top: auto;
   padding-top: 36px;

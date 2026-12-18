@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, session } from './api.js'
-import Auth from './Auth.jsx'
+import Auth, { SetPasswordModal } from './Auth.jsx'
 import HomePage from './Home.jsx'
 import Organizations from './Organizations.jsx'
 import EventsPage, { CreateEventModal } from './Events.jsx'
@@ -202,6 +202,7 @@ export default function App() {
   const [createOpen, setCreateOpen] = useState(false)
   const [createPreset, setCreatePreset] = useState('')
   const [onboardingClosed, setOnboardingClosed] = useState(false)
+  const [passwordSetupDismissed, setPasswordSetupDismissed] = useState(false)
   const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') || '')
   const inviteHandled = useRef(false)
   const toastId = useRef(0)
@@ -242,6 +243,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     setOnboardingClosed(false)
+    setPasswordSetupDismissed(false)
   }, [state?.uid])
   useEffect(() => {
     if (!state || !invite || inviteHandled.current) return
@@ -338,9 +340,11 @@ export default function App() {
     default:
       page = <HomePage state={state} navigate={navigate} onCreate={openCreate} />
   }
+  const needsPasswordSetup = Boolean(state.needs_password_setup && !passwordSetupDismissed)
   const needsOnboarding =
     me &&
     !state.admin &&
+    !needsPasswordSetup &&
     (me.places?.length || 0) === 0 &&
     !onboardingClosed &&
     !localStorage.getItem(`mezm_onboard_skip_${me.id}`)
@@ -356,6 +360,19 @@ export default function App() {
         onCreated={eventCreated}
         notify={notify}
         preset={createPreset}
+      />
+      <SetPasswordModal
+        open={needsPasswordSetup}
+        onComplete={() => {
+          setPasswordSetupDismissed(true)
+          notify('登录密码已设置')
+          refresh(true)
+        }}
+        onDismiss={() => {
+          setPasswordSetupDismissed(true)
+          notify('之后可在「我的」中设置登录密码')
+          refresh(true)
+        }}
       />
       {needsOnboarding && (
         <Onboarding user={me} refresh={refresh} notify={notify} onClose={() => setOnboardingClosed(true)} />

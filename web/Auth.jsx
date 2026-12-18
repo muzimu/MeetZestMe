@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { ArrowRight, Eye, EyeOff, Gift, KeyRound, LoaderCircle, Mail, ShieldCheck, Sparkles } from 'lucide-react'
 import { api, session } from './api.js'
-import { Button, Field, Logo } from './ui.jsx'
+import { Button, Field, Logo, Modal } from './ui.jsx'
 
 export function AuthVisual() {
   return (
@@ -89,9 +89,123 @@ export function AuthVisual() {
   )
 }
 
+export function SetPasswordModal({ open, onComplete, onDismiss }) {
+  const [form, setForm] = useState({ password: '', confirm: '' })
+  const [showPassword, setShowPassword] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [skipping, setSkipping] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open) {
+      setForm({ password: '', confirm: '' })
+      setShowPassword(false)
+      setError('')
+    }
+  }, [open])
+  const update = (key) => (event) => {
+    setForm((prev) => ({ ...prev, [key]: event.target.value }))
+    setError('')
+  }
+  async function save(event) {
+    event.preventDefault()
+    setError('')
+    if (form.password.length < 8 || form.password.length > 72) {
+      setError('密码需为 8–72 个字符')
+      return
+    }
+    if (form.password !== form.confirm) {
+      setError('两次输入的密码不一致')
+      return
+    }
+    setBusy(true)
+    try {
+      await api('/api/password/setup', { method: 'POST', body: { Password: form.password } })
+      onComplete()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function skip() {
+    if (busy || skipping) return
+    setError('')
+    setSkipping(true)
+    try {
+      await api('/api/password/setup/dismiss', { method: 'POST', body: {} })
+      onDismiss()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSkipping(false)
+    }
+  }
+  return (
+    <Modal open={open} onClose={busy || skipping ? undefined : skip} title="设置登录密码" size="small">
+      <div className="password-setup-copy">
+        <span>
+          <KeyRound size={20} />
+        </span>
+        <div>
+          <b>下次更快进来</b>
+          <p>设置后可以用邮箱和密码登录，也可以继续使用邮箱验证码。</p>
+        </div>
+      </div>
+      <form className="password-setup-form" onSubmit={save} noValidate>
+        <Field label="新密码" hint="8–72 个字符">
+          <div className="input-with-icon">
+            <KeyRound size={18} />
+            <input
+              type={showPassword ? 'text' : 'password'}
+              value={form.password}
+              onChange={update('password')}
+              placeholder="至少 8 个字符"
+              autoComplete="new-password"
+              autoFocus
+            />
+            <button
+              type="button"
+              className="eye-btn"
+              onClick={() => setShowPassword((value) => !value)}
+              aria-label={showPassword ? '隐藏密码' : '显示密码'}
+            >
+              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          </div>
+        </Field>
+        <Field label="再次输入密码">
+          <div className="input-with-icon">
+            <KeyRound size={18} />
+            <input
+              type={showPassword ? 'text' : 'password'}
+              value={form.confirm}
+              onChange={update('confirm')}
+              placeholder="再输入一次"
+              autoComplete="new-password"
+            />
+          </div>
+        </Field>
+        {error && (
+          <div className="form-error" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="modal-actions">
+          <Button variant="ghost" loading={skipping} disabled={busy} onClick={skip}>
+            稍后再说
+          </Button>
+          <Button type="submit" loading={busy} disabled={skipping}>
+            保存密码
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 export default function Auth({ onAuthenticated }) {
   const invite = new URLSearchParams(window.location.search).get('invite') || ''
-  const [mode, setMode] = useState('password')
+  const [mode, setMode] = useState('email')
   const [form, setForm] = useState({ account: '', password: '', code: '', remember: true })
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -136,16 +250,16 @@ export default function Auth({ onAuthenticated }) {
       setError(mode === 'password' ? '请输入邮箱或用户名' : '请输入邮箱')
       return
     }
+    if (mode === 'email' && !emailLooksValid) {
+      setError('请填写有效邮箱')
+      return
+    }
     if (mode === 'password' && !form.password) {
       setError('请输入密码')
       return
     }
-    if (mode !== 'password' && !form.code.trim()) {
+    if (mode === 'email' && !form.code.trim()) {
       setError('请输入邮箱验证码')
-      return
-    }
-    if (mode === 'register' && form.password && (form.password.length < 8 || form.password.length > 72)) {
-      setError('密码需为 8–72 个字符')
       return
     }
     setBusy(true)
@@ -155,10 +269,9 @@ export default function Auth({ onAuthenticated }) {
         auth: false,
         body: {
           Account: form.account.trim(),
-          Password: mode === 'password' || mode === 'register' ? form.password : '',
+          Password: mode === 'password' ? form.password : '',
           Code: mode === 'password' ? '' : form.code.trim(),
           Invite: invite,
-          Register: mode === 'register',
         },
       })
       session.token = result.token
@@ -187,20 +300,29 @@ export default function Auth({ onAuthenticated }) {
             <span className="eyebrow">
               <Sparkles size={13} /> 见面，从一个好地方开始
             </span>
-            <h1>{mode === 'register' ? '认识一下吧，新朋友。' : '欢迎回来，老地方见。'}</h1>
+            <h1>{mode === 'email' ? '见个面，从这一步开始。' : '欢迎回来，老地方见。'}</h1>
             <p>
-              {mode === 'register' ? '验证邮箱，设置密码，下次直接登录。' : '选个大家都方便的地方，把想念变成见面。'}
+              {mode === 'email' ? '未注册自动创建账号，已有账号直接登录。' : '选个大家都方便的地方，把想念变成见面。'}
             </p>
           </div>
           <div className="auth-tabs" role="tablist">
-            <button className={mode === 'password' ? 'active' : ''} onClick={() => changeMode('password')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'email'}
+              className={mode === 'email' ? 'active' : ''}
+              onClick={() => changeMode('email')}
+            >
+              邮箱注册/登录
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'password'}
+              className={mode === 'password' ? 'active' : ''}
+              onClick={() => changeMode('password')}
+            >
               密码登录
-            </button>
-            <button className={mode === 'code' ? 'active' : ''} onClick={() => changeMode('code')}>
-              验证码登录
-            </button>
-            <button className={mode === 'register' ? 'active' : ''} onClick={() => changeMode('register')}>
-              注册账号
             </button>
           </div>
           <form className="auth-form" onSubmit={submit} noValidate>
@@ -237,16 +359,16 @@ export default function Auth({ onAuthenticated }) {
                 </div>
               </Field>
             )}
-            {(mode === 'password' || mode === 'register') && (
-              <Field label="密码" hint={mode === 'register' ? '选填，设置后可密码登录' : ''}>
+            {mode === 'password' && (
+              <Field label="密码">
                 <div className="input-with-icon">
                   <KeyRound size={18} />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     value={form.password}
                     onChange={set('password')}
-                    placeholder={mode === 'register' ? '至少 8 个字符，可不填' : '输入登录密码'}
-                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    placeholder="输入登录密码"
+                    autoComplete="current-password"
                   />
                   <button
                     type="button"
@@ -265,18 +387,17 @@ export default function Auth({ onAuthenticated }) {
               </div>
             )}
             <Button type="submit" size="lg" loading={busy} className="auth-submit">
-              {mode === 'register' ? '注册并加入碰个面' : '进入碰个面'} {!busy && <ArrowRight size={18} />}
+              {mode === 'email' ? '继续' : '进入碰个面'} {!busy && <ArrowRight size={18} />}
             </Button>
-            {mode === 'register' && <p className="form-note">注册即表示同意我们只将邮箱用于登录验证与账号通知。</p>}
             {mode === 'password' && (
               <p className="form-switch">
                 还没有账号？
-                <button type="button" onClick={() => changeMode('register')}>
-                  用邮箱注册
+                <button type="button" onClick={() => changeMode('email')}>
+                  邮箱注册/登录
                 </button>
               </p>
             )}
-            {mode === 'code' && <p className="form-switch">未注册的邮箱验证后将自动创建账号</p>}
+            {mode === 'email' && <p className="form-note">未注册的邮箱验证后将自动创建账号，已有账号会直接登录。</p>}
           </form>
           <footer className="auth-foot">
             <span>
