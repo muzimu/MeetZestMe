@@ -56,12 +56,23 @@ type orgView struct {
 	Members []memberView `json:"members"`
 }
 type eventView struct {
-	ID     int    `json:"id"`
-	Org    int    `json:"org"`
-	Title  string `json:"title"`
-	Owner  int    `json:"owner"`
-	Starts string `json:"starts"`
-	Count  int    `json:"count"`
+	ID         int    `json:"id"`
+	Org        int    `json:"org"`
+	Title      string `json:"title"`
+	Owner      int    `json:"owner"`
+	Starts     string `json:"starts"`
+	Visibility string `json:"visibility"`
+	Count      int    `json:"count"`
+}
+type publicEventView struct {
+	ID               int    `json:"id"`
+	Title            string `json:"title"`
+	Starts           string `json:"starts"`
+	Location         string `json:"location"`
+	Details          string `json:"details"`
+	Contact          string `json:"contact"`
+	OrganizerName    string `json:"organizer_name"`
+	OrganizationName string `json:"organization_name"`
 }
 
 func decodePlaces(raw string) []Place {
@@ -76,6 +87,115 @@ func decodeCaps(raw string) map[string]int {
 	caps := map[string]int{}
 	_ = json.Unmarshal([]byte(raw), &caps)
 	return caps
+}
+
+func normalizeEventPresentation(visibility, details, location, contact string) (string, string, string, string, error) {
+	normalized, ok := parseEventVisibility(visibility)
+	if !ok {
+		return "", "", "", "", bad("活动公开范围无效")
+	}
+	details = strings.TrimSpace(details)
+	location = strings.TrimSpace(location)
+	contact = strings.TrimSpace(contact)
+	if len([]rune(details)) > 2000 {
+		return "", "", "", "", bad("活动详情限 2000 字")
+	}
+	if len([]rune(location)) > 120 {
+		return "", "", "", "", bad("活动地点限 120 字")
+	}
+	if len([]rune(contact)) > 120 {
+		return "", "", "", "", bad("联系方式限 120 字")
+	}
+	if normalized == eventVisibilityPublic {
+		if details == "" {
+			return "", "", "", "", bad("公开活动请填写活动详情")
+		}
+		if location == "" {
+			return "", "", "", "", bad("公开活动请填写活动地点")
+		}
+		if contact == "" {
+			return "", "", "", "", bad("公开活动请填写组织者联系方式")
+		}
+	}
+	return normalized, details, location, contact, nil
+}
+
+func (a *app) publicEventViews(records []EventRow) ([]publicEventView, error) {
+	views := make([]publicEventView, 0, len(records))
+	if len(records) == 0 {
+		return views, nil
+	}
+	ownerIDs := make([]int, 0, len(records))
+	orgIDs := make([]int, 0, len(records))
+	seenOwners := map[int]bool{}
+	seenOrgs := map[int]bool{}
+	for _, record := range records {
+		if !seenOwners[record.Owner] {
+			seenOwners[record.Owner] = true
+			ownerIDs = append(ownerIDs, record.Owner)
+		}
+		if !seenOrgs[record.Org] {
+			seenOrgs[record.Org] = true
+			orgIDs = append(orgIDs, record.Org)
+		}
+	}
+	var users []User
+	if err := a.db.Select("id", "name").Where("id IN ?", ownerIDs).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	userNames := make(map[int]string, len(users))
+	for _, user := range users {
+		userNames[user.ID] = user.Name
+	}
+	var orgs []Organization
+	if err := a.db.Select("id", "name").Where("id IN ?", orgIDs).Find(&orgs).Error; err != nil {
+		return nil, err
+	}
+	orgNames := make(map[int]string, len(orgs))
+	for _, org := range orgs {
+		orgNames[org.ID] = org.Name
+	}
+	for _, record := range records {
+		views = append(views, publicEventView{
+			ID:               record.ID,
+			Title:            record.Title,
+			Starts:           record.Starts,
+			Location:         record.Location,
+			Details:          record.Details,
+			Contact:          record.Contact,
+			OrganizerName:    userNames[record.Owner],
+			OrganizationName: orgNames[record.Org],
+		})
+	}
+	return views, nil
+}
+
+func (a *app) listPublicEvents() ([]publicEventView, error) {
+	var records []EventRow
+	if err := a.db.Where("visibility = ?", eventVisibilityPublic).Order("id DESC").Find(&records).Error; err != nil {
+		return nil, err
+	}
+	return a.publicEventViews(records)
+}
+
+func (a *app) publicEvent(id int) (publicEventView, error) {
+	var record EventRow
+	if err := a.db.Where("id = ? AND visibility = ?", id, eventVisibilityPublic).First(&record).Error; err != nil {
+		return publicEventView{}, err
+	}
+	views, err := a.publicEventViews([]EventRow{record})
+	if err != nil {
+		return publicEventView{}, err
+	}
+	return views[0], nil
+}
+
+func (a *app) publicEvents(_ *http.Request, _ actor) (any, error) {
+	return a.listPublicEvents()
+}
+
+func (a *app) publicEventDetail(r *http.Request, _ actor) (any, error) {
+	return a.publicEvent(integer(r.PathValue("id")))
 }
 
 func (a *app) state(_ *http.Request, u actor) (any, error) {
@@ -192,8 +312,15 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 			if !u.Admin && mine == 0 {
 				continue
 			}
-			eventViews = append(eventViews, eventView{ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts, Count: int(count)})
+			eventViews = append(eventViews, eventView{
+				ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts,
+				Visibility: normalizeEventVisibility(event.Visibility), Count: int(count),
+			})
 		}
+	}
+	publicEvents, err := a.listPublicEvents()
+	if err != nil {
+		return nil, err
 	}
 	settings, err := a.settings()
 	if err != nil {
@@ -210,6 +337,7 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		"users":                users,
 		"orgs":                 orgViews,
 		"events":               eventViews,
+		"public_events":        publicEvents,
 		"public_places":        publicPlaces,
 		"ai":                   settings,
 	}, nil
@@ -530,9 +658,12 @@ func clearEventResults(tx *gorm.DB, eventIDs ...int) error {
 
 func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	var in struct {
-		Org           int
-		Title, Starts string
-		Guests        []int
+		Org               int
+		Title, Starts     string
+		Visibility        string
+		Details, Location string
+		Contact           string
+		Guests            []int
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -545,13 +676,20 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 			return nil, bad("请检查活动时间")
 		}
 	}
+	visibility, details, location, contact, err := normalizeEventPresentation(in.Visibility, in.Details, in.Location, in.Contact)
+	if err != nil {
+		return nil, err
+	}
 	var event EventRow
-	err := a.transaction(func(tx *gorm.DB) error {
+	err = a.transaction(func(tx *gorm.DB) error {
 		var org Organization
 		if err := tx.First(&org, in.Org).Error; err != nil {
 			return err
 		}
-		event = EventRow{Org: in.Org, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts}
+		event = EventRow{
+			Org: in.Org, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts,
+			Visibility: visibility, Details: details, Location: location, Contact: contact,
+		}
 		if err := tx.Create(&event).Error; err != nil {
 			return err
 		}
@@ -584,6 +722,37 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	return event.ID, err
 }
 
+func (a *app) updateEventVisibility(r *http.Request, u actor) (any, error) {
+	var in struct {
+		Visibility        string
+		Details, Location string
+		Contact           string
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	visibility, details, location, contact, err := normalizeEventPresentation(in.Visibility, in.Details, in.Location, in.Contact)
+	if err != nil {
+		return nil, err
+	}
+	var record EventRow
+	if err := a.db.First(&record, integer(r.PathValue("id"))).Error; err != nil {
+		return nil, err
+	}
+	if !u.Admin && record.Owner != u.ID {
+		return nil, forbidden
+	}
+	if err := a.db.Model(&record).Updates(map[string]any{
+		"visibility": visibility,
+		"details":    details,
+		"location":   location,
+		"contact":    contact,
+	}).Error; err != nil {
+		return nil, err
+	}
+	return true, nil
+}
+
 type Guest struct {
 	ID     int
 	Name   string
@@ -611,6 +780,10 @@ type Event struct {
 	Revision   int        `json:"Revision"`
 	Title      string     `json:"Title"`
 	Starts     string     `json:"Starts"`
+	Visibility string     `json:"Visibility"`
+	Details    string     `json:"Details"`
+	Location   string     `json:"Location"`
+	Contact    string     `json:"Contact"`
 	Guests     []Guest    `json:"Guests"`
 	Result     *Result    `json:"Result"`
 	ActivePlan int        `json:"ActivePlan"`
@@ -631,7 +804,11 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 			return Event{}, gorm.ErrRecordNotFound
 		}
 	}
-	event := Event{ID: record.ID, Org: record.Org, Owner: record.Owner, Revision: record.Revision, Title: record.Title, Starts: record.Starts, Stale: record.Stale}
+	event := Event{
+		ID: record.ID, Org: record.Org, Owner: record.Owner, Revision: record.Revision, Title: record.Title,
+		Starts: record.Starts, Visibility: normalizeEventVisibility(record.Visibility), Details: record.Details,
+		Location: record.Location, Contact: record.Contact, Stale: record.Stale,
+	}
 	var plans []EventPlan
 	if err := a.db.Where("event = ?", id).Order("created DESC, id DESC").Find(&plans).Error; err != nil {
 		return event, err

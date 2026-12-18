@@ -32,7 +32,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError, session, streamLocalChat, streamPlatformChat } from './api.js'
 import MapView from './MapView.jsx'
-import { formatDate, timeAgo } from './Events.jsx'
+import { EventVisibilityBadge, EventVisibilityModal, formatDate, timeAgo } from './Events.jsx'
 import {
   Avatar,
   AvatarStack,
@@ -555,6 +555,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const [localHistory, setLocalHistory] = useState([])
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [activePreset, setActivePreset] = useState('')
   const [selectedModel, setSelectedModel] = useState(
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
@@ -752,6 +753,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     )
   const turns = [...(event.Chats || []), ...localHistory]
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
+  const canManage = state.admin || event.Owner === state.uid
   return (
     <div className="page-wrap activity-page">
       <button className="back-link" onClick={() => navigate('events')}>
@@ -763,6 +765,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
             <span className="event-org">
               <i /> {org?.name || '组织活动'}
             </span>
+            <EventVisibilityBadge visibility={event.Visibility} />
             <span className="status-pill">
               <span /> {result ? '已找到见面灵感' : '等待选址'}
             </span>
@@ -787,6 +790,11 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
           <Button variant="soft" icon={Users} onClick={() => setManagerOpen(true)}>
             参与人与位置
           </Button>
+          {canManage && (
+            <Button variant="soft" icon={Settings2} onClick={() => setSettingsOpen(true)}>
+              公开设置
+            </Button>
+          )}
         </div>
       </header>
       <div className="activity-layout">
@@ -1204,6 +1212,18 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
           if (latest) setOptions((previous) => ({ ...previous, reuse: false }))
         }}
       />
+      {canManage && (
+        <EventVisibilityModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          event={event}
+          notify={notify}
+          onSaved={async () => {
+            await fetchEvent(false)
+            await refresh(true)
+          }}
+        />
+      )}
     </div>
   )
 }

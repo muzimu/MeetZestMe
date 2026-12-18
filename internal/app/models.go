@@ -21,6 +21,8 @@ const (
 	placeVisibilityActivity = "activity"
 	placeVisibilityOrg      = "org"
 	placeVisibilityPublic   = "public"
+	eventVisibilityPrivate  = "private"
+	eventVisibilityPublic   = "public"
 	orgInviteDirect         = "direct"
 	orgInviteApproval       = "approval"
 	membershipMember        = "member"
@@ -62,6 +64,24 @@ func normalizePlaceVisibility(value string) string {
 		return visibility
 	}
 	return placeVisibilityActivity
+}
+
+func parseEventVisibility(value string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", eventVisibilityPrivate:
+		return eventVisibilityPrivate, true
+	case eventVisibilityPublic:
+		return eventVisibilityPublic, true
+	default:
+		return "", false
+	}
+}
+
+func normalizeEventVisibility(value string) string {
+	if visibility, ok := parseEventVisibility(value); ok {
+		return visibility
+	}
+	return eventVisibilityPrivate
 }
 
 func parseOrgInviteMode(value string) (string, bool) {
@@ -135,6 +155,10 @@ type EventRow struct {
 	Title      string `gorm:"type:text;not null"`
 	Owner      int    `gorm:"not null"`
 	Starts     string `gorm:"type:text;not null;default:''"`
+	Visibility string `gorm:"size:16;not null;default:'private'"`
+	Details    string `gorm:"type:text;not null;default:''"`
+	Location   string `gorm:"type:text;not null;default:''"`
+	Contact    string `gorm:"type:text;not null;default:''"`
 	Revision   int    `gorm:"not null;default:0"`
 	Result     string `gorm:"type:text;not null;default:''"`
 	ActivePlan int    `gorm:"not null;default:0"`

@@ -21,12 +21,13 @@ import EventsPage, { CreateEventModal } from './Events.jsx'
 import Activity from './Activity.jsx'
 import Profile, { Onboarding } from './Profile.jsx'
 import Admin from './Admin.jsx'
+import { GuestPortal, PublicActivity, PublicExplorePage } from './Public.jsx'
 import { Avatar, Button, Logo, Spinner, Toasts } from './ui.jsx'
 
 function parseRoute() {
   const raw = window.location.hash.replace(/^#\/?/, '')
   const [name = 'home', id = ''] = raw.split('/')
-  const known = ['home', 'events', 'activity', 'organizations', 'profile', 'admin']
+  const known = ['home', 'events', 'activity', 'public', 'explore', 'organizations', 'profile', 'admin']
   return { name: known.includes(name) ? name : 'home', id: id ? Number(id) || id : '' }
 }
 
@@ -204,6 +205,9 @@ export default function App() {
   const [onboardingClosed, setOnboardingClosed] = useState(false)
   const [passwordSetupDismissed, setPasswordSetupDismissed] = useState(false)
   const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') || '')
+  const [authOpen, setAuthOpen] = useState(
+    () => Boolean(new URLSearchParams(window.location.search).get('invite')),
+  )
   const inviteHandled = useRef(false)
   const toastId = useRef(0)
   function dismiss(id) {
@@ -268,6 +272,7 @@ export default function App() {
   }
   async function onAuthenticated() {
     await refresh()
+    setAuthOpen(false)
     setReady(true)
   }
   async function logout() {
@@ -278,6 +283,7 @@ export default function App() {
     session.localAI = { enabled: false, url: '', key: '', model: '' }
     session.model = ''
     setState(null)
+    setAuthOpen(false)
     window.history.replaceState({}, '', window.location.pathname)
     setRoute(parseRoute())
     notify('已安全退出登录')
@@ -300,12 +306,31 @@ export default function App() {
       </div>
     )
   if (!state)
-    return (
-      <>
-        <Auth onAuthenticated={onAuthenticated} />
-        <Toasts items={toasts} dismiss={dismiss} />
-      </>
-    )
+    if (authOpen)
+      return (
+        <>
+          <Auth
+            onAuthenticated={onAuthenticated}
+            onBack={() => {
+              setAuthOpen(false)
+              navigate('home')
+            }}
+          />
+          <Toasts items={toasts} dismiss={dismiss} />
+        </>
+      )
+    else
+      return (
+        <>
+          <GuestPortal
+            route={route}
+            navigate={navigate}
+            onLogin={() => setAuthOpen(true)}
+            onCreate={() => setAuthOpen(true)}
+          />
+          <Toasts items={toasts} dismiss={dismiss} />
+        </>
+      )
   const me = state.users.find((user) => user.id === state.uid)
   let page
   switch (route.name) {
@@ -324,6 +349,26 @@ export default function App() {
           navigate={navigate}
           refresh={refresh}
           notify={notify}
+        />
+      )
+      break
+    case 'public':
+      page = (
+        <PublicActivity
+          key={route.id}
+          eventId={Number(route.id)}
+          navigate={navigate}
+          onLogin={() => setAuthOpen(true)}
+          authenticated
+        />
+      )
+      break
+    case 'explore':
+      page = (
+        <PublicExplorePage
+          events={state.public_events || []}
+          onOpen={(id) => navigate('public', id)}
+          navigate={navigate}
         />
       )
       break

@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, CalendarDays, Check, Clock3, MapPin, Plus, Sparkles, Users, X } from 'lucide-react'
+import {
+  ArrowRight,
+  CalendarDays,
+  Check,
+  Clock3,
+  Globe2,
+  LockKeyhole,
+  MapPin,
+  Plus,
+  Sparkles,
+  Users,
+} from 'lucide-react'
 import { api } from './api.js'
 import { Avatar, AvatarStack, Button, EmptyState, Field, Modal, Select, isActiveRole, memberPlaceLabel } from './ui.jsx'
 
@@ -21,11 +32,120 @@ export function timeAgo(unix) {
   return formatDate(new Date(unix * 1000).toISOString())
 }
 
+export function eventVisibilityLabel(value) {
+  return value === 'public' ? '公开活动' : '未公开活动'
+}
+
+export function EventVisibilityBadge({ visibility }) {
+  const isPublic = visibility === 'public'
+  return (
+    <span className={`event-visibility-badge ${isPublic ? 'public' : 'private'}`}>
+      {isPublic ? <Globe2 size={12} /> : <LockKeyhole size={12} />}
+      {eventVisibilityLabel(visibility)}
+    </span>
+  )
+}
+
+function EventVisibilityFields({
+  visibility,
+  onVisibility,
+  details,
+  onDetails,
+  location,
+  onLocation,
+  contact,
+  onContact,
+}) {
+  return (
+    <>
+      <div className="field event-visibility-field">
+        <span className="field-label">
+          谁可以看到这场活动？
+          <small>公开后无需登录即可在首页看到</small>
+        </span>
+        <div className="event-visibility-options" role="radiogroup" aria-label="活动公开范围">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={visibility === 'private'}
+            className={visibility === 'private' ? 'active' : ''}
+            onClick={() => onVisibility('private')}
+          >
+            <span>
+              <LockKeyhole size={17} />
+            </span>
+            <i>
+              <b>未公开活动</b>
+              <small>仅活动参与者可以查看和参与选址</small>
+            </i>
+            <em>{visibility === 'private' && <Check size={13} />}</em>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={visibility === 'public'}
+            className={visibility === 'public' ? 'active' : ''}
+            onClick={() => onVisibility('public')}
+          >
+            <span>
+              <Globe2 size={17} />
+            </span>
+            <i>
+              <b>公开活动</b>
+              <small>展示到首页，陌生人可查看详情并联系组织者</small>
+            </i>
+            <em>{visibility === 'public' && <Check size={13} />}</em>
+          </button>
+        </div>
+      </div>
+      {visibility === 'public' && (
+        <div className="event-public-fields">
+          <div className="public-fields-note">
+            <Globe2 size={16} />
+            <span>只公开下面的活动信息。参与人的出发位置、路线、选址方案和内部讨论仍保持私密。</span>
+          </div>
+          <Field label="活动详情" hint="必填，最多 2000 字">
+            <textarea
+              value={details}
+              onChange={(event) => onDetails(event.target.value)}
+              placeholder="活动内容、适合谁参加、需要准备什么、费用如何……"
+              rows={4}
+              maxLength={2000}
+            />
+          </Field>
+          <div className="form-grid-two">
+            <Field label="活动地点" hint="公开展示">
+              <input
+                value={location}
+                onChange={(event) => onLocation(event.target.value)}
+                placeholder="例如：西岸美术馆一层大厅"
+                maxLength={120}
+              />
+            </Field>
+            <Field label="组织者联系方式" hint="公开展示">
+              <input
+                value={contact}
+                onChange={(event) => onContact(event.target.value)}
+                placeholder="手机号、邮箱或微信号"
+                maxLength={120}
+              />
+            </Field>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
 export function CreateEventModal({ open, onClose, state, onCreated, notify, preset = '' }) {
   const orgs = state.orgs.filter((org) => isActiveRole(org.role))
   const [orgId, setOrgId] = useState('')
   const [title, setTitle] = useState('')
   const [starts, setStarts] = useState('')
+  const [visibility, setVisibility] = useState('private')
+  const [details, setDetails] = useState('')
+  const [location, setLocation] = useState('')
+  const [contact, setContact] = useState('')
   const [guests, setGuests] = useState(new Set())
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -38,6 +158,10 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
     setStarts(
       `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}T19:00`,
     )
+    setVisibility('private')
+    setDetails('')
+    setLocation('')
+    setContact(state.users.find((user) => user.id === state.uid)?.email || '')
     setGuests(new Set())
   }, [open, preset])
   const org = orgs.find((item) => String(item.id) === orgId)
@@ -64,11 +188,34 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
       notify('请至少选择一位参与人', 'error')
       return
     }
+    if (visibility === 'public') {
+      if (!details.trim()) {
+        notify('请填写公开活动的活动详情', 'error')
+        return
+      }
+      if (!location.trim()) {
+        notify('请填写公开活动的活动地点', 'error')
+        return
+      }
+      if (!contact.trim()) {
+        notify('请填写组织者联系方式', 'error')
+        return
+      }
+    }
     setBusy(true)
     try {
       const id = await api('/api/event', {
         method: 'POST',
-        body: { Org: Number(orgId), Title: title.trim(), Starts: starts, Guests: [...guests] },
+        body: {
+          Org: Number(orgId),
+          Title: title.trim(),
+          Starts: starts,
+          Visibility: visibility,
+          Details: details.trim(),
+          Location: location.trim(),
+          Contact: contact.trim(),
+          Guests: [...guests],
+        },
       })
       onCreated(id)
     } catch (error) {
@@ -128,6 +275,16 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
               </div>
             </Field>
           </div>
+          <EventVisibilityFields
+            visibility={visibility}
+            onVisibility={setVisibility}
+            details={details}
+            onDetails={setDetails}
+            location={location}
+            onLocation={setLocation}
+            contact={contact}
+            onContact={setContact}
+          />
           <div className="field">
             <span className="field-label">
               谁会来参加？<small>{selfMember ? '你已自动加入，可再添加组织伙伴' : '平台管理员请选择活动成员'}</small>
@@ -182,6 +339,73 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   )
 }
 
+export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) {
+  const [visibility, setVisibility] = useState('private')
+  const [details, setDetails] = useState('')
+  const [location, setLocation] = useState('')
+  const [contact, setContact] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!open || !event) return
+    setVisibility(event.Visibility === 'public' ? 'public' : 'private')
+    setDetails(event.Details || '')
+    setLocation(event.Location || '')
+    setContact(event.Contact || '')
+  }, [open, event?.ID])
+  async function submit(submitEvent) {
+    submitEvent.preventDefault()
+    if (visibility === 'public' && (!details.trim() || !location.trim() || !contact.trim())) {
+      notify('公开活动需要填写活动详情、活动地点和组织者联系方式', 'error')
+      return
+    }
+    setBusy(true)
+    try {
+      await api(`/api/event/${event.ID}/visibility`, {
+        method: 'POST',
+        body: {
+          Visibility: visibility,
+          Details: details.trim(),
+          Location: location.trim(),
+          Contact: contact.trim(),
+        },
+      })
+      await onSaved()
+      notify(visibility === 'public' ? '已公开到首页，陌生人现在可以查看详情' : '已改为未公开活动，公开页面不再展示')
+      onClose()
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal open={open && !!event} onClose={busy ? undefined : onClose} title="公开范围与活动详情" size="medium">
+      {event && (
+        <form className="form-stack" onSubmit={submit}>
+          <EventVisibilityFields
+            visibility={visibility}
+            onVisibility={setVisibility}
+            details={details}
+            onDetails={setDetails}
+            location={location}
+            onLocation={setLocation}
+            contact={contact}
+            onContact={setContact}
+          />
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={onClose} disabled={busy}>
+              取消
+            </Button>
+            <Button type="submit" loading={busy} icon={visibility === 'public' ? Globe2 : LockKeyhole}>
+              保存公开设置
+            </Button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  )
+}
+
 export function EventCard({ event, state, onOpen, featured = false }) {
   const org = state.orgs.find((item) => item.id === event.org)
   const owner = state.users.find((item) => item.id === event.owner)
@@ -194,8 +418,11 @@ export function EventCard({ event, state, onOpen, featured = false }) {
         <span>{date ? `${date.getMonth() + 1} 月` : '待定'}</span>
       </div>
       <div className="event-card-main">
-        <span className="event-org">
-          <i /> {org?.name || '组织活动'}
+        <span className="event-card-labels">
+          <span className="event-org">
+            <i /> {org?.name || '组织活动'}
+          </span>
+          <EventVisibilityBadge visibility={event.visibility} />
         </span>
         <h3>{event.title}</h3>
         <div className="event-meta">

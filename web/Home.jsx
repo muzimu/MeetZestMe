@@ -23,7 +23,8 @@ import {
   UtensilsCrossed,
   Waves,
 } from 'lucide-react'
-import { formatDate } from './Events.jsx'
+import { EventVisibilityBadge, formatDate } from './Events.jsx'
+import { PublicEventsSection } from './Public.jsx'
 import { Avatar, AvatarStack, Button, EmptyState, isActiveRole } from './ui.jsx'
 
 const presets = [
@@ -198,6 +199,7 @@ export default function Home({ state, navigate, onCreate }) {
     .sort((a, b) => String(a.starts).localeCompare(String(b.starts)))
   const next = upcoming[0]
   const recent = [...state.events].sort((a, b) => b.id - a.id).slice(0, 3)
+  const publicEvents = state.public_events || []
   const dateLine = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(
     new Date(),
   )
@@ -295,6 +297,11 @@ export default function Home({ state, navigate, onCreate }) {
               ))}
             </div>
           </section>
+          <PublicEventsSection
+            events={publicEvents}
+            onOpen={(id) => navigate('public', id)}
+            onBrowse={() => navigate('explore')}
+          />
           <section className="recent-section">
             <div className="section-heading">
               <div>
@@ -318,7 +325,10 @@ export default function Home({ state, navigate, onCreate }) {
                         <small>
                           {org?.name || '组织活动'} · {formatDate(event.starts)}
                         </small>
-                        <b>{event.title}</b>
+                        <span className="home-event-title-line">
+                          <b>{event.title}</b>
+                          <EventVisibilityBadge visibility={event.visibility} />
+                        </span>
                       </span>
                       <AvatarStack users={members} max={3} />
                       <span className="event-count">{event.count} 人</span>

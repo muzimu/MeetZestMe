@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowRight, Eye, EyeOff, Gift, KeyRound, LoaderCircle, Mail, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Gift, KeyRound, LoaderCircle, Mail, ShieldCheck, Sparkles } from 'lucide-react'
 import { api, session } from './api.js'
 import { Button, Field, Logo, Modal } from './ui.jsx'
 
@@ -203,7 +203,7 @@ export function SetPasswordModal({ open, onComplete, onDismiss }) {
   )
 }
 
-export default function Auth({ onAuthenticated }) {
+export default function Auth({ onAuthenticated, onBack }) {
   const invite = new URLSearchParams(window.location.search).get('invite') || ''
   const [mode, setMode] = useState('email')
   const [form, setForm] = useState({ account: '', password: '', code: '', remember: true })
@@ -287,6 +287,11 @@ export default function Auth({ onAuthenticated }) {
       <section className="auth-form-side">
         <div className="auth-form-inner">
           <Logo />
+          {onBack && (
+            <button type="button" className="auth-back-link" onClick={onBack}>
+              <ArrowLeft size={15} /> 先看看公开活动
+            </button>
+          )}
           {invite && (
             <div className="invite-callout">
               <Gift size={20} />
