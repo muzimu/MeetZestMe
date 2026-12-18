@@ -1,7 +1,164 @@
 import React, { useEffect, useState } from 'react'
-import { Check, ChevronRight, Clock3, Copy, Link2, Plus, ShieldCheck, UserPlus, Users, X } from 'lucide-react'
+import { Check, ChevronRight, Clock3, Copy, Link2, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react'
 import { api } from './api.js'
-import { Avatar, AvatarStack, Button, EmptyState, Field, Modal, transportLabel, visibilityLabel } from './ui.jsx'
+import {
+  Avatar,
+  AvatarStack,
+  Button,
+  EmptyState,
+  Field,
+  Modal,
+  isActiveRole,
+  transportLabel,
+  visibilityLabel,
+} from './ui.jsx'
+
+function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, linkBusy }) {
+  const [username, setUsername] = useState('')
+  const [results, setResults] = useState([])
+  const [searched, setSearched] = useState(false)
+  const [searching, setSearching] = useState(false)
+  const [invitingId, setInvitingId] = useState(null)
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    if (open) {
+      setUsername('')
+      setResults([])
+      setSearched(false)
+      setMessage('')
+      setInvitingId(null)
+    }
+  }, [open, org?.id])
+
+  async function lookup(event) {
+    event.preventDefault()
+    const value = username.trim()
+    if (!value) return
+    setSearching(true)
+    setResults([])
+    setSearched(false)
+    setMessage('')
+    try {
+      const data = await api('/api/org', {
+        method: 'POST',
+        body: { Action: 'find_user', Org: org.id, Username: value },
+      })
+      setResults(data.users || [])
+      setSearched(true)
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  async function invite(user) {
+    if (!user || user.status || invitingId) return
+    setInvitingId(user.id)
+    try {
+      const result = await api('/api/org', {
+        method: 'POST',
+        body: { Action: 'invite_user', Org: org.id, User: user.id },
+      })
+      await onChanged()
+      notify(
+        result.joined
+          ? `已将「${user.name}」直接加入组织`
+          : `已向「${user.name}」发出邀请，等待对方手动确认`,
+      )
+      onClose()
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setInvitingId(null)
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="邀请新成员" eyebrow="INVITE A MEMBER" size="medium">
+      <div className="invite-member-modal">
+        <div className="invite-direct-head">
+          <span className="eyebrow">SEARCH BY USERNAME</span>
+          <h3>模糊搜索用户</h3>
+          <p>输入用户名中的任意关键字，选择要邀请的用户加入「{org?.name}」。</p>
+        </div>
+        <form className="invite-user-search" onSubmit={lookup}>
+          <div className="input-with-icon">
+            <Search size={16} />
+            <input
+              value={username}
+              onChange={(event) => {
+                setUsername(event.target.value)
+                setResults([])
+                setSearched(false)
+                setMessage('')
+              }}
+              placeholder="输入用户名关键字"
+              maxLength={64}
+              autoFocus
+            />
+          </div>
+          <Button type="submit" variant="soft" loading={searching} disabled={!username.trim()}>
+            搜索用户
+          </Button>
+        </form>
+        {results.length > 0 && (
+          <div className="invite-user-results">
+            <div className="invite-results-head">
+              <span>找到 {results.length} 位匹配用户</span>
+              <small>最多显示 12 位</small>
+            </div>
+            {results.map((user) => (
+              <article className="invite-user-result" key={user.id}>
+                <Avatar name={user.name} id={user.id} />
+                <div>
+                  <b>{user.name}</b>
+                  <small>@{user.username}</small>
+                </div>
+                {user.status ? (
+                  <span className="invite-status-tag">
+                    {user.status === 'member' ? '已在组织中' : user.status === 'pending' ? '申请待审核' : '邀请待确认'}
+                  </span>
+                ) : (
+                  <Button
+                    icon={UserPlus}
+                    loading={invitingId === user.id}
+                    disabled={!!invitingId}
+                    onClick={() => invite(user)}
+                  >
+                    发出邀请
+                  </Button>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+        {searched && results.length === 0 && (
+          <p className="invite-empty-message">没有找到匹配的用户，请检查用户名关键字。</p>
+        )}
+        {message && <p className="invite-search-message">{message}</p>}
+        <div className="invite-link-divider">
+          <span>或者分享邀请链接</span>
+        </div>
+        <div className="invite-link-callout">
+          <div>
+            <b>把链接发给朋友</b>
+            <p>链接 7 天内有效，可多人使用。用户主动通过链接加入时会直接成为成员。</p>
+          </div>
+          <Button icon={Link2} loading={linkBusy} onClick={onLink}>
+            生成邀请链接
+          </Button>
+        </div>
+      </div>
+      <div className="modal-actions">
+        <Button variant="ghost" onClick={onClose}>
+          关闭
+        </Button>
+      </div>
+    </Modal>
+  )
+}
 
 export default function Organizations({ state, refresh, notify, initialId }) {
   const orgs = state.orgs
@@ -12,6 +169,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
   const [target, setTarget] = useState('')
   const [busy, setBusy] = useState(false)
   const [invite, setInvite] = useState(null)
+  const [inviteOpen, setInviteOpen] = useState(false)
   useEffect(() => {
     if (initialId) setSelectedId(Number(initialId))
   }, [initialId])
@@ -64,6 +222,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
     try {
       const result = await api('/api/org', { method: 'POST', body: { Action: 'invite', Org: org.id } })
       const url = `${window.location.origin}/?invite=${result.invite}`
+      setInviteOpen(false)
       setInvite({ url, org: org.name, expires: result.expires })
     } catch (error) {
       notify(error.message, 'error')
@@ -71,21 +230,27 @@ export default function Organizations({ state, refresh, notify, initialId }) {
       setBusy(false)
     }
   }
-  async function action(kind, user) {
+  async function action(kind, user = {}) {
+    setBusy(true)
     try {
-      await api('/api/org', { method: 'POST', body: { Action: kind, Org: org.id, User: user.id } })
+      await api('/api/org', { method: 'POST', body: { Action: kind, Org: org.id, User: user.id || 0 } })
       await refresh()
       notify(
         {
           approve: '已通过加入申请',
           reject: '已婉拒这次申请',
+          cancel_invite: '邀请已撤回',
+          accept_invite: '已接受邀请，欢迎加入组织',
+          decline_invite: '已婉拒组织邀请',
           promote: '已设为组织管理员',
           demote: '已调整为普通成员',
         }[kind],
       )
-      if (kind === 'demote' || kind === 'reject') setInvite(null)
+      if (kind === 'demote' || kind === 'reject' || kind === 'cancel_invite') setInvite(null)
     } catch (error) {
       notify(error.message, 'error')
+    } finally {
+      setBusy(false)
     }
   }
   async function copy() {
@@ -97,7 +262,8 @@ export default function Organizations({ state, refresh, notify, initialId }) {
     }
   }
   const pending = org?.members.filter((member) => member.role === 'pending') || []
-  const active = org?.members.filter((member) => member.role !== 'pending') || []
+  const invited = org?.members.filter((member) => member.role === 'invited') || []
+  const active = org?.members.filter((member) => isActiveRole(member.role)) || []
   const publicPlaces = state.public_places || []
   return (
     <div className="page-wrap org-page">
@@ -149,10 +315,16 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                   <small>
                     {item.role === 'pending'
                       ? '等待管理员审核'
-                      : `${item.members.filter((member) => member.role !== 'pending').length} 位成员`}
+                      : item.role === 'invited'
+                        ? '邀请待你确认'
+                        : `${item.members.filter((member) => isActiveRole(member.role)).length} 位成员`}
                   </small>
                 </span>
-                {item.role === 'pending' ? <Clock3 size={15} /> : <ChevronRight size={16} />}
+                {item.role === 'pending' || item.role === 'invited' ? (
+                  <Clock3 size={15} />
+                ) : (
+                  <ChevronRight size={16} />
+                )}
               </button>
             ))}
             <div className="org-list-tip">
@@ -171,11 +343,28 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                 <p>你的加入申请已送到组织管理员那里。通过后，就能看到组织成员并参加活动。</p>
                 <Button
                   variant="ghost"
-                  onClick={() => setSelectedId(orgs.find((item) => item.role !== 'pending')?.id)}
-                  disabled={!orgs.some((item) => item.role !== 'pending')}
+                  onClick={() => setSelectedId(orgs.find((item) => isActiveRole(item.role))?.id)}
+                  disabled={!orgs.some((item) => isActiveRole(item.role))}
                 >
                   查看其他组织
                 </Button>
+              </section>
+            ) : org.role === 'invited' ? (
+              <section className="org-detail pending-panel invite-panel">
+                <div className="pending-icon invite">
+                  <UserPlus size={30} />
+                </div>
+                <span className="eyebrow">INVITATION FOR YOU</span>
+                <h2>{org.name}</h2>
+                <p>组织管理员邀请你加入「{org.name}」。你的隐私设置要求手动确认，接受后才会成为正式成员并查看组织内容。</p>
+                <div className="invite-decision-actions">
+                  <Button icon={Check} loading={busy} onClick={() => action('accept_invite')}>
+                    接受邀请
+                  </Button>
+                  <Button variant="ghost" loading={busy} onClick={() => action('decline_invite')}>
+                    婉拒
+                  </Button>
+                </div>
               </section>
             ) : (
               <section className="org-detail">
@@ -189,7 +378,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                     </div>
                   </div>
                   {canManage && (
-                    <Button variant="light" icon={Link2} loading={busy && !invite} onClick={makeInvite}>
+                    <Button variant="light" icon={UserPlus} onClick={() => setInviteOpen(true)}>
                       邀请新成员
                     </Button>
                   )}
@@ -213,7 +402,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                               <Avatar name={member.name} id={member.id} />
                               <div>
                                 <b>{member.name}</b>
-                                <small>希望加入「{org.name}」</small>
+                                <small>@{member.username} · 希望加入「{org.name}」</small>
                               </div>
                               <div className="request-actions">
                                 <Button size="sm" icon={Check} onClick={() => action('approve', member)}>
@@ -227,8 +416,42 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                           ))}
                         </div>
                       ) : (
-                        <p className="no-request">暂时没有新的申请。把邀请链接发给朋友，他们注册后会自动加入。</p>
+                        <p className="no-request">暂时没有新的加入申请。</p>
                       )}
+                    </div>
+                  )}
+                  {canManage && invited.length > 0 && (
+                    <div className="pending-box outgoing-invites">
+                      <div className="pending-head">
+                        <div>
+                          <span className="eyebrow">OUTGOING INVITES</span>
+                          <h3>
+                            已发出邀请 <i>{invited.length}</i>
+                          </h3>
+                        </div>
+                        <small>开启「需要手动通过」的用户接受后才会加入</small>
+                      </div>
+                      <div className="request-list">
+                        {invited.map((member) => (
+                          <div className="request-row" key={member.id}>
+                            <Avatar name={member.name} id={member.id} />
+                            <div>
+                              <b>{member.name}</b>
+                              <small>@{member.username} · 等待对方确认</small>
+                            </div>
+                            <div className="request-actions">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={busy}
+                                onClick={() => action('cancel_invite', member)}
+                              >
+                                撤回邀请
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                   <div className="members-head">
@@ -328,6 +551,17 @@ export default function Organizations({ state, refresh, notify, initialId }) {
             ))}
           </div>
         </section>
+      )}
+      {org && canManage && (
+        <InviteMemberModal
+          open={inviteOpen}
+          onClose={() => setInviteOpen(false)}
+          org={org}
+          notify={notify}
+          onChanged={refresh}
+          onLink={makeInvite}
+          linkBusy={busy}
+        />
       )}
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="创建你的组织" eyebrow="NEW CIRCLE">
         <form className="form-stack" onSubmit={create}>

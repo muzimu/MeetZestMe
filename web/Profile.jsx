@@ -18,10 +18,11 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  UserPlus,
   UserRound,
 } from 'lucide-react'
 import { api, session } from './api.js'
-import { Avatar, Button, Field, Modal, PlaceFields, Select } from './ui.jsx'
+import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole } from './ui.jsx'
 
 const emptyPlace = () => ({
   ID: '',
@@ -57,6 +58,22 @@ const visibilityOptions = [
     description: '所有已登录用户都可以在「组织与伙伴」的公开出发地列表中看到你的默认位置。',
     icon: Globe2,
     tone: 'public',
+  },
+]
+const inviteModeOptions = [
+  {
+    value: 'direct',
+    title: '无需确认，直接加入',
+    description: '组织管理员通过用户名邀请你时，会直接成为该组织成员。',
+    icon: UserPlus,
+    tone: 'platform',
+  },
+  {
+    value: 'approval',
+    title: '需要我手动通过',
+    description: '邀请会先出现在「组织与伙伴」的待确认列表，接受后才会加入组织。',
+    icon: ShieldCheck,
+    tone: 'org',
   },
 ]
 
@@ -206,6 +223,7 @@ export default function Profile({ state, refresh, notify }) {
     email: '',
     places: [],
     place_visibility: 'activity',
+    org_invite_mode: 'direct',
     quota: 3,
     usage: {},
   }
@@ -213,6 +231,7 @@ export default function Profile({ state, refresh, notify }) {
   const [name, setName] = useState(me.name || '')
   const [places, setPlaces] = useState((me.places || []).map(aq))
   const [placeVisibility, setPlaceVisibility] = useState(me.place_visibility || 'activity')
+  const [orgInviteMode, setOrgInviteMode] = useState(me.org_invite_mode || 'direct')
   const [saving, setSaving] = useState(false)
   const [localAI, setLocalAI] = useState({ enabled: false, url: '', key: '', model: '', ...session.localAI })
   const [showKey, setShowKey] = useState(false)
@@ -232,8 +251,7 @@ export default function Profile({ state, refresh, notify }) {
     state.orgs.some(
       (org) =>
         org.role === 'admin' &&
-        org.role !== 'pending' &&
-        org.members.some((member) => member.id === state.uid && member.role !== 'pending'),
+        org.members.some((member) => member.id === state.uid && isActiveRole(member.role)),
     )
   )
     roles.push('组织管理员')
@@ -247,6 +265,9 @@ export default function Profile({ state, refresh, notify }) {
   useEffect(() => {
     setPlaceVisibility(me.place_visibility || 'activity')
   }, [me.id, me.place_visibility])
+  useEffect(() => {
+    setOrgInviteMode(me.org_invite_mode || 'direct')
+  }, [me.id, me.org_invite_mode])
   useEffect(() => {
     if (!countdown) return
     const timer = setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000)
@@ -271,6 +292,7 @@ export default function Profile({ state, refresh, notify }) {
           Name: name.trim(),
           Places: validPlaces,
           PlaceVisibility: placeVisibility,
+          OrgInviteMode: orgInviteMode,
         },
       })
       await refresh()
@@ -490,7 +512,7 @@ export default function Profile({ state, refresh, notify }) {
                   <div>
                     <span className="eyebrow">PRIVACY</span>
                     <h2>个人隐私设置</h2>
-                    <p>设置默认位置对谁可见。你在活动中临时选择的位置始终只对同一场活动的参与者可见。</p>
+                    <p>设置默认位置对谁可见，以及组织管理员邀请你时是否需要手动确认。</p>
                   </div>
                   <span className="settings-icon green">
                     <Eye size={20} />
@@ -528,8 +550,53 @@ export default function Profile({ state, refresh, notify }) {
                     。组织管理员不会越过你的范围查看默认位置；平台管理员仍可管理用户资料。
                   </span>
                 </div>
+                <div className="privacy-divider" />
+                <div className="privacy-subhead">
+                  <div>
+                    <span className="eyebrow">ORGANIZATION INVITES</span>
+                    <h3>组织邀请模式</h3>
+                    <p>决定组织管理员按用户名邀请你时，是直接加入还是先由你确认。</p>
+                  </div>
+                </div>
+                <div
+                  className="visibility-options invite-mode-options"
+                  role="radiogroup"
+                  aria-label="组织邀请模式"
+                >
+                  {inviteModeOptions.map((option) => {
+                    const Icon = option.icon
+                    const active = orgInviteMode === option.value
+                    return (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={active ? 'active' : ''}
+                        key={option.value}
+                        onClick={() => setOrgInviteMode(option.value)}
+                      >
+                        <span className="mode-radio">{active && <Check size={13} />}</span>
+                        <span className={`mode-icon ${option.tone}`}>
+                          <Icon size={19} />
+                        </span>
+                        <span>
+                          <b>{option.title}</b>
+                          <small>{option.description}</small>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="places-footer-note">
+                  <LockKeyhole size={15} />
+                  <span>
+                    当前选择：
+                    <strong>{inviteModeOptions.find((item) => item.value === orgInviteMode)?.title}</strong>
+                    。你主动使用组织邀请链接属于本人加入操作，会直接成为成员。
+                  </span>
+                </div>
                 <div className="settings-save-row">
-                  <small>位置范围会随个人信息一起保存</small>
+                  <small>位置范围与组织邀请模式会随个人信息一起保存</small>
                   <Button icon={Save} loading={saving} onClick={saveProfile}>
                     保存个人设置
                   </Button>

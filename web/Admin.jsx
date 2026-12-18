@@ -22,7 +22,7 @@ import {
   Users,
 } from 'lucide-react'
 import { api } from './api.js'
-import { Avatar, Button, Field, Modal, PlaceFields, Select, visibilityLabel } from './ui.jsx'
+import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole, visibilityLabel } from './ui.jsx'
 
 const emptyPlace = () => ({
   ID: '',
@@ -408,9 +408,12 @@ export default function Admin({ state, refresh, notify }) {
                   <b>{org.name}</b>
                 </span>
                 <small>
-                  {org.members.filter((member) => member.role !== 'pending').length} 位成员
+                  {org.members.filter((member) => isActiveRole(member.role)).length} 位成员
                   {org.members.some((member) => member.role === 'pending')
                     ? ` · ${org.members.filter((member) => member.role === 'pending').length} 人待审核`
+                    : ''}
+                  {org.members.some((member) => member.role === 'invited')
+                    ? ` · ${org.members.filter((member) => member.role === 'invited').length} 人待确认`
                     : ''}
                 </small>
               </div>
@@ -432,7 +435,7 @@ export default function Admin({ state, refresh, notify }) {
                 {users.map((user) => {
                   const used = Object.values(user.usage || {}).reduce((sum, value) => sum + value, 0)
                   const memberships = state.orgs.filter((org) =>
-                    org.members.some((member) => member.id === user.id && member.role !== 'pending'),
+                    org.members.some((member) => member.id === user.id && isActiveRole(member.role)),
                   )
                   return (
                     <tr key={user.id}>

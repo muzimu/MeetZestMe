@@ -23,7 +23,7 @@ import {
   Waves,
 } from 'lucide-react'
 import { formatDate } from './Events.jsx'
-import { Avatar, AvatarStack, Button, EmptyState } from './ui.jsx'
+import { Avatar, AvatarStack, Button, EmptyState, isActiveRole } from './ui.jsx'
 
 const presets = [
   { keyword: 'KTV', title: 'KTV', subtitle: '麦霸集合', className: 'preset-coral', icon: MicVocal },
@@ -310,7 +310,7 @@ export default function Home({ state, navigate, onCreate }) {
               <div className="home-event-list">
                 {recent.map((event) => {
                   const org = state.orgs.find((item) => item.id === event.org)
-                  const members = org?.members?.filter((member) => member.role !== 'pending') || []
+                  const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
                   return (
                     <button key={event.id} className="home-event-row" onClick={() => navigate('activity', event.id)}>
                       <span className="event-mini-icon">
@@ -387,7 +387,7 @@ export default function Home({ state, navigate, onCreate }) {
               <Building2 size={18} />
             </div>
             {state.orgs
-              .filter((org) => org.role !== 'pending')
+              .filter((org) => isActiveRole(org.role))
               .slice(0, 3)
               .map((org) => (
                 <button className="circle-row" key={org.id} onClick={() => navigate('organizations', org.id)}>
@@ -397,14 +397,14 @@ export default function Home({ state, navigate, onCreate }) {
                   <span>
                     <b>{org.name}</b>
                     <small>
-                      {org.members.filter((member) => member.role !== 'pending').length} 位成员 ·{' '}
+                      {org.members.filter((member) => isActiveRole(member.role)).length} 位成员 ·{' '}
                       {org.role === 'admin' ? '组织管理员' : '成员'}
                     </small>
                   </span>
                   <ChevronRight size={15} />
                 </button>
               ))}
-            {state.orgs.filter((org) => org.role !== 'pending').length === 0 && (
+            {state.orgs.filter((org) => isActiveRole(org.role)).length === 0 && (
               <div className="hint-box">还没有加入组织。创建一个，或向组织管理员要一条邀请链接。</div>
             )}
             <button className="side-add" onClick={() => navigate('organizations')}>

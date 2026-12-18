@@ -131,7 +131,7 @@ function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
               <small>
                 {state.admin
                   ? '平台管理员'
-                  : state.orgs.some((org) => org.role === 'admin' && org.role !== 'pending')
+                  : state.orgs.some((org) => org.role === 'admin')
                     ? '组织管理员 / 成员'
                     : '碰个面成员'}
               </small>

@@ -20,6 +20,12 @@ const (
 	placeVisibilityActivity = "activity"
 	placeVisibilityOrg      = "org"
 	placeVisibilityPublic   = "public"
+	orgInviteDirect         = "direct"
+	orgInviteApproval       = "approval"
+	membershipMember        = "member"
+	membershipAdmin         = "admin"
+	membershipPending       = "pending"
+	membershipInvited       = "invited"
 )
 
 type User struct {
@@ -30,6 +36,7 @@ type User struct {
 	Name            string  `gorm:"type:text;not null"`
 	Places          string  `gorm:"type:text;not null;default:'[]'"`
 	PlaceVisibility string  `gorm:"size:16;not null;default:'activity'"`
+	OrgInviteMode   string  `gorm:"size:16;not null;default:'direct'"`
 	Quota           int     `gorm:"not null;default:3"`
 	Caps            string  `gorm:"type:text;not null;default:'{}'"`
 }
@@ -52,6 +59,28 @@ func normalizePlaceVisibility(value string) string {
 		return visibility
 	}
 	return placeVisibilityActivity
+}
+
+func parseOrgInviteMode(value string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case orgInviteDirect:
+		return orgInviteDirect, true
+	case orgInviteApproval:
+		return orgInviteApproval, true
+	default:
+		return "", false
+	}
+}
+
+func normalizeOrgInviteMode(value string) string {
+	if mode, ok := parseOrgInviteMode(value); ok {
+		return mode
+	}
+	return orgInviteDirect
+}
+
+func activeMembershipRole(role string) bool {
+	return role == membershipMember || role == membershipAdmin
 }
 
 type Session struct {
@@ -210,6 +239,14 @@ func openDB(cfg config) (*gorm.DB, error) {
 	).Error; err != nil {
 		return nil, fmt.Errorf("backfill place visibility: %w", err)
 	}
+	if err := db.Exec(
+		"UPDATE users SET org_invite_mode = ? WHERE org_invite_mode IS NULL OR org_invite_mode NOT IN (?, ?)",
+		orgInviteDirect,
+		orgInviteDirect,
+		orgInviteApproval,
+	).Error; err != nil {
+		return nil, fmt.Errorf("backfill organization invite mode: %w", err)
+	}
 	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username))").Error; err != nil {
 		return nil, fmt.Errorf("create case-insensitive username index: %w", err)
 	}
@@ -234,6 +271,7 @@ func seed(db *gorm.DB, cfg config) error {
 				Password:        string(hash),
 				Places:          "[]",
 				PlaceVisibility: placeVisibilityActivity,
+				OrgInviteMode:   orgInviteDirect,
 				Caps:            "{}",
 				Quota:           3,
 			}

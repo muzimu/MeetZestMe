@@ -169,13 +169,13 @@ func joinInvite(tx *gorm.DB, uid int, invite string) (int, error) {
 	var member Membership
 	err = lock(tx).Where("org = ? AND uid = ?", org.ID, uid).First(&member).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return org.ID, tx.Create(&Membership{Org: org.ID, UID: uid, Role: "member"}).Error
+		return org.ID, tx.Create(&Membership{Org: org.ID, UID: uid, Role: membershipMember}).Error
 	}
 	if err != nil {
 		return 0, err
 	}
-	if member.Role == "pending" {
-		return org.ID, tx.Model(&Membership{}).Where("org = ? AND uid = ?", org.ID, uid).Update("role", "member").Error
+	if member.Role == membershipPending || member.Role == membershipInvited {
+		return org.ID, tx.Model(&Membership{}).Where("org = ? AND uid = ?", org.ID, uid).Update("role", membershipMember).Error
 	}
 	return org.ID, nil
 }
@@ -235,6 +235,7 @@ func (a *app) login(r *http.Request, _ actor) (any, error) {
 					Password:        string(initialHash),
 					Places:          "[]",
 					PlaceVisibility: placeVisibilityActivity,
+					OrgInviteMode:   orgInviteDirect,
 					Caps:            "{}",
 					Quota:           3,
 				}
@@ -324,6 +325,7 @@ func (a *app) createUser(r *http.Request, _ actor) (any, error) {
 		Password:        string(hash),
 		Places:          "[]",
 		PlaceVisibility: placeVisibilityActivity,
+		OrgInviteMode:   orgInviteDirect,
 		Caps:            "{}",
 		Quota:           3,
 	}
@@ -354,6 +356,7 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 		Name            string
 		Places          []Place
 		PlaceVisibility *string
+		OrgInviteMode   *string
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -379,6 +382,13 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 			return nil, bad("无效的位置可见范围")
 		}
 		updates["place_visibility"] = visibility
+	}
+	if in.OrgInviteMode != nil {
+		mode, ok := parseOrgInviteMode(*in.OrgInviteMode)
+		if !ok {
+			return nil, bad("无效的组织邀请模式")
+		}
+		updates["org_invite_mode"] = mode
 	}
 	err := a.db.Model(&User{}).Where("id = ?", in.ID).Updates(updates).Error
 	return true, err

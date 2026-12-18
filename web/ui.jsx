@@ -196,6 +196,7 @@ export function ModeIcon({ mode, size = 15 }) {
   return <Icon size={size} />
 }
 export const placeTitle = (place) => place?.Label || place?.Name || '未选择地点'
+export const isActiveRole = (role) => role === 'member' || role === 'admin'
 export const visibilityLabel = (value) =>
   ({ activity: '仅活动内可见', org: '组织内可见', public: '公开' })[value] || '仅活动内可见'
 export function memberPlaceLabel(member) {

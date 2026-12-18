@@ -38,6 +38,7 @@ import {
   Button,
   EmptyState,
   Field,
+  isActiveRole,
   memberPlaceLabel,
   Modal,
   ModeIcon,
@@ -151,7 +152,7 @@ function GuestManager({ open, onClose, event, state, notify, onChanged }) {
   const org = state.orgs.find((item) => item.id === event.Org)
   const candidates =
     org?.members?.filter(
-      (member) => member.role !== 'pending' && !event.Guests.some((guest) => guest.ID === member.id),
+      (member) => isActiveRole(member.role) && !event.Guests.some((guest) => guest.ID === member.id),
     ) || []
   const canAdd = state.admin || event.Owner === state.uid
   useEffect(() => {

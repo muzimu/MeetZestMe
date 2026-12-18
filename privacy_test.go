@@ -53,6 +53,7 @@ func createPrivacyTestUser(t *testing.T, a *app, username, label, visibility str
 		Name:            label,
 		Places:          encode([]Place{place}),
 		PlaceVisibility: visibility,
+		OrgInviteMode:   orgInviteDirect,
 		Quota:           3,
 		Caps:            "{}",
 	}

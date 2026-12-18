@@ -19,6 +19,7 @@ type userView struct {
 	Email           string         `json:"email"`
 	Places          []Place        `json:"places"`
 	PlaceVisibility string         `json:"place_visibility"`
+	OrgInviteMode   string         `json:"org_invite_mode"`
 	Quota           int            `json:"quota"`
 	Caps            map[string]int `json:"caps"`
 	Usage           map[string]int `json:"usage"`
@@ -26,10 +27,17 @@ type userView struct {
 type memberView struct {
 	ID              int    `json:"id"`
 	Name            string `json:"name"`
+	Username        string `json:"username"`
 	Role            string `json:"role"`
 	Place           *Place `json:"place,omitempty"`
 	HasPlace        bool   `json:"has_place"`
 	PlaceVisibility string `json:"place_visibility,omitempty"`
+}
+type orgUserOption struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	Status   string `json:"status"`
 }
 type publicPlaceView struct {
 	ID    int    `json:"id"`
@@ -89,6 +97,7 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 			Email:           email,
 			Places:          decodePlaces(user.Places),
 			PlaceVisibility: normalizePlaceVisibility(user.PlaceVisibility),
+			OrgInviteMode:   normalizeOrgInviteMode(user.OrgInviteMode),
 			Quota:           user.Quota,
 			Caps:            decodeCaps(user.Caps),
 			Usage:           map[string]int{},
@@ -112,8 +121,8 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		if !u.Admin && errors.Is(err, gorm.ErrRecordNotFound) {
 			continue
 		}
-		if u.Admin && role == "" {
-			role = "admin"
+		if u.Admin {
+			role = membershipAdmin
 		}
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
@@ -122,18 +131,18 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		var members []Membership
 		a.db.Where("org = ?", org.ID).Order("uid").Find(&members)
 		for _, member := range members {
-			if !u.Admin && role == "pending" {
+			if !u.Admin && (role == membershipPending || role == membershipInvited) {
 				continue
 			}
-			if member.Role == "pending" && !u.Admin && role != "admin" {
+			if !activeMembershipRole(member.Role) && !u.Admin && role != membershipAdmin {
 				continue
 			}
 			var user User
-			if a.db.Select("id", "name", "places", "place_visibility").First(&user, member.UID).Error != nil {
+			if a.db.Select("id", "name", "username", "places", "place_visibility").First(&user, member.UID).Error != nil {
 				continue
 			}
-			item := memberView{ID: user.ID, Name: user.Name, Role: member.Role}
-			if member.Role != "pending" {
+			item := memberView{ID: user.ID, Name: user.Name, Username: user.Username, Role: member.Role}
+			if activeMembershipRole(member.Role) {
 				places := decodePlaces(user.Places)
 				item.HasPlace = len(places) > 0
 				item.PlaceVisibility = normalizePlaceVisibility(user.PlaceVisibility)
@@ -198,8 +207,8 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 
 func (a *app) org(r *http.Request, u actor) (any, error) {
 	var in struct {
-		Action, Name, Invite string
-		Org, User            int
+		Action, Name, Invite, Username string
+		Org, User                      int
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -220,7 +229,7 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 				return err
 			}
 			out["org"] = org.ID
-			return tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: "admin"}).Error
+			return tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: membershipAdmin}).Error
 		case "join":
 			id, err := joinInvite(tx, u.ID, in.Invite)
 			out["org"] = id
@@ -234,10 +243,33 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			var member Membership
 			err = tx.Where("org = ? AND uid = ?", org.ID, u.ID).First(&member).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				err = tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: "pending"}).Error
+				err = tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: membershipPending}).Error
+			} else if err == nil && member.Role == membershipInvited {
+				err = tx.Model(&Membership{}).Where("org = ? AND uid = ?", org.ID, u.ID).Update("role", membershipMember).Error
 			}
 			out["org"] = org.ID
 			return err
+		case "accept_invite":
+			result := tx.Model(&Membership{}).
+				Where("org = ? AND uid = ? AND role = ?", in.Org, u.ID, membershipInvited).
+				Update("role", membershipMember)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return bad("邀请已失效")
+			}
+			out["org"] = in.Org
+			return nil
+		case "decline_invite":
+			result := tx.Where("org = ? AND uid = ? AND role = ?", in.Org, u.ID, membershipInvited).Delete(&Membership{})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return bad("邀请已失效")
+			}
+			return nil
 		}
 		var org Organization
 		if err := tx.First(&org, in.Org).Error; err != nil {
@@ -245,7 +277,7 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 		}
 		var membership Membership
 		err := tx.Where("org = ? AND uid = ?", in.Org, u.ID).First(&membership).Error
-		manager := u.Admin || err == nil && membership.Role == "admin"
+		manager := u.Admin || err == nil && membership.Role == membershipAdmin
 		if !manager {
 			return forbidden
 		}
@@ -255,19 +287,124 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			out["invite"] = code
 			out["expires"] = time.Now().Add(7 * 24 * time.Hour).Unix()
 			return tx.Model(&Organization{}).Where("id = ?", in.Org).Updates(map[string]any{"invite": digest(code), "expires": time.Now().Unix() + 604800}).Error
+		case "find_user":
+			username := strings.TrimSpace(in.Username)
+			if !valid(username, 64) {
+				return bad("请输入用户名关键字")
+			}
+			term := strings.ToLower(username)
+			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(term)
+			var targets []User
+			err := tx.Select("id", "name", "username").
+				Where(`LOWER(username) LIKE ? ESCAPE '\'`, "%"+escaped+"%").
+				Order(clause.Expr{
+					SQL:                `CASE WHEN LOWER(username) = ? THEN 0 WHEN LOWER(username) LIKE ? ESCAPE '\' THEN 1 ELSE 2 END`,
+					Vars:               []any{term, escaped + "%"},
+					WithoutParentheses: true,
+				}).
+				Order("username").
+				Limit(12).
+				Find(&targets).Error
+			if err != nil {
+				return err
+			}
+			ids := make([]int, 0, len(targets))
+			for _, target := range targets {
+				ids = append(ids, target.ID)
+			}
+			statuses := map[int]string{}
+			if len(ids) > 0 {
+				var memberships []Membership
+				if err := tx.Where("org = ? AND uid IN ?", in.Org, ids).Find(&memberships).Error; err != nil {
+					return err
+				}
+				for _, existing := range memberships {
+					if activeMembershipRole(existing.Role) {
+						statuses[existing.UID] = membershipMember
+					} else {
+						statuses[existing.UID] = existing.Role
+					}
+				}
+			}
+			users := make([]orgUserOption, 0, len(targets))
+			for _, target := range targets {
+				users = append(users, orgUserOption{
+					ID:       target.ID,
+					Name:     target.Name,
+					Username: target.Username,
+					Status:   statuses[target.ID],
+				})
+			}
+			out["users"] = users
+			return nil
+		case "invite_user":
+			var target User
+			var err error
+			if in.User > 0 {
+				err = lock(tx).Select("id", "name", "org_invite_mode").First(&target, in.User).Error
+			} else {
+				username := strings.TrimSpace(in.Username)
+				if !valid(username, 64) {
+					return bad("请选择要邀请的用户")
+				}
+				err = lock(tx).Select("id", "name", "org_invite_mode").
+					Where("LOWER(username) = ?", strings.ToLower(username)).
+					First(&target).Error
+			}
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return bad("没有找到这个用户")
+			}
+			if err != nil {
+				return err
+			}
+			var existing Membership
+			err = lock(tx).Where("org = ? AND uid = ?", in.Org, target.ID).First(&existing).Error
+			if err == nil {
+				switch {
+				case activeMembershipRole(existing.Role):
+					return bad("该用户已在组织中")
+				case existing.Role == membershipPending:
+					return bad("该用户已提交加入申请，请在加入申请中处理")
+				case existing.Role == membershipInvited:
+					return bad("已向该用户发出邀请，等待对方确认")
+				}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			role := membershipMember
+			joined := true
+			if normalizeOrgInviteMode(target.OrgInviteMode) == orgInviteApproval {
+				role = membershipInvited
+				joined = false
+			}
+			if err := tx.Create(&Membership{Org: in.Org, UID: target.ID, Role: role}).Error; err != nil {
+				if errors.Is(err, gorm.ErrDuplicatedKey) {
+					return bad("该用户已有组织关系，请刷新后重试")
+				}
+				return err
+			}
+			out["user"] = target.ID
+			out["name"] = target.Name
+			out["status"] = role
+			out["joined"] = joined
+			return nil
 		case "approve":
-			return tx.Model(&Membership{}).Where("org = ? AND uid = ? AND role = ?", in.Org, in.User, "pending").Update("role", "member").Error
+			return tx.Model(&Membership{}).Where("org = ? AND uid = ? AND role = ?", in.Org, in.User, membershipPending).Update("role", membershipMember).Error
 		case "reject":
-			return tx.Where("org = ? AND uid = ? AND role = ?", in.Org, in.User, "pending").Delete(&Membership{}).Error
+			return tx.Where("org = ? AND uid = ? AND role = ?", in.Org, in.User, membershipPending).Delete(&Membership{}).Error
+		case "cancel_invite":
+			return tx.Where("org = ? AND uid = ? AND role = ?", in.Org, in.User, membershipInvited).Delete(&Membership{}).Error
 		case "promote", "demote":
 			if !u.Admin && (org.Owner != u.ID || org.Owner == in.User) {
 				return forbidden
 			}
-			role := "admin"
+			role := membershipAdmin
 			if in.Action == "demote" {
-				role = "member"
+				role = membershipMember
 			}
-			return tx.Model(&Membership{}).Where("org = ? AND uid = ? AND role <> ?", in.Org, in.User, "pending").Update("role", role).Error
+			return tx.Model(&Membership{}).
+				Where("org = ? AND uid = ? AND role IN ?", in.Org, in.User, []string{membershipMember, membershipAdmin}).
+				Update("role", role).Error
 		default:
 			return bad("无效操作")
 		}
@@ -277,7 +414,7 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 
 func addGuest(tx *gorm.DB, event, org, uid int) error {
 	var membership Membership
-	err := tx.Where("org = ? AND uid = ? AND role <> ?", org, uid, "pending").First(&membership).Error
+	err := tx.Where("org = ? AND uid = ? AND role IN ?", org, uid, []string{membershipMember, membershipAdmin}).First(&membership).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return bad("参与人必须是组织成员，且不能重复添加")
 	}
@@ -330,7 +467,7 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 			return err
 		}
 		var member Membership
-		err := tx.Where("org = ? AND uid = ? AND role <> ?", in.Org, u.ID, "pending").First(&member).Error
+		err := tx.Where("org = ? AND uid = ? AND role IN ?", in.Org, u.ID, []string{membershipMember, membershipAdmin}).First(&member).Error
 		memberExists := err == nil
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err

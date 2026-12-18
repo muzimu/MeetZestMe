@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, CalendarDays, Check, Clock3, MapPin, Plus, Sparkles, Users, X } from 'lucide-react'
 import { api } from './api.js'
-import { Avatar, AvatarStack, Button, EmptyState, Field, Modal, Select, memberPlaceLabel } from './ui.jsx'
+import { Avatar, AvatarStack, Button, EmptyState, Field, Modal, Select, isActiveRole, memberPlaceLabel } from './ui.jsx'
 
 export function formatDate(value, withYear = false) {
   if (!value) return '时间待定'
@@ -22,7 +22,7 @@ export function timeAgo(unix) {
 }
 
 export function CreateEventModal({ open, onClose, state, onCreated, notify, preset = '' }) {
-  const orgs = state.orgs.filter((org) => org.role !== 'pending')
+  const orgs = state.orgs.filter((org) => isActiveRole(org.role))
   const [orgId, setOrgId] = useState('')
   const [title, setTitle] = useState('')
   const [starts, setStarts] = useState('')
@@ -41,7 +41,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
     setGuests(new Set())
   }, [open, preset])
   const org = orgs.find((item) => String(item.id) === orgId)
-  const members = org?.members?.filter((member) => member.role !== 'pending') || []
+  const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
   const selfMember = members.some((member) => member.id === state.uid)
   const toggle = (id) =>
     setGuests((previous) => {
@@ -184,7 +184,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
 export function EventCard({ event, state, onOpen, featured = false }) {
   const org = state.orgs.find((item) => item.id === event.org)
   const owner = state.users.find((item) => item.id === event.owner)
-  const members = org?.members?.filter((member) => member.role !== 'pending') || []
+  const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
   const date = event.starts ? new Date(event.starts) : null
   return (
     <button className={`event-card ${featured ? 'event-card-featured' : ''}`} onClick={() => onOpen(event.id)}>
