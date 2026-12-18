@@ -1,4 +1,4 @@
-# 复制为 config.yaml 后填写。config*.yaml（config.example.yaml 除外）已被 .gitignore 忽略。
+# 复制到当前目录（deploy/）的 config.yaml 后填写。config*.yaml（config.example.yaml 除外）已被 .gitignore 忽略。
 admin_password: ""
 
 # SQLite 开箱即用；生产可切为 postgres 并填写完整 DSN。

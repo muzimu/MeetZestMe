@@ -16,6 +16,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
+COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/meetzestme .
 
 FROM ${ALPINE_IMAGE}
@@ -27,7 +28,7 @@ RUN apk add --no-cache ca-certificates \
 WORKDIR /app
 COPY --from=go-builder /out/meetzestme /app/meetzestme
 COPY --from=web-builder /src/web/dist /app/web/dist
-COPY config.example.yaml /app/config.example.yaml
+COPY deploy/config.example.yaml /app/config.example.yaml
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/app/meetzestme"]

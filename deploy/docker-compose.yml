@@ -2,7 +2,9 @@ name: meetzestme
 
 services:
   app:
-    build: .
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: meetzestme:latest
     container_name: meetzestme
     restart: unless-stopped

@@ -14,8 +14,8 @@
 - 平台管理员可在「平台管理 → 使用记录」查看每次成功使用平台 AI 的时间、用户、模型，以及扣减后的当日剩余额度；记录按北京时间展示。
 - 用户可填写自己的 OpenAI 兼容 API 地址、Key 与模型，请求由浏览器直接发往模型服务，Key 仅保存在浏览器 `localStorage`，不消耗平台额度。
 - 为本地模型提供带登录令牌鉴权的 HTTP MCP 工具：`find_venues` 与 `current_venues`。
-- 完整移动端适配；预设头像为 DiceBear Adventurer 卡通 SVG。
-- 支持在「我的」中使用当前 AI 接口重新生成头像：AI 提供不同 seed，浏览器使用与预设相同的 DiceBear Adventurer 引擎本地渲染 SVG；每次生成多个方案并保留历史方案，点击选择并确认后才更新个人资料。平台 AI 每次生成消耗 1 次当日额度，个人 API 不消耗平台额度。
+- 完整移动端适配；预设与重新生成的头像均为浅肤色 DiceBear Adventurer 卡通 SVG。
+- 支持在「我的」中重新生成头像：浏览器使用随机 seed 驱动与预设相同的 DiceBear Adventurer 引擎本地渲染 SVG，并固定浅肤色与预设配色；每次生成多个方案并保留历史方案，点击选择并确认后才更新个人资料。不调用平台或个人 AI，不消耗任何 AI 额度。
 
 ## 技术栈
 
@@ -30,7 +30,7 @@
 需要 Go 1.27.5+、Node 22+。
 
 ```bash
-cp config.example.yaml config.yaml
+cp deploy/config.example.yaml deploy/config.yaml
 # 编辑 config.yaml，填入 admin_password、SMTP、高德两个 Key、Magpie URL 与 Key
 
 cd web && npm ci && npm run build && cd ..
@@ -42,12 +42,12 @@ go run .
 也可以直接用 Docker：
 
 ```bash
-docker compose up -d --build
+docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 ## 配置说明
 
-完整示例见 [`config.example.yaml`](./config.example.yaml)。`config.yaml`、`.env*` 和数据库文件均在 `.gitignore` 中，不会进入 Git。
+完整示例见 [`config.example.yaml`](./deploy/config.example.yaml)。`config.yaml`、`.env*` 和数据库文件均在 `.gitignore` 中，不会进入 Git。
 
 - `admin_password`：首次初始化数据库时创建平台管理员 `muzimu` 的密码，不会在之后每次启动时覆盖已有密码。
 - `database.driver`：`sqlite` 或 `postgres`。生产建议使用 PostgreSQL，例如：
@@ -111,7 +111,7 @@ meet.muzimu.cn {
 
 ```bash
 # 本地构建 linux/amd64 镜像并推送到 ACR（阿里云 ACR 需要关闭 provenance/sbom）
-docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+docker buildx build -f deploy/Dockerfile --platform linux/amd64 --provenance=false --sbom=false \
   --build-arg NODE_IMAGE=docker.1ms.run/library/node:24-alpine \
   --build-arg GO_IMAGE=docker.m.daocloud.io/library/golang:1.27.5-alpine \
   --build-arg ALPINE_IMAGE=docker.1ms.run/library/alpine:3.22 \
