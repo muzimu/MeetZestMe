@@ -2996,6 +2996,94 @@ textarea {
   place-items: center;
   padding: 4px;
 }
+.saved-places {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+.saved-places-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.saved-places-head svg {
+  color: var(--coral-dark);
+  flex: 0 0 auto;
+}
+.saved-places-head b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-places-head small {
+  margin-left: auto;
+  font-size: 8px;
+  font-weight: 400;
+  color: #aaa79e;
+  flex: 0 0 auto;
+}
+.saved-places-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.saved-place-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: #fffefb;
+  color: var(--ink-soft);
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 10px;
+  line-height: 1.5;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease;
+}
+.saved-place-chip svg {
+  flex: 0 0 auto;
+}
+.saved-place-chip > svg:first-child {
+  color: var(--coral-dark);
+}
+.saved-place-chip b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-place-chip em {
+  font-style: normal;
+  font-size: 8px;
+  background: var(--yellow-soft);
+  color: #8a6a1f;
+  border-radius: 4px;
+  padding: 0 4px;
+  flex: 0 0 auto;
+}
+.saved-place-chip:hover {
+  border-color: #a6c6b1;
+  background: #f3f6ef;
+}
+.saved-place-chip.active {
+  border-color: #a6c6b1;
+  background: var(--green-soft);
+  color: var(--forest);
+  font-weight: 600;
+}
+.saved-place-chip.active em {
+  background: #fffdf8;
+  color: #427259;
+}
 .search-results {
   position: relative;
   margin-top: 5px;
@@ -6695,6 +6783,10 @@ textarea {
     padding: 9px;
   }
   .picked-place b {
+    font-size: 11px;
+  }
+  .saved-place-chip {
+    padding: 5px 10px;
     font-size: 11px;
   }
   .search-input {

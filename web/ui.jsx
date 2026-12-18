@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
+  Bookmark,
   Bike,
   BusFront,
   Car,
@@ -209,13 +210,21 @@ export function memberPlaceLabel(member) {
   return '尚未设置默认位置'
 }
 
-export function PlacePicker({ value, onChange, placeholder = '搜索小区、公司或地铁站…', compact = false }) {
+export function PlacePicker({
+  value,
+  onChange,
+  placeholder = '搜索小区、公司或地铁站…',
+  compact = false,
+  savedPlaces = [],
+  savedTitle = '我的常用地点',
+}) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState([])
   const [searching, setSearching] = useState(false)
   const [open, setOpen] = useState(false)
   const [message, setMessage] = useState('')
   const seq = useRef(0)
+  const saved = (savedPlaces || []).filter((item) => item?.Location)
   useEffect(() => {
     const q = query.trim()
     if (q.length < 2) {
@@ -254,6 +263,12 @@ export function PlacePicker({ value, onChange, placeholder = '搜索小区、公
     setResults([])
     setOpen(false)
   }
+  const chooseSaved = (item) => {
+    onChange({ ...item, Mode: item.Mode || 'transit', Strategy: item.Strategy ?? 7 })
+    setQuery('')
+    setResults([])
+    setOpen(false)
+  }
   return (
     <div className={`place-picker ${compact ? 'place-picker-compact' : ''}`}>
       {value?.Location && !query && (
@@ -268,6 +283,35 @@ export function PlacePicker({ value, onChange, placeholder = '搜索小区、公
           <button type="button" onClick={() => onChange(null)} aria-label="清除地点">
             <X size={16} />
           </button>
+        </div>
+      )}
+      {saved.length > 0 && (
+        <div className="saved-places">
+          <span className="saved-places-head">
+            <Bookmark size={12} />
+            <b>{savedTitle}</b>
+            <small>点击直接选用</small>
+          </span>
+          <div className="saved-places-list">
+            {saved.map((item, index) => {
+              const active = !!value?.Location && value.Location === item.Location
+              return (
+                <button
+                  type="button"
+                  key={`${item.ID || item.Location}-${index}`}
+                  className={`saved-place-chip ${active ? 'active' : ''}`}
+                  onClick={() => chooseSaved(item)}
+                  title={`${item.Name}${item.Address ? ` · ${item.Address}` : ''}`}
+                  aria-pressed={active}
+                >
+                  <MapPin size={12} />
+                  <b>{item.Label || item.Name}</b>
+                  {index === 0 && <em>默认</em>}
+                  {active && <Check size={12} />}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
       <div className="search-input">

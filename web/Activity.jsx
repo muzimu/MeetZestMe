@@ -154,6 +154,8 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
   const [defaultPrompt, setDefaultPrompt] = useState(null)
   const [defaultSaving, setDefaultSaving] = useState(false)
   const org = state.orgs.find((item) => item.id === event.Org)
+  const savedPlacesOf = (id) =>
+    (state.users.find((user) => user.id === id)?.places || []).filter((item) => item?.Location)
   const candidates =
     org?.members?.filter(
       (member) => isActiveRole(member.role) && !event.Guests.some((guest) => guest.ID === member.id),
@@ -261,9 +263,11 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
                   <>
                     <PlacePicker
                       value={place.Location ? place : null}
+                      savedPlaces={savedPlacesOf(guest.ID)}
+                      savedTitle={guest.ID === state.uid ? '我的常用地点' : `${guest.Name} 的常用地点`}
                       onChange={(next) => {
                         if (!next) updatePlace(guest.ID, { ID: '', Name: '', Address: '', Location: '', City: '' })
-                        else updatePlace(guest.ID, { ...next, Label: guest.Place.Label || '' })
+                        else updatePlace(guest.ID, next)
                       }}
                     />
                     <ModeChooser place={place} onChange={(next) => updatePlace(guest.ID, next)} />
