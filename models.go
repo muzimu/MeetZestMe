@@ -168,6 +168,18 @@ type DailyUsage struct {
 
 func (DailyUsage) TableName() string { return "usage" }
 
+type AIUsageLog struct {
+	ID        int    `gorm:"primaryKey"`
+	UID       int    `gorm:"not null;index"`
+	Day       string `gorm:"size:10;not null"`
+	Model     string `gorm:"size:180;not null"`
+	Remaining int    `gorm:"not null"`
+	Quota     int    `gorm:"not null"`
+	Created   int64  `gorm:"not null;index"`
+}
+
+func (AIUsageLog) TableName() string { return "ai_usage_logs" }
+
 type Setting struct {
 	ID   int    `gorm:"primaryKey"`
 	Data string `gorm:"type:text;not null"`
@@ -175,7 +187,7 @@ type Setting struct {
 
 func (Setting) TableName() string { return "settings" }
 
-var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Organization{}, &Membership{}, &EventRow{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &Setting{}}
+var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Organization{}, &Membership{}, &EventRow{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
 
 func openDB(cfg config) (*gorm.DB, error) {
 	driver := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))

@@ -152,39 +152,81 @@ func modelID(name string) string {
 	return name
 }
 
+func takeQuota(tx *gorm.DB, uid int, day, model string) (int, int, error) {
+	var user User
+	if err := lock(tx).First(&user, uid).Error; err != nil {
+		return 0, 0, err
+	}
+	var usages []DailyUsage
+	if err := tx.Where("uid = ? AND day = ?", uid, day).Find(&usages).Error; err != nil {
+		return 0, 0, err
+	}
+	used := 0
+	var entry *DailyUsage
+	for i := range usages {
+		used += usages[i].Count
+		if usages[i].Model == model {
+			entry = &usages[i]
+		}
+	}
+	modelUsed := 0
+	if entry != nil {
+		modelUsed = entry.Count
+	}
+	if used >= user.Quota {
+		return 0, 0, problem{429, "今日共享额度已用完，可改用个人 API"}
+	}
+	if maxForModel, exists := decodeCaps(user.Caps)[model]; exists && modelUsed >= maxForModel {
+		return 0, 0, problem{429, "该模型今日额度已用完"}
+	}
+	if entry == nil {
+		if err := tx.Create(&DailyUsage{UID: uid, Day: day, Model: model, Count: 1}).Error; err != nil {
+			return 0, 0, err
+		}
+	} else {
+		entry.Count++
+		if err := tx.Save(entry).Error; err != nil {
+			return 0, 0, err
+		}
+	}
+	return user.Quota - used - 1, user.Quota, nil
+}
+
 func (a *app) reserve(uid int, day, model string) error {
 	return a.transaction(func(tx *gorm.DB) error {
-		var user User
-		if err := lock(tx).First(&user, uid).Error; err != nil {
+		_, _, err := takeQuota(tx, uid, day, model)
+		return err
+	})
+}
+
+func (a *app) reserveUsage(uid int, day, model string) (AIUsageLog, error) {
+	var record AIUsageLog
+	err := a.transaction(func(tx *gorm.DB) error {
+		remaining, quota, err := takeQuota(tx, uid, day, model)
+		if err != nil {
 			return err
 		}
-		var usages []DailyUsage
-		if err := tx.Where("uid = ? AND day = ?", uid, day).Find(&usages).Error; err != nil {
+		record = AIUsageLog{
+			UID:       uid,
+			Day:       day,
+			Model:     model,
+			Remaining: remaining,
+			Quota:     quota,
+			Created:   time.Now().Unix(),
+		}
+		return tx.Create(&record).Error
+	})
+	return record, err
+}
+
+func (a *app) refundUsage(uid int, day, model string, recordID int) error {
+	return a.transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&DailyUsage{}).
+			Where("uid = ? AND day = ? AND model = ? AND count > 0", uid, day, model).
+			Update("count", gorm.Expr("count - 1")).Error; err != nil {
 			return err
 		}
-		used := 0
-		var entry *DailyUsage
-		for i := range usages {
-			used += usages[i].Count
-			if usages[i].Model == model {
-				entry = &usages[i]
-			}
-		}
-		modelUsed := 0
-		if entry != nil {
-			modelUsed = entry.Count
-		}
-		if used >= user.Quota {
-			return problem{429, "今日共享额度已用完，可改用个人 API"}
-		}
-		if maxForModel, exists := decodeCaps(user.Caps)[model]; exists && modelUsed >= maxForModel {
-			return problem{429, "该模型今日额度已用完"}
-		}
-		if entry == nil {
-			return tx.Create(&DailyUsage{UID: uid, Day: day, Model: model, Count: 1}).Error
-		}
-		entry.Count++
-		return tx.Save(entry).Error
+		return tx.Where("id = ? AND uid = ?", recordID, uid).Delete(&AIUsageLog{}).Error
 	})
 }
 
@@ -359,14 +401,15 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	day, model := today(), modelID(in.Model)
-	if err = a.reserve(u.ID, day, model); err != nil {
+	usage, err := a.reserveUsage(u.ID, day, model)
+	if err != nil {
 		reply(w, nil, err)
 		return
 	}
 	charged := false
 	defer func() {
 		if !charged {
-			a.db.Model(&DailyUsage{}).Where("uid = ? AND day = ? AND model = ? AND count > 0", u.ID, day, model).Update("count", gorm.Expr("count - 1"))
+			_ = a.refundUsage(u.ID, day, model, usage.ID)
 		}
 	}()
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")

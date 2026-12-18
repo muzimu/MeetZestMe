@@ -7,6 +7,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  History,
   KeyRound,
   LockKeyhole,
   MapPin,
@@ -37,6 +38,21 @@ const emptyPlace = () => ({
   Cost: 0,
 })
 const normalized = (model) => (model === 'deepseek/deepseek-flash' ? 'deepseek-flash' : model)
+const usageTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+})
+const formatUsageTime = (unix) => {
+  const date = new Date(Number(unix) * 1000)
+  if (Number.isNaN(date.getTime())) return '—'
+  return usageTimeFormat.format(date).replaceAll('/', '-')
+}
 
 function EditPlaces({ user, onClose, refresh, notify }) {
   const [name, setName] = useState(user.name)
@@ -243,6 +259,12 @@ export default function Admin({ state, refresh, notify }) {
   const [syncing, setSyncing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [showKey, setShowKey] = useState(false)
+  const [usageRecords, setUsageRecords] = useState([])
+  const [usageTotal, setUsageTotal] = useState(0)
+  const [usageLoaded, setUsageLoaded] = useState(false)
+  const [usageLoading, setUsageLoading] = useState(false)
+  const [usageHasMore, setUsageHasMore] = useState(false)
+  const [usageNextBefore, setUsageNextBefore] = useState(0)
   useEffect(() => {
     const ai = state.ai || {}
     setSettings({
@@ -354,6 +376,27 @@ export default function Admin({ state, refresh, notify }) {
       setSaving(false)
     }
   }
+  async function loadUsage(before = 0) {
+    setUsageLoading(true)
+    try {
+      const query = new URLSearchParams({ limit: '100' })
+      if (before > 0) query.set('before', String(before))
+      const data = await api(`/api/admin/usage?${query}`)
+      setUsageRecords((previous) => (before > 0 ? [...previous, ...(data.records || [])] : data.records || []))
+      setUsageTotal(data.total || 0)
+      setUsageHasMore(Boolean(data.has_more))
+      setUsageNextBefore(data.next_before || 0)
+      setUsageLoaded(true)
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setUsageLoading(false)
+    }
+  }
+  function openUsageTab() {
+    setTab('usage')
+    if (!usageLoaded && !usageLoading) loadUsage()
+  }
   const presetNames = ['KTV', '羽毛球', '汤泉', '牛New寿喜烧', '江西菜']
   return (
     <div className="page-wrap admin-page">
@@ -361,7 +404,7 @@ export default function Admin({ state, refresh, notify }) {
         <div>
           <span className="eyebrow">PLATFORM ADMINISTRATION</span>
           <h1>平台管理</h1>
-          <p>管理成员、模型接入与每日额度。仅默认管理员 muzimu 可以访问这里。</p>
+          <p>管理成员、模型接入、每日额度与使用记录。仅默认管理员 muzimu 可以访问这里。</p>
         </div>
         <span className="admin-badge">
           <ShieldCheck size={16} /> 平台管理员
@@ -370,6 +413,9 @@ export default function Admin({ state, refresh, notify }) {
       <div className="admin-tabs">
         <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}>
           <Users size={17} /> 用户与额度 <i>{state.users.length}</i>
+        </button>
+        <button className={tab === 'usage' ? 'active' : ''} onClick={openUsageTab}>
+          <History size={17} /> 使用记录 {usageLoaded && <i>{usageTotal}</i>}
         </button>
         <button className={tab === 'ai' ? 'active' : ''} onClick={() => setTab('ai')}>
           <Bot size={17} /> 模型与 AI 接入
@@ -512,6 +558,103 @@ export default function Admin({ state, refresh, notify }) {
             </table>
             {users.length === 0 && <div className="table-empty">没有匹配的用户</div>}
           </div>
+        </section>
+      )}
+      {tab === 'usage' && (
+        <section className="admin-card">
+          <div className="admin-card-head">
+            <div>
+              <span className="eyebrow">PLATFORM AI AUDIT</span>
+              <h2>AI 使用记录</h2>
+              <p>
+                记录每次成功使用平台 AI 的时间、用户、模型，以及扣减后的当日剩余额度。按北京时间展示，最新记录在前；个人
+                API 不消耗平台额度，因此不计入。
+              </p>
+            </div>
+            <div className="admin-head-actions">
+              {usageLoaded && <span className="usage-total">共 {usageTotal} 条</span>}
+              <Button variant="soft" icon={RefreshCw} loading={usageLoading} onClick={() => loadUsage()}>
+                刷新
+              </Button>
+            </div>
+          </div>
+          <div className="user-table-wrap">
+            <table className="user-table usage-table">
+              <thead>
+                <tr>
+                  <th>使用时间</th>
+                  <th>用户</th>
+                  <th>模型</th>
+                  <th>剩余额度</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usageRecords.map((record) => {
+                  const remaining = record.quota
+                    ? Math.min(100, Math.max(0, (record.remaining / record.quota) * 100))
+                    : 0
+                  return (
+                    <tr key={record.id}>
+                      <td>
+                        <span className="usage-time">
+                          {formatUsageTime(record.time)}
+                          <small>北京时间</small>
+                        </span>
+                      </td>
+                      <td>
+                        <div className="user-cell">
+                          <Avatar name={record.name} id={record.user_id} />
+                          <span>
+                            <b>{record.name}</b>
+                            <small>
+                              {record.username ? `@${record.username} · ` : ''}ID {record.user_id}
+                            </small>
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="usage-model">
+                          <Bot size={14} />
+                          <b>{record.model}</b>
+                        </span>
+                      </td>
+                      <td>
+                        <div className="usage-remaining">
+                          <span>
+                            <b>{record.remaining}</b> / {record.quota} 次
+                          </span>
+                          <i>
+                            <em style={{ width: `${remaining}%` }} />
+                          </i>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            {usageLoading && usageRecords.length === 0 && (
+              <div className="table-empty">正在读取使用记录…</div>
+            )}
+            {!usageLoading && usageLoaded && usageRecords.length === 0 && (
+              <div className="table-empty">还没有平台 AI 使用记录</div>
+            )}
+            {!usageLoading && !usageLoaded && (
+              <div className="table-empty">暂时没有读取到使用记录，请点击刷新重试</div>
+            )}
+          </div>
+          {usageRecords.length > 0 && (
+            <div className="usage-footer">
+              <span>
+                已显示 {usageRecords.length} / {usageTotal} 条 · 最新记录在前
+              </span>
+              {usageHasMore && (
+                <Button variant="soft" loading={usageLoading} onClick={() => loadUsage(usageNextBefore)}>
+                  加载更多
+                </Button>
+              )}
+            </div>
+          )}
         </section>
       )}
       {tab === 'ai' && (
