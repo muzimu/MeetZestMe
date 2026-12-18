@@ -4565,6 +4565,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 4px;
+  width: max-content;
   background: #fffdf6;
   border-radius: 15px;
   padding: 2px 8px 2px 2px;
@@ -4572,6 +4573,12 @@ textarea {
   font-size: 10px;
   font-weight: 700;
   color: var(--forest);
+}
+.amap-person span {
+  max-width: 96px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .amap-person .avatar {
   width: 24px;

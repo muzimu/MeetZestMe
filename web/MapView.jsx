@@ -18,6 +18,65 @@ function parsePath(value) {
     .filter(Boolean)
 }
 
+const markerAnchor = 14
+
+function rectsOverlap(first, second) {
+  return (
+    first.left < second.right &&
+    first.right > second.left &&
+    first.top < second.bottom &&
+    first.bottom > second.top
+  )
+}
+
+function layoutPersonMarkers(AMap, mapInstance, entries, container) {
+  if (!entries.length) return
+  const placed = []
+  const mapWidth = container?.clientWidth || 0
+  const mapHeight = container?.clientHeight || 0
+  for (const entry of entries) {
+    const point = mapInstance.lngLatToContainer(entry.position)
+    if (!point) continue
+    const anchorX = typeof point.getX === 'function' ? point.getX() : point.x
+    const anchorY = typeof point.getY === 'function' ? point.getY() : point.y
+    const width = entry.content.offsetWidth || 56
+    const height = entry.content.offsetHeight || 28
+    const stepY = height + 4
+    const stepX = width + 4
+    const candidates = [{ deltaX: 0, deltaY: 0 }]
+    for (let ring = 1; ring <= entries.length; ring += 1) {
+      candidates.push({ deltaX: 0, deltaY: ring * stepY })
+      candidates.push({ deltaX: 0, deltaY: -ring * stepY })
+    }
+    for (let ring = 1; ring <= 2; ring += 1) {
+      candidates.push({ deltaX: ring * stepX, deltaY: 0 })
+      candidates.push({ deltaX: -ring * stepX, deltaY: 0 })
+    }
+    const buildRect = (candidate) => ({
+      left: anchorX - markerAnchor + candidate.deltaX,
+      top: anchorY - markerAnchor + candidate.deltaY,
+      right: anchorX - markerAnchor + candidate.deltaX + width,
+      bottom: anchorY - markerAnchor + candidate.deltaY + height,
+    })
+    const fitsInside = (rect) =>
+      !mapWidth ||
+      !mapHeight ||
+      (rect.left >= 4 && rect.top >= 4 && rect.right <= mapWidth - 4 && rect.bottom <= mapHeight - 4)
+    const isFree = (rect) => !placed.some((other) => rectsOverlap(rect, other))
+    const chosen =
+      candidates.find((candidate) => {
+        const rect = buildRect(candidate)
+        return fitsInside(rect) && isFree(rect)
+      }) ||
+      candidates.find((candidate) => isFree(buildRect(candidate))) ||
+      candidates[candidates.length - 1]
+    placed.push(buildRect(chosen))
+    entry.marker.setOffset(
+      new AMap.Pixel(-markerAnchor + chosen.deltaX, -markerAnchor + chosen.deltaY),
+    )
+  }
+}
+
 function SchematicMap({ event, candidate, selectedGuest }) {
   const guests = event.Guests || []
   const locatedGuests = guests.filter((guest) => parseLocation(guest.Place?.Location))
@@ -219,6 +278,7 @@ export default function MapView({ event, candidate, selectedGuest }) {
     const mapInstance = map.current
     mapInstance.clearMap()
     const overlays = []
+    const people = []
     for (const [index, guest] of (event.Guests || []).entries()) {
       const position = parseLocation(guest.Place?.Location)
       if (!position) continue
@@ -228,7 +288,13 @@ export default function MapView({ event, candidate, selectedGuest }) {
       content.innerHTML = `<img class="avatar avatar-photo" alt="" aria-hidden="true" /><span></span>`
       content.querySelector('img').src = avatarSrc(guest.Name, guest.ID, guest.Avatar)
       content.querySelector('span').textContent = guest.Name
-      overlays.push(new AMap.Marker({ position, content, offset: new AMap.Pixel(-14, -14) }))
+      const marker = new AMap.Marker({
+        position,
+        content,
+        offset: new AMap.Pixel(-markerAnchor, -markerAnchor),
+      })
+      people.push({ marker, content, position })
+      overlays.push(marker)
     }
     if (candidate) {
       const destination = parseLocation(candidate.Place.Location)
@@ -262,11 +328,20 @@ export default function MapView({ event, candidate, selectedGuest }) {
     }
     mapInstance.add(overlays)
     if (overlays.length) {
-      mapInstance.setFitView(overlays, false, [70, 70, 70, 70], 14)
+      mapInstance.setFitView(overlays, true, [70, 70, 70, 70], 14)
     } else {
       const origin = (event.Guests || []).map((guest) => parseLocation(guest.Place?.Location)).find(Boolean)
       if (origin) mapInstance.setZoomAndCenter(12, origin)
       else mapInstance.setZoom(11)
+    }
+    if (!people.length) return
+    const layoutMarkers = () => layoutPersonMarkers(AMap, mapInstance, people, container.current)
+    layoutMarkers()
+    mapInstance.on('zoomend', layoutMarkers)
+    mapInstance.on('resize', layoutMarkers)
+    return () => {
+      mapInstance.off('zoomend', layoutMarkers)
+      mapInstance.off('resize', layoutMarkers)
     }
   }, [ready, event.Guests, event.Result, candidate?.Place?.ID, selectedGuest])
   const modes = useMemo(
