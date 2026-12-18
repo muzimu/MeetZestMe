@@ -4442,6 +4442,12 @@ textarea {
 .schema-marker.dimmed {
   opacity: 0.22;
 }
+.schema-origin .avatar {
+  width: 24px;
+  height: 24px;
+  border: 2px solid #fffaf1;
+  box-shadow: 0 0 0 2px var(--route-color, var(--coral)), 0 3px 7px rgba(25, 45, 34, 0.22);
+}
 .schema-destination {
   z-index: 6;
 }
@@ -4470,20 +4476,20 @@ textarea {
 .amap-person {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   background: #fffdf6;
-  border-radius: 12px;
-  padding: 2px 7px 2px 2px;
+  border-radius: 15px;
+  padding: 2px 8px 2px 2px;
   box-shadow: 0 3px 9px rgba(19, 44, 31, 0.19);
   font-size: 10px;
   font-weight: 700;
   color: var(--forest);
 }
-.amap-person i {
-  width: 20px;
-  height: 20px;
-  background: var(--coral);
-  border-radius: 50%;
+.amap-person .avatar {
+  width: 24px;
+  height: 24px;
+  border: 2px solid #fffdf6;
+  box-shadow: 0 0 0 2px var(--route-color, var(--coral));
 }
 .amap-person.dimmed {
   opacity: 0.25;
@@ -4539,10 +4545,11 @@ textarea {
   min-width: 0;
   flex: 1;
 }
-.map-legend i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.map-legend .avatar {
+  width: 22px;
+  height: 22px;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 2px var(--route-color, var(--coral));
   flex: 0 0 auto;
 }
 .map-legend > div > span {

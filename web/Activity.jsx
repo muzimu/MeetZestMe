@@ -36,12 +36,14 @@ import {
   Avatar,
   AvatarStack,
   Button,
+  Confirm,
   EmptyState,
   Field,
   isActiveRole,
   memberPlaceLabel,
   Modal,
   ModeIcon,
+  placeTitle,
   PlacePicker,
   Select,
   Spinner,
@@ -145,10 +147,12 @@ function ModeChooser({ place, onChange }) {
   )
 }
 
-function GuestManager({ open, onClose, event, state, notify, onChanged }) {
+function GuestManager({ open, onClose, event, state, notify, onChanged, refresh }) {
   const [chosen, setChosen] = useState({})
   const [saving, setSaving] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
+  const [defaultPrompt, setDefaultPrompt] = useState(null)
+  const [defaultSaving, setDefaultSaving] = useState(false)
   const org = state.orgs.find((item) => item.id === event.Org)
   const candidates =
     org?.members?.filter(
@@ -173,13 +177,30 @@ function GuestManager({ open, onClose, event, state, notify, onChanged }) {
     setSaving(true)
     try {
       await api(`/api/event/${event.ID}/guest`, { method: 'POST', body: { User: id, Place: place } })
+      const me = state.users.find((user) => user.id === state.uid)
+      const defaultLocation = me?.places?.[0]?.Location
       notify('本次出发位置已更新，重新选址后生效')
       await onChanged()
       onClose()
+      if (id === state.uid && place.Location !== defaultLocation) setDefaultPrompt(place)
     } catch (error) {
       notify(error.message, 'error')
     } finally {
       setSaving(false)
+    }
+  }
+  async function saveAsDefault() {
+    if (!defaultPrompt) return
+    setDefaultSaving(true)
+    try {
+      await api('/api/profile/default-place', { method: 'POST', body: { Place: defaultPrompt } })
+      notify('已把此位置设为默认位置')
+      await refresh()
+      setDefaultPrompt(null)
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setDefaultSaving(false)
     }
   }
   async function addGuest(id) {
@@ -196,125 +217,141 @@ function GuestManager({ open, onClose, event, state, notify, onChanged }) {
     }
   }
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="本次聚会，从哪里出发？"
-      eyebrow={`${event.Guests.length} PEOPLE · THIS GATHERING`}
-      size="large"
-    >
-      <div className="guest-manager-intro">
-        <MapPin size={18} />
-        <p>
-          这里修改的只是<strong>本次活动</strong>
-          的出发位置，不会改动成员的个人默认位置。只有你自己和平台管理员可以修改你的本次位置。
-        </p>
-      </div>
-      <div className="guest-edit-list">
-        {event.Guests.map((guest) => {
-          const editable = state.admin || guest.ID === state.uid
-          const place = chosen[guest.ID] || guest.Place
-          return (
-            <article className="guest-edit-card" key={guest.ID}>
-              <div className="guest-edit-head">
-                <div className="guest-edit-person">
-                  <Avatar name={guest.Name} id={guest.ID} />
-                  <div>
-                    <b>
-                      {guest.Name}
-                      {guest.ID === state.uid && <em>我</em>}
-                    </b>
-                    <small>{editable ? '修改仅用于本次活动' : '由成员本人设置本次出发点'}</small>
+    <>
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="本次聚会，从哪里出发？"
+        eyebrow={`${event.Guests.length} PEOPLE · THIS GATHERING`}
+        size="large"
+      >
+        <div className="guest-manager-intro">
+          <MapPin size={18} />
+          <p>
+            这里修改的只是<strong>本次活动</strong>
+            的出发位置，不会自动改动成员的个人默认位置，保存后可选择把本次位置设为你的默认位置。只有你自己和平台管理员可以修改你的本次位置。
+          </p>
+        </div>
+        <div className="guest-edit-list">
+          {event.Guests.map((guest) => {
+            const editable = state.admin || guest.ID === state.uid
+            const place = chosen[guest.ID] || guest.Place
+            return (
+              <article className="guest-edit-card" key={guest.ID}>
+                <div className="guest-edit-head">
+                  <div className="guest-edit-person">
+                    <Avatar name={guest.Name} id={guest.ID} />
+                    <div>
+                      <b>
+                        {guest.Name}
+                        {guest.ID === state.uid && <em>我</em>}
+                      </b>
+                      <small>{editable ? '修改仅用于本次活动' : '由成员本人设置本次出发点'}</small>
+                    </div>
                   </div>
+                  {editable ? (
+                    <span className="editing-pill">可编辑</span>
+                  ) : (
+                    <span className="locked-pill">
+                      <LockKeyhole size={12} /> 本人可改
+                    </span>
+                  )}
                 </div>
                 {editable ? (
-                  <span className="editing-pill">可编辑</span>
-                ) : (
-                  <span className="locked-pill">
-                    <LockKeyhole size={12} /> 本人可改
-                  </span>
-                )}
-              </div>
-              {editable ? (
-                <>
-                  <PlacePicker
-                    value={place.Location ? place : null}
-                    onChange={(next) => {
-                      if (!next) updatePlace(guest.ID, { ID: '', Name: '', Address: '', Location: '', City: '' })
-                      else updatePlace(guest.ID, { ...next, Label: guest.Place.Label || '' })
-                    }}
-                  />
-                  <ModeChooser place={place} onChange={(next) => updatePlace(guest.ID, next)} />
-                  <div className="guest-save-row">
-                    <small>
-                      {event.Result ? '保存后当前路线结果会失效，需要重新计算。' : '地点与交通方式会用于本次计算。'}
-                    </small>
-                    <Button size="sm" loading={saving} onClick={() => saveGuest(guest.ID)}>
-                      保存本次位置
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <div className="guest-locked-place">
-                  <span>
-                    <MapPin size={16} />
-                  </span>
-                  <div>
-                    <b>{place.Label || place.Name || '尚未选择位置'}</b>
-                    <small>{place.Address || '等待该成员设置'}</small>
-                  </div>
-                  <span className="mode-pill">
-                    <ModeIcon mode={place.Mode} size={13} />
-                    {transportName(place.Mode)}
-                  </span>
-                </div>
-              )}
-            </article>
-          )
-        })}
-      </div>
-      {canAdd && (
-        <div className="add-guest-panel">
-          <div className="add-guest-head">
-            <div>
-              <b>再邀请几位伙伴</b>
-              <small>新参与人默认使用自己的默认位置与交通方式。</small>
-            </div>
-            {!addOpen && (
-              <Button variant="soft" icon={UserPlus} onClick={() => setAddOpen(true)}>
-                添加参与人
-              </Button>
-            )}
-          </div>
-          {addOpen &&
-            (candidates.length ? (
-              <div className="add-guest-list">
-                {candidates.map((member) => (
-                  <button key={member.id} disabled={saving} onClick={() => addGuest(member.id)}>
-                    <Avatar name={member.name} id={member.id} />
-                    <span>
-                      <b>{member.name}</b>
+                  <>
+                    <PlacePicker
+                      value={place.Location ? place : null}
+                      onChange={(next) => {
+                        if (!next) updatePlace(guest.ID, { ID: '', Name: '', Address: '', Location: '', City: '' })
+                        else updatePlace(guest.ID, { ...next, Label: guest.Place.Label || '' })
+                      }}
+                    />
+                    <ModeChooser place={place} onChange={(next) => updatePlace(guest.ID, next)} />
+                    <div className="guest-save-row">
                       <small>
-                        {member.place
-                          ? `${member.place.Label || member.place.Name} · ${transportName(member.place.Mode)}`
-                          : memberPlaceLabel(member)}
+                        {event.Result ? '保存后当前路线结果会失效，需要重新计算。' : '地点与交通方式会用于本次计算。'}
                       </small>
+                      <Button size="sm" loading={saving} onClick={() => saveGuest(guest.ID)}>
+                        保存本次位置
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="guest-locked-place">
+                    <span>
+                      <MapPin size={16} />
                     </span>
-                    <UserPlus size={17} />
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="no-request">这个组织里可添加的成员都在活动里了。</p>
-            ))}
+                    <div>
+                      <b>{place.Label || place.Name || '尚未选择位置'}</b>
+                      <small>{place.Address || '等待该成员设置'}</small>
+                    </div>
+                    <span className="mode-pill">
+                      <ModeIcon mode={place.Mode} size={13} />
+                      {transportName(place.Mode)}
+                    </span>
+                  </div>
+                )}
+              </article>
+            )
+          })}
         </div>
-      )}
-      <div className="modal-actions">
-        <Button variant="primary" className="guest-manager-done" onClick={onClose}>
-          完成
-        </Button>
-      </div>
-    </Modal>
+        {canAdd && (
+          <div className="add-guest-panel">
+            <div className="add-guest-head">
+              <div>
+                <b>再邀请几位伙伴</b>
+                <small>新参与人默认使用自己的默认位置与交通方式。</small>
+              </div>
+              {!addOpen && (
+                <Button variant="soft" icon={UserPlus} onClick={() => setAddOpen(true)}>
+                  添加参与人
+                </Button>
+              )}
+            </div>
+            {addOpen &&
+              (candidates.length ? (
+                <div className="add-guest-list">
+                  {candidates.map((member) => (
+                    <button key={member.id} disabled={saving} onClick={() => addGuest(member.id)}>
+                      <Avatar name={member.name} id={member.id} />
+                      <span>
+                        <b>{member.name}</b>
+                        <small>
+                          {member.place
+                            ? `${member.place.Label || member.place.Name} · ${transportName(member.place.Mode)}`
+                            : memberPlaceLabel(member)}
+                        </small>
+                      </span>
+                      <UserPlus size={17} />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="no-request">这个组织里可添加的成员都在活动里了。</p>
+              ))}
+          </div>
+        )}
+        <div className="modal-actions">
+          <Button variant="primary" className="guest-manager-done" onClick={onClose}>
+            完成
+          </Button>
+        </div>
+      </Modal>
+      <Confirm
+        open={!!defaultPrompt}
+        title="设为默认位置？"
+        text={
+          defaultPrompt
+            ? `是否把「${placeTitle(defaultPrompt)}」设置为你的默认位置？之后发起或参与活动会自动使用这个位置与交通方式。`
+            : ''
+        }
+        confirmText="设为默认位置"
+        cancelText="暂不设置"
+        busy={defaultSaving}
+        onConfirm={saveAsDefault}
+        onClose={() => !defaultSaving && setDefaultPrompt(null)}
+      />
+    </>
   )
 }
 
@@ -1105,6 +1142,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
         event={event}
         state={state}
         notify={notify}
+        refresh={refresh}
         onChanged={async () => {
           setHighlightGuest(null)
           const latest = await fetchEvent(false)

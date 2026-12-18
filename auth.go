@@ -390,7 +390,51 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 		}
 		updates["org_invite_mode"] = mode
 	}
-	err := a.db.Model(&User{}).Where("id = ?", in.ID).Updates(updates).Error
+	err := a.transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&User{}).Where("id = ?", in.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		if len(in.Places) == 0 {
+			return nil
+		}
+		return fillEmptyGuestPlaces(tx, in.ID, in.Places[0])
+	})
+	return true, err
+}
+func (a *app) defaultPlace(r *http.Request, u actor) (any, error) {
+	var in struct {
+		Place *Place
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Place == nil {
+		return nil, bad("请从高德搜索结果或地图中选择位置")
+	}
+	if err := in.Place.validate(); err != nil {
+		return nil, err
+	}
+	place := *in.Place
+	err := a.transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := lock(tx).Select("id", "places").First(&user, u.ID).Error; err != nil {
+			return err
+		}
+		places := []Place{place}
+		for _, existing := range decodePlaces(user.Places) {
+			if sameLocation(existing.Location, place.Location) {
+				continue
+			}
+			places = append(places, existing)
+		}
+		if len(places) > 5 {
+			places = places[:5]
+		}
+		if err := tx.Model(&User{}).Where("id = ?", u.ID).Update("places", encode(places)).Error; err != nil {
+			return err
+		}
+		return fillEmptyGuestPlaces(tx, u.ID, place)
+	})
 	return true, err
 }
 func (a *app) quota(r *http.Request, _ actor) (any, error) {

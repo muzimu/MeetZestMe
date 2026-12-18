@@ -41,9 +41,12 @@ export function Logo({ light = false, compact = false }) {
 }
 
 const avatarTones = ['#f2a98f', '#a9cbb8', '#efc66f', '#aab9df', '#d6afcc', '#82c2bd', '#e1b48f']
-export function Avatar({ name = '友', id = 0, size = '', photo, className = '' }) {
+export function avatarSrc(name = '友', id = 0) {
   const seed = Math.abs(Number(id) || [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0))
-  const src = photo || `/avatars/friend${seed % 8}.svg`
+  return `/avatars/friend${seed % 8}.svg`
+}
+export function Avatar({ name = '友', id = 0, size = '', photo, className = '' }) {
+  const src = photo || avatarSrc(name, id)
   return <img className={`avatar avatar-photo ${size} ${className}`} src={src} alt="" aria-hidden="true" />
 }
 
@@ -391,13 +394,23 @@ export function PlaceFields({ place, onChange, onRemove, isDefault, onDefault, i
   )
 }
 
-export function Confirm({ open, title, text, confirmText = '确认', danger = false, onConfirm, onClose, busy }) {
+export function Confirm({
+  open,
+  title,
+  text,
+  confirmText = '确认',
+  cancelText = '取消',
+  danger = false,
+  onConfirm,
+  onClose,
+  busy,
+}) {
   return (
     <Modal open={open} onClose={onClose} title={title} size="small">
       <p className="confirm-text">{text}</p>
       <div className="modal-actions">
         <Button variant="ghost" onClick={onClose}>
-          取消
+          {cancelText}
         </Button>
         <Button variant={danger ? 'danger' : 'primary'} loading={busy} onClick={onConfirm}>
           {confirmText}

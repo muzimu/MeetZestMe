@@ -140,7 +140,7 @@ func (a *app) serve() http.Handler {
 	mux := http.NewServeMux()
 	for path, fn := range map[string]endpoint{
 		"POST /api/code": a.sendCode, "POST /api/login": a.login, "POST /api/logout": a.logout, "POST /api/password": a.password,
-		"GET /api/state": a.state, "POST /api/profile": a.profile, "POST /api/admin/user": a.createUser, "POST /api/admin/quota": a.quota,
+		"GET /api/state": a.state, "POST /api/profile": a.profile, "POST /api/profile/default-place": a.defaultPlace, "POST /api/admin/user": a.createUser, "POST /api/admin/quota": a.quota,
 		"POST /api/org": a.org, "POST /api/event": a.newEvent, "GET /api/event/{id}": a.event, "POST /api/event/{id}/guest": a.guest,
 		"POST /api/event/{id}/search": a.search, "POST /api/event/{id}/prepare": a.prepare,
 		"POST /api/admin/settings": a.updateSettings, "POST /api/admin/models": a.models, "GET /api/admin/usage": a.aiUsage, "GET /api/map": a.lookup,

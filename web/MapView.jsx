@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { LocateFixed, Map as MapIcon, Navigation, Route } from 'lucide-react'
 import { session } from './api.js'
-import { ModeIcon, transportLabel } from './ui.jsx'
+import { Avatar, ModeIcon, avatarSrc, transportLabel } from './ui.jsx'
 
 const routeColors = ['#ef704c', '#2a8a74', '#9970c4', '#dba332', '#3186b5', '#cf5f8d']
 
@@ -133,7 +133,7 @@ function SchematicMap({ event, candidate, selectedGuest }) {
               '--route-color': routeColors[index % routeColors.length],
             }}
           >
-            <i>{index + 1}</i>
+            <Avatar name={guest.Name} id={guest.ID} />
             <div>
               <b>{guest.Name}</b>
               <small>{guest.Place?.Label || guest.Place?.Name}</small>
@@ -219,14 +219,16 @@ export default function MapView({ event, candidate, selectedGuest }) {
     const mapInstance = map.current
     mapInstance.clearMap()
     const overlays = []
-    for (const guest of event.Guests || []) {
+    for (const [index, guest] of (event.Guests || []).entries()) {
       const position = parseLocation(guest.Place?.Location)
       if (!position) continue
       const content = document.createElement('div')
       content.className = `amap-person ${selectedGuest !== null && selectedGuest !== guest.ID ? 'dimmed' : ''}`
-      content.innerHTML = `<i></i><span></span>`
+      content.style.setProperty('--route-color', routeColors[index % routeColors.length])
+      content.innerHTML = `<img class="avatar avatar-photo" alt="" aria-hidden="true" /><span></span>`
+      content.querySelector('img').src = avatarSrc(guest.Name, guest.ID)
       content.querySelector('span').textContent = guest.Name
-      overlays.push(new AMap.Marker({ position, content, offset: new AMap.Pixel(-15, -15) }))
+      overlays.push(new AMap.Marker({ position, content, offset: new AMap.Pixel(-14, -14) }))
     }
     if (candidate) {
       const destination = parseLocation(candidate.Place.Location)
@@ -315,8 +317,12 @@ export default function MapView({ event, candidate, selectedGuest }) {
           {(event.Guests || []).map((guest, index) => {
             const route = candidate?.Routes?.find((item) => item.User === guest.ID)
             return (
-              <div key={guest.ID} className={route?.Error ? 'missing' : ''}>
-                <i style={{ background: routeColors[index % routeColors.length] }} />
+              <div
+                key={guest.ID}
+                className={route?.Error ? 'missing' : ''}
+                style={{ '--route-color': routeColors[index % routeColors.length] }}
+              >
+                <Avatar name={guest.Name} id={guest.ID} />
                 <span>
                   <b>{guest.Name}</b>
                   <small>{guest.Place?.Label || guest.Place?.Name}</small>

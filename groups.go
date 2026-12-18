@@ -468,6 +468,42 @@ func addGuest(tx *gorm.DB, event, org, uid int) error {
 	return nil
 }
 
+func sameLocation(a, b string) bool {
+	x1, y1, ok1 := coordinates(a)
+	x2, y2, ok2 := coordinates(b)
+	return ok1 && ok2 && x1 == x2 && y1 == y2
+}
+
+// fillEmptyGuestPlaces 把用户的默认位置填入该用户尚未设置本次位置的活动中，已有位置的活动保持不动。
+func fillEmptyGuestPlaces(tx *gorm.DB, uid int, place Place) error {
+	var guests []EventGuest
+	if err := lock(tx).Where("uid = ?", uid).Find(&guests).Error; err != nil {
+		return err
+	}
+	encoded := encode(place)
+	eventIDs := []int{}
+	for _, guest := range guests {
+		var current Place
+		if err := json.Unmarshal([]byte(guest.Place), &current); err != nil {
+			current = Place{}
+		}
+		if _, _, ok := coordinates(current.Location); ok {
+			continue
+		}
+		result := tx.Model(&EventGuest{}).Where("event = ? AND uid = ?", guest.Event, uid).Update("place", encoded)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected > 0 {
+			eventIDs = append(eventIDs, guest.Event)
+		}
+	}
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	return tx.Model(&EventRow{}).Where("id IN ?", eventIDs).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "stale": false, "result": ""}).Error
+}
+
 func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	var in struct {
 		Org           int
