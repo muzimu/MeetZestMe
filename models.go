@@ -1,0 +1,275 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
+)
+
+const (
+	placeVisibilityActivity = "activity"
+	placeVisibilityOrg      = "org"
+	placeVisibilityPublic   = "public"
+)
+
+type User struct {
+	ID              int     `gorm:"primaryKey"`
+	Username        string  `gorm:"size:64;not null;uniqueIndex"`
+	Email           *string `gorm:"size:128;uniqueIndex"`
+	Password        string  `gorm:"type:text;not null;default:''"`
+	Name            string  `gorm:"type:text;not null"`
+	Places          string  `gorm:"type:text;not null;default:'[]'"`
+	PlaceVisibility string  `gorm:"size:16;not null;default:'activity'"`
+	Quota           int     `gorm:"not null;default:3"`
+	Caps            string  `gorm:"type:text;not null;default:'{}'"`
+}
+
+func parsePlaceVisibility(value string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case placeVisibilityActivity:
+		return placeVisibilityActivity, true
+	case placeVisibilityOrg:
+		return placeVisibilityOrg, true
+	case placeVisibilityPublic:
+		return placeVisibilityPublic, true
+	default:
+		return "", false
+	}
+}
+
+func normalizePlaceVisibility(value string) string {
+	if visibility, ok := parsePlaceVisibility(value); ok {
+		return visibility
+	}
+	return placeVisibilityActivity
+}
+
+type Session struct {
+	Token   string `gorm:"primaryKey;size:64"`
+	UID     int    `gorm:"not null;index"`
+	Expires int64  `gorm:"not null;index"`
+}
+
+func (Session) TableName() string { return "sessions" }
+
+type EmailCode struct {
+	Email    string `gorm:"primaryKey;size:128"`
+	Hash     string `gorm:"size:64;not null"`
+	Expires  int64  `gorm:"not null"`
+	Attempts int    `gorm:"not null;default:0"`
+}
+
+func (EmailCode) TableName() string { return "codes" }
+
+type RateLimit struct {
+	Key       string `gorm:"column:k;primaryKey;size:200"`
+	UntilTime int64  `gorm:"not null"`
+	Hits      int    `gorm:"not null"`
+}
+
+func (RateLimit) TableName() string { return "limits" }
+
+type Organization struct {
+	ID      int    `gorm:"primaryKey"`
+	Name    string `gorm:"size:64;not null;uniqueIndex"`
+	Owner   int    `gorm:"not null;index"`
+	Invite  string `gorm:"size:64;index"`
+	Expires int64  `gorm:"not null;default:0"`
+}
+
+func (Organization) TableName() string { return "orgs" }
+
+type Membership struct {
+	Org  int    `gorm:"primaryKey"`
+	UID  int    `gorm:"primaryKey"`
+	Role string `gorm:"size:16;not null"`
+}
+
+func (Membership) TableName() string { return "members" }
+
+type EventRow struct {
+	ID       int    `gorm:"primaryKey"`
+	Org      int    `gorm:"not null;index"`
+	Title    string `gorm:"type:text;not null"`
+	Owner    int    `gorm:"not null"`
+	Starts   string `gorm:"type:text;not null;default:''"`
+	Revision int    `gorm:"not null;default:0"`
+	Result   string `gorm:"type:text;not null;default:''"`
+	Stale    bool   `gorm:"not null;default:false"`
+}
+
+func (EventRow) TableName() string { return "events" }
+
+type EventGuest struct {
+	Event int    `gorm:"primaryKey"`
+	UID   int    `gorm:"primaryKey"`
+	Place string `gorm:"type:text;not null"`
+}
+
+func (EventGuest) TableName() string { return "guests" }
+
+type ChatLog struct {
+	ID       int    `gorm:"primaryKey"`
+	Event    int    `gorm:"not null;index"`
+	UID      int    `gorm:"not null"`
+	Question string `gorm:"type:text;not null"`
+	Answer   string `gorm:"type:text;not null"`
+	Model    string `gorm:"type:text;not null"`
+	Created  int64  `gorm:"not null;index"`
+}
+
+func (ChatLog) TableName() string { return "chats" }
+
+type DailyUsage struct {
+	UID   int    `gorm:"primaryKey"`
+	Day   string `gorm:"primaryKey;size:10"`
+	Model string `gorm:"primaryKey;size:180"`
+	Count int    `gorm:"not null;default:0"`
+}
+
+func (DailyUsage) TableName() string { return "usage" }
+
+type Setting struct {
+	ID   int    `gorm:"primaryKey"`
+	Data string `gorm:"type:text;not null"`
+}
+
+func (Setting) TableName() string { return "settings" }
+
+var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Organization{}, &Membership{}, &EventRow{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &Setting{}}
+
+func openDB(cfg config) (*gorm.DB, error) {
+	driver := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
+	if driver == "" {
+		driver = "sqlite"
+	}
+	gormLogger := logger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), logger.Config{
+		SlowThreshold:             2 * time.Second,
+		LogLevel:                  logger.Warn,
+		IgnoreRecordNotFoundError: true,
+		Colorful:                  false,
+	})
+	gormConfig := &gorm.Config{Logger: gormLogger, TranslateError: true}
+	var db *gorm.DB
+	var err error
+	switch driver {
+	case "sqlite", "sqlite3":
+		dsn := cfg.Database.DSN
+		if dsn == "" {
+			dsn = "data/meet.db"
+			if err := os.MkdirAll("data", 0700); err != nil {
+				return nil, err
+			}
+		}
+		db, err = gorm.Open(sqlite.Open(dsn), gormConfig)
+		if err == nil {
+			sqlDB, sqlErr := db.DB()
+			if sqlErr == nil {
+				// ponytail: SQLite uses one connection to serialize quota reservations. Use PostgreSQL for concurrent production load.
+				sqlDB.SetMaxOpenConns(1)
+			}
+		}
+	case "postgres", "postgresql", "pg", "pgx":
+		if strings.TrimSpace(cfg.Database.DSN) == "" {
+			return nil, errors.New("database.dsn is required for PostgreSQL")
+		}
+		db, err = gorm.Open(postgres.Open(cfg.Database.DSN), gormConfig)
+		if err == nil {
+			sqlDB, sqlErr := db.DB()
+			if sqlErr == nil {
+				sqlDB.SetMaxOpenConns(25)
+				sqlDB.SetMaxIdleConns(5)
+				sqlDB.SetConnMaxLifetime(30 * time.Minute)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unsupported database.driver %q", cfg.Database.Driver)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := db.AutoMigrate(models...); err != nil {
+		return nil, fmt.Errorf("migrate database: %w", err)
+	}
+	if err := db.Exec(
+		"UPDATE users SET place_visibility = ? WHERE place_visibility IS NULL OR place_visibility NOT IN (?, ?, ?)",
+		placeVisibilityActivity,
+		placeVisibilityActivity,
+		placeVisibilityOrg,
+		placeVisibilityPublic,
+	).Error; err != nil {
+		return nil, fmt.Errorf("backfill place visibility: %w", err)
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username))").Error; err != nil {
+		return nil, fmt.Errorf("create case-insensitive username index: %w", err)
+	}
+	return db, nil
+}
+
+func seed(db *gorm.DB, cfg config) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var admin User
+		err := tx.Where("LOWER(username) = ?", "muzimu").First(&admin).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if !validPassword(cfg.AdminPassword) {
+				return errors.New("请在 config.yaml 中设置 8–72 字节的 admin_password")
+			}
+			hash, hashErr := bcrypt.GenerateFromPassword([]byte(cfg.AdminPassword), bcrypt.DefaultCost)
+			if hashErr != nil {
+				return hashErr
+			}
+			admin = User{
+				Username:        "muzimu",
+				Name:            "muzimu",
+				Password:        string(hash),
+				Places:          "[]",
+				PlaceVisibility: placeVisibilityActivity,
+				Caps:            "{}",
+				Quota:           3,
+			}
+			if err = tx.Create(&admin).Error; err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+		var setting Setting
+		err = tx.First(&setting, 1).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return tx.Create(&Setting{ID: 1, Data: encode(initialSettings(cfg))}).Error
+		}
+		return err
+	})
+}
+
+func openApp(cfg config) (*app, error) {
+	db, err := openDB(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err = seed(db, cfg); err != nil {
+		return nil, err
+	}
+	return &app{db: db, cfg: cfg, maps: newMapClient(cfg.Amap.Web)}, nil
+}
+
+func (a *app) transaction(fn func(*gorm.DB) error) error {
+	return a.db.Transaction(fn)
+}
+
+func lock(tx *gorm.DB) *gorm.DB {
+	if tx.Name() == "postgres" {
+		return tx.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	return tx
+}

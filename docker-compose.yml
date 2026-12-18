@@ -1,0 +1,24 @@
+name: meetzestme
+
+services:
+  app:
+    build: .
+    image: meetzestme:latest
+    container_name: meetzestme
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - meetzestme-data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  meetzestme-data:

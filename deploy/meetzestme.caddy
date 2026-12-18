@@ -1,0 +1,11 @@
+meet.muzimu.cn {
+	tls {
+		issuer acme {
+			dir https://acme.zerossl.com/v2/DV90
+		}
+	}
+	reverse_proxy meetzestme-app:8080 {
+		flush_interval -1
+		header_up X-Real-IP {remote_host}
+	}
+}

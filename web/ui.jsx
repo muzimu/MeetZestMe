@@ -1,0 +1,407 @@
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  Bike,
+  BusFront,
+  Car,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Footprints,
+  LoaderCircle,
+  MapPin,
+  Search,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react'
+import { api } from './api.js'
+
+export function Logo({ light = false, compact = false }) {
+  return (
+    <div className={`logo ${light ? 'logo-light' : ''} ${compact ? 'logo-compact' : ''}`}>
+      <span className="logo-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none">
+          <path
+            d="M20 3.5c-7.8 0-13.5 5.4-13.5 12.8 0 9.3 10.3 17.6 12.5 19.2a1.6 1.6 0 0 0 2 0c2.2-1.6 12.5-9.9 12.5-19.2C33.5 8.9 27.8 3.5 20 3.5Z"
+            fill="currentColor"
+          />
+          <circle cx="20" cy="16.2" r="5.2" fill="#fff9ef" />
+          <path d="M20 13v6.4M16.8 16.2h6.4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+        </svg>
+        <i />
+      </span>
+      {!compact && (
+        <span className="logo-type">
+          <b>碰个面</b>
+          <small>MeetZestMe</small>
+        </span>
+      )}
+    </div>
+  )
+}
+
+const avatarTones = ['#f2a98f', '#a9cbb8', '#efc66f', '#aab9df', '#d6afcc', '#82c2bd', '#e1b48f']
+export function Avatar({ name = '友', id = 0, size = '', photo, className = '' }) {
+  const seed = Math.abs(Number(id) || [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0))
+  const src = photo || `/avatars/friend${seed % 8}.svg`
+  return <img className={`avatar avatar-photo ${size} ${className}`} src={src} alt="" aria-hidden="true" />
+}
+
+export function AvatarStack({ users = [], max = 4 }) {
+  const visible = users.slice(0, max)
+  return (
+    <span className="avatar-stack">
+      {visible.map((user, index) => (
+        <Avatar key={user.id || user.ID || index} name={user.name || user.Name} id={user.id || user.ID} />
+      ))}
+      {users.length > max && <span className="avatar avatar-extra">+{users.length - max}</span>}
+    </span>
+  )
+}
+
+export function Button({
+  children,
+  variant = 'primary',
+  size = '',
+  icon: Icon,
+  loading,
+  className = '',
+  type = 'button',
+  ...props
+}) {
+  return (
+    <button
+      type={type}
+      className={`btn btn-${variant} ${size ? `btn-${size}` : ''} ${className}`}
+      disabled={loading || props.disabled}
+      {...props}
+    >
+      {loading ? <LoaderCircle className="spin" size={17} /> : Icon ? <Icon size={17} /> : null}
+      {children}
+    </button>
+  )
+}
+
+export function Modal({ open, onClose, title, eyebrow, children, size = '' }) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event) => {
+      if (event.key === 'Escape') onClose?.()
+    }
+    document.addEventListener('keydown', onKey)
+    document.body.classList.add('modal-open')
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.classList.remove('modal-open')
+    }
+  }, [open, onClose])
+  if (!open) return null
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose?.()
+      }}
+    >
+      <section
+        className={`modal-card ${size ? `modal-${size}` : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <header className="modal-head">
+          <div>
+            {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+            {title && <h2>{title}</h2>}
+          </div>
+          <button className="icon-btn subtle" onClick={onClose} aria-label="关闭">
+            <X size={20} />
+          </button>
+        </header>
+        <div className="modal-body">{children}</div>
+      </section>
+    </div>
+  )
+}
+
+export function Toasts({ items, dismiss }) {
+  return (
+    <div className="toast-stack" aria-live="polite">
+      {items.map((item) => (
+        <div key={item.id} className={`toast toast-${item.type || 'success'}`}>
+          <span>{item.type === 'error' ? <CircleAlert size={18} /> : <Check size={18} />}</span>
+          <p>{item.message}</p>
+          <button onClick={() => dismiss(item.id)} aria-label="关闭提示">
+            <X size={15} />
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function EmptyState({ icon: Icon = MapPin, title, text, action }) {
+  return (
+    <div className="empty">
+      <span className="empty-icon">
+        <Icon size={25} />
+      </span>
+      <h3>{title}</h3>
+      {text && <p>{text}</p>}
+      {action}
+    </div>
+  )
+}
+
+export function Spinner({ label = '正在准备…' }) {
+  return (
+    <div className="loading-panel">
+      <LoaderCircle className="spin" size={25} />
+      <span>{label}</span>
+    </div>
+  )
+}
+
+export function Field({ label, hint, children, className = '' }) {
+  return (
+    <label className={`field ${className}`}>
+      <span className="field-label">
+        {label}
+        {hint && <small>{hint}</small>}
+      </span>
+      {children}
+    </label>
+  )
+}
+
+export function Select({ children, ...props }) {
+  return (
+    <span className="select-wrap">
+      <select {...props}>{children}</select>
+      <ChevronDown size={15} />
+    </span>
+  )
+}
+
+const modeOptions = [
+  { value: 'transit', label: '公交地铁', detail: '地铁优先', icon: BusFront },
+  { value: 'driving', label: '驾车', detail: '实时路况', icon: Car },
+  { value: 'bicycling', label: '骑行', detail: '骑行路线', icon: Bike },
+  { value: 'walking', label: '步行', detail: '步行路线', icon: Footprints },
+  { value: 'auto', label: '最快', detail: '自动比较', icon: Zap },
+]
+export const transportLabel = (mode) => modeOptions.find((item) => item.value === mode)?.label || '公交地铁'
+export function ModeIcon({ mode, size = 15 }) {
+  const Icon = modeOptions.find((item) => item.value === mode)?.icon || BusFront
+  return <Icon size={size} />
+}
+export const placeTitle = (place) => place?.Label || place?.Name || '未选择地点'
+export const visibilityLabel = (value) =>
+  ({ activity: '仅活动内可见', org: '组织内可见', public: '公开' })[value] || '仅活动内可见'
+export function memberPlaceLabel(member) {
+  if (member?.place) return placeTitle(member.place)
+  if (member?.has_place && member?.place_visibility === 'activity') return '位置仅活动内可见'
+  if (member?.has_place) return '默认位置暂不可见'
+  return '尚未设置默认位置'
+}
+
+export function PlacePicker({ value, onChange, placeholder = '搜索小区、公司或地铁站…', compact = false }) {
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState([])
+  const [searching, setSearching] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [message, setMessage] = useState('')
+  const seq = useRef(0)
+  useEffect(() => {
+    const q = query.trim()
+    if (q.length < 2) {
+      seq.current += 1
+      setResults([])
+      setMessage('')
+      setSearching(false)
+      setOpen(false)
+      return
+    }
+    const handle = setTimeout(async () => {
+      const marker = ++seq.current
+      setSearching(true)
+      setMessage('')
+      try {
+        const data = await api(`/api/map?q=${encodeURIComponent(q)}`)
+        if (marker !== seq.current) return
+        setResults(data || [])
+        setOpen(true)
+        if (!data?.length) setMessage('没有找到匹配地点，换个名称试试')
+      } catch (error) {
+        if (marker === seq.current) {
+          setResults([])
+          setMessage(error.message)
+        }
+      } finally {
+        if (marker === seq.current) setSearching(false)
+      }
+    }, 320)
+    return () => clearTimeout(handle)
+  }, [query])
+  const choose = (item) => {
+    const current = value || {}
+    onChange({ ...item, Mode: current.Mode || 'transit', Strategy: current.Strategy ?? 7, Label: current.Label || '' })
+    setQuery('')
+    setResults([])
+    setOpen(false)
+  }
+  return (
+    <div className={`place-picker ${compact ? 'place-picker-compact' : ''}`}>
+      {value?.Location && !query && (
+        <div className="picked-place">
+          <span className="pin-soft">
+            <MapPin size={16} />
+          </span>
+          <div>
+            <b>{value.Name}</b>
+            <small>{value.Address}</small>
+          </div>
+          <button type="button" onClick={() => onChange(null)} aria-label="清除地点">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      <div className="search-input">
+        <Search size={17} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onFocus={() => results.length && setOpen(true)}
+          placeholder={value?.Location ? '更换地点…' : placeholder}
+          aria-label={placeholder}
+        />
+        {searching && <LoaderCircle size={16} className="spin" />}
+      </div>
+      {open && results.length > 0 && (
+        <div className="search-results">
+          {results.map((item, index) => (
+            <button type="button" key={`${item.ID}-${index}`} onClick={() => choose(item)}>
+              <span className="pin-soft">
+                <MapPin size={15} />
+              </span>
+              <span>
+                <b>{item.Name}</b>
+                <small>{item.Address}</small>
+              </span>
+            </button>
+          ))}
+          <small className="result-source">地点与路线由高德地图提供</small>
+        </div>
+      )}
+      {message && <small className="inline-message">{message}</small>}
+    </div>
+  )
+}
+
+export function PlaceFields({ place, onChange, onRemove, isDefault, onDefault, index }) {
+  const update = (patch) => onChange({ ...place, ...patch })
+  const [expanded, setExpanded] = useState(!place.Location)
+  return (
+    <div className={`place-card ${isDefault ? 'place-default' : ''}`}>
+      <div className="place-card-head">
+        <div className="place-card-title">
+          <span className="place-index">{index + 1}</span>
+          <div>
+            <b>{placeTitle(place)}</b>
+            <small>{isDefault ? '默认出发地 · 活动优先使用' : '常用地点'}</small>
+          </div>
+        </div>
+        <div className="place-card-actions">
+          {!isDefault && place.Location && (
+            <button type="button" className="text-btn" onClick={onDefault}>
+              设为默认
+            </button>
+          )}
+          <button type="button" className="icon-btn subtle tiny" onClick={onRemove} aria-label="删除地点">
+            <Trash2 size={15} />
+          </button>
+        </div>
+      </div>
+      {expanded ? (
+        <>
+          <PlacePicker
+            value={place.Location ? place : null}
+            onChange={(next) => {
+              if (!next) update({ ID: '', Name: '', Address: '', Location: '', City: '' })
+              else onChange(next)
+            }}
+          />
+          <div className="place-options">
+            <label className="mini-field">
+              <span>地点标签</span>
+              <input
+                value={place.Label || ''}
+                onChange={(event) => update({ Label: event.target.value.slice(0, 16) })}
+                placeholder="如：家、公司"
+                maxLength={16}
+              />
+            </label>
+            <div className="mini-field">
+              <span>默认交通方式</span>
+              <div className="mode-select-row">
+                {modeOptions.map((item) => (
+                  <button
+                    type="button"
+                    key={item.value}
+                    className={place.Mode === item.value ? 'active' : ''}
+                    onClick={() => update({ Mode: item.value, Strategy: place.Strategy ?? 7 })}
+                    title={item.detail}
+                  >
+                    <item.icon size={15} />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          {place.Mode === 'transit' && place.Location && (
+            <label className="strategy-row">
+              <span>公交偏好</span>
+              <Select
+                value={place.Strategy ?? 7}
+                onChange={(event) => update({ Strategy: Number(event.target.value) })}
+              >
+                <option value="7">地铁优先</option>
+                <option value="0">推荐方案</option>
+                <option value="2">最少换乘</option>
+                <option value="3">最少步行</option>
+                <option value="5">不乘地铁</option>
+                <option value="8">时间短</option>
+              </Select>
+            </label>
+          )}
+          {place.Location && (
+            <button type="button" className="fold-btn" onClick={() => setExpanded(false)}>
+              收起设置
+            </button>
+          )}
+        </>
+      ) : (
+        <button type="button" className="fold-btn" onClick={() => setExpanded(true)}>
+          编辑地点与交通方式
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function Confirm({ open, title, text, confirmText = '确认', danger = false, onConfirm, onClose, busy }) {
+  return (
+    <Modal open={open} onClose={onClose} title={title} size="small">
+      <p className="confirm-text">{text}</p>
+      <div className="modal-actions">
+        <Button variant="ghost" onClick={onClose}>
+          取消
+        </Button>
+        <Button variant={danger ? 'danger' : 'primary'} loading={busy} onClick={onConfirm}>
+          {confirmText}
+        </Button>
+      </div>
+    </Modal>
+  )
+}

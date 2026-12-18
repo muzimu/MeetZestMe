@@ -1,0 +1,1115 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  Bot,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CircleAlert,
+  Clock3,
+  Info,
+  Lightbulb,
+  LoaderCircle,
+  LockKeyhole,
+  MapPin,
+  MessageCircle,
+  RefreshCw,
+  Route,
+  Search,
+  Send,
+  Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  TriangleAlert,
+  UserPlus,
+  Users,
+  Wand2,
+  X,
+} from 'lucide-react'
+import { api, ApiError, session, streamLocalChat, streamPlatformChat } from './api.js'
+import MapView from './MapView.jsx'
+import { formatDate } from './Events.jsx'
+import {
+  Avatar,
+  AvatarStack,
+  Button,
+  EmptyState,
+  Field,
+  memberPlaceLabel,
+  Modal,
+  ModeIcon,
+  PlacePicker,
+  Select,
+  Spinner,
+  transportLabel,
+} from './ui.jsx'
+
+const sortOptions = [
+  {
+    value: 'balanced',
+    title: '综合推荐',
+    subtitle: '用时、均衡与口碑',
+    tip: '平均用时 + 时间标准差 − 2 × 评分，越小越靠前',
+  },
+  { value: 'mean', title: '平均最快', subtitle: '大家平均用时最少', tip: '按所有参与者的平均到达时间从短到长排序' },
+  {
+    value: 'variance',
+    title: '最均衡',
+    subtitle: '所有人用时最接近',
+    tip: '按总体用时方差从小到大排序，方差单位是分钟²',
+  },
+  { value: 'rating', title: '口碑优先', subtitle: '高分地点更靠前', tip: '先比较评分，评分相同时比较平均用时' },
+]
+const defaultOptions = {
+  keyword: '',
+  count: 5,
+  sort: 'balanced',
+  minRating: 0,
+  traffic: true,
+  departure: '',
+  reuse: false,
+}
+const fallbackPresets = {
+  KTV: '找适合大家欢唱的 KTV',
+  羽毛球: '找室内羽毛球馆',
+  汤泉: '找适合朋友放松的汤泉',
+  牛New寿喜烧: '找牛New寿喜烧门店',
+  江西菜: '找评分好的江西菜馆',
+}
+const categoryIcons = { KTV: '🎤', 羽毛球: '🏸', 汤泉: '♨️', 牛New寿喜烧: '🥩', 江西菜: '🌶️' }
+
+function normalizeOptions(raw) {
+  if (!raw) return { ...defaultOptions }
+  return {
+    ...defaultOptions,
+    ...raw,
+    keyword: raw.keyword || '',
+    count: raw.count || 5,
+    sort: raw.sort || 'balanced',
+    minRating: raw.minRating || 0,
+    traffic: !!raw.traffic,
+    departure: raw.departure || '',
+    reuse: false,
+  }
+}
+function transportName(mode) {
+  return transportLabel(mode)
+}
+
+function ModeChooser({ place, onChange }) {
+  const modes = [
+    ['transit', '公交地铁'],
+    ['driving', '驾车'],
+    ['bicycling', '骑行'],
+    ['walking', '步行'],
+    ['auto', '最快'],
+  ]
+  return (
+    <div className="mode-choice">
+      <div className="mode-choice-row">
+        {modes.map(([value, label]) => (
+          <button
+            type="button"
+            key={value}
+            className={(place.Mode || 'transit') === value ? 'active' : ''}
+            onClick={() => onChange({ ...place, Mode: value, Strategy: place.Strategy ?? 7 })}
+          >
+            <ModeIcon mode={value} size={15} />
+            {label}
+          </button>
+        ))}
+      </div>
+      {(place.Mode || 'transit') === 'transit' && (
+        <label className="strategy-row">
+          <span>
+            <ShieldCheck size={14} /> 默认地铁优先，可按需调整
+          </span>
+          <Select
+            value={place.Strategy ?? 7}
+            onChange={(event) => onChange({ ...place, Strategy: Number(event.target.value) })}
+          >
+            <option value="7">地铁优先</option>
+            <option value="0">推荐方案</option>
+            <option value="2">最少换乘</option>
+            <option value="3">最少步行</option>
+            <option value="5">不乘地铁</option>
+            <option value="8">时间短</option>
+          </Select>
+        </label>
+      )}
+    </div>
+  )
+}
+
+function GuestManager({ open, onClose, event, state, notify, onChanged }) {
+  const [chosen, setChosen] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
+  const org = state.orgs.find((item) => item.id === event.Org)
+  const candidates =
+    org?.members?.filter(
+      (member) => member.role !== 'pending' && !event.Guests.some((guest) => guest.ID === member.id),
+    ) || []
+  const canAdd = state.admin || event.Owner === state.uid
+  useEffect(() => {
+    if (open) {
+      setChosen(Object.fromEntries(event.Guests.map((guest) => [guest.ID, { ...guest.Place }])))
+      setAddOpen(false)
+    }
+  }, [open, event.Revision])
+  function updatePlace(id, patch) {
+    setChosen((previous) => ({ ...previous, [id]: { ...previous[id], ...patch } }))
+  }
+  async function saveGuest(id) {
+    const place = chosen[id]
+    if (!place?.Location) {
+      notify('请先从高德搜索结果选择地点', 'error')
+      return
+    }
+    setSaving(true)
+    try {
+      await api(`/api/event/${event.ID}/guest`, { method: 'POST', body: { User: id, Place: place } })
+      notify('本次出发位置已更新，重新选址后生效')
+      await onChanged()
+      onClose()
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+  async function addGuest(id) {
+    setSaving(true)
+    try {
+      await api(`/api/event/${event.ID}/guest`, { method: 'POST', body: { User: id } })
+      notify('已添加参与人，将默认使用对方的默认位置')
+      await onChanged()
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setSaving(false)
+      setAddOpen(false)
+    }
+  }
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="本次聚会，从哪里出发？"
+      eyebrow={`${event.Guests.length} PEOPLE · THIS GATHERING`}
+      size="large"
+    >
+      <div className="guest-manager-intro">
+        <MapPin size={18} />
+        <p>
+          这里修改的只是<strong>本次活动</strong>
+          的出发位置，不会改动成员的个人默认位置。只有你自己和平台管理员可以修改你的本次位置。
+        </p>
+      </div>
+      <div className="guest-edit-list">
+        {event.Guests.map((guest) => {
+          const editable = state.admin || guest.ID === state.uid
+          const place = chosen[guest.ID] || guest.Place
+          return (
+            <article className="guest-edit-card" key={guest.ID}>
+              <div className="guest-edit-head">
+                <div className="guest-edit-person">
+                  <Avatar name={guest.Name} id={guest.ID} />
+                  <div>
+                    <b>
+                      {guest.Name}
+                      {guest.ID === state.uid && <em>我</em>}
+                    </b>
+                    <small>{editable ? '修改仅用于本次活动' : '由成员本人设置本次出发点'}</small>
+                  </div>
+                </div>
+                {editable ? (
+                  <span className="editing-pill">可编辑</span>
+                ) : (
+                  <span className="locked-pill">
+                    <LockKeyhole size={12} /> 本人可改
+                  </span>
+                )}
+              </div>
+              {editable ? (
+                <>
+                  <PlacePicker
+                    value={place.Location ? place : null}
+                    onChange={(next) => {
+                      if (!next) updatePlace(guest.ID, { ID: '', Name: '', Address: '', Location: '', City: '' })
+                      else updatePlace(guest.ID, { ...next, Label: guest.Place.Label || '' })
+                    }}
+                  />
+                  <ModeChooser place={place} onChange={(next) => updatePlace(guest.ID, next)} />
+                  <div className="guest-save-row">
+                    <small>
+                      {event.Result ? '保存后当前路线结果会失效，需要重新计算。' : '地点与交通方式会用于本次计算。'}
+                    </small>
+                    <Button size="sm" loading={saving} onClick={() => saveGuest(guest.ID)}>
+                      保存本次位置
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div className="guest-locked-place">
+                  <span>
+                    <MapPin size={16} />
+                  </span>
+                  <div>
+                    <b>{place.Label || place.Name || '尚未选择位置'}</b>
+                    <small>{place.Address || '等待该成员设置'}</small>
+                  </div>
+                  <span className="mode-pill">
+                    <ModeIcon mode={place.Mode} size={13} />
+                    {transportName(place.Mode)}
+                  </span>
+                </div>
+              )}
+            </article>
+          )
+        })}
+      </div>
+      {canAdd && (
+        <div className="add-guest-panel">
+          <div className="add-guest-head">
+            <div>
+              <b>再邀请几位伙伴</b>
+              <small>新参与人默认使用自己的默认位置与交通方式。</small>
+            </div>
+            {!addOpen && (
+              <Button variant="soft" icon={UserPlus} onClick={() => setAddOpen(true)}>
+                添加参与人
+              </Button>
+            )}
+          </div>
+          {addOpen &&
+            (candidates.length ? (
+              <div className="add-guest-list">
+                {candidates.map((member) => (
+                  <button key={member.id} disabled={saving} onClick={() => addGuest(member.id)}>
+                    <Avatar name={member.name} id={member.id} />
+                    <span>
+                      <b>{member.name}</b>
+                      <small>
+                        {member.place
+                          ? `${member.place.Label || member.place.Name} · ${transportName(member.place.Mode)}`
+                          : memberPlaceLabel(member)}
+                      </small>
+                    </span>
+                    <UserPlus size={17} />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="no-request">这个组织里可添加的成员都在活动里了。</p>
+            ))}
+        </div>
+      )}
+      <div className="modal-actions">
+        <Button variant="ghost" onClick={onClose}>
+          完成
+        </Button>
+      </div>
+    </Modal>
+  )
+}
+
+function SortSelector({ value, onChange, disabled }) {
+  return (
+    <div className="sort-selector" role="radiogroup" aria-label="地点排序策略">
+      {sortOptions.map((option) => (
+        <button
+          key={option.value}
+          role="radio"
+          aria-checked={value === option.value}
+          disabled={disabled}
+          className={value === option.value ? 'active' : ''}
+          onClick={() => onChange(option.value)}
+          title={option.tip}
+        >
+          <span className="sort-radio">{value === option.value && <Check size={13} />}</span>
+          <span>
+            <b>{option.title}</b>
+            <small>{option.subtitle}</small>
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function RouteRow({ guest, route, index, active, onSelect }) {
+  const color = ['#ef704c', '#2a8a74', '#9970c4', '#dba332', '#3186b5', '#cf5f8d'][index % 6]
+  return (
+    <button
+      type="button"
+      className={`route-row ${active ? 'active' : ''} ${route?.Error ? 'route-error' : ''}`}
+      onClick={onSelect}
+      title="点击在图上高亮这位成员的路线"
+    >
+      <i style={{ background: color }} />
+      <Avatar name={guest.Name} id={guest.ID} />
+      <span className="route-person">
+        <b>{guest.Name}</b>
+        <small>
+          <ModeIcon mode={route?.Mode || guest.Place.Mode} size={12} />
+          {route?.Summary || transportName(route?.Mode || guest.Place.Mode)}
+        </small>
+      </span>
+      {route?.Error ? (
+        <span className="route-missing">
+          <TriangleAlert size={14} />
+          {route.Error}
+        </span>
+      ) : (
+        <span className="route-time">
+          <b>
+            {Math.round((route?.Seconds || 0) / 60)}
+            <small> 分钟</small>
+          </b>
+          <small>{((route?.Meters || 0) / 1000).toFixed(1)} km</small>
+        </span>
+      )}
+    </button>
+  )
+}
+
+function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGuest, setHighlightGuest }) {
+  const [open, setOpen] = useState(rank === 0)
+  const complete = candidate.Missing === 0
+  const score = candidate.Place.Rating
+  return (
+    <article className={`candidate-card ${selected ? 'selected' : ''} ${rank === 0 ? 'top-pick' : ''}`}>
+      <button
+        className="candidate-summary"
+        onClick={() => {
+          onSelect()
+          setOpen(true)
+        }}
+        aria-expanded={open}
+      >
+        <span className={`candidate-rank ${rank === 0 ? 'first' : ''}`}>{rank + 1}</span>
+        <span className="candidate-main">
+          <span className="candidate-title-line">
+            {rank === 0 && (
+              <em>
+                <Sparkles size={12} /> 首推
+              </em>
+            )}
+            <b>{candidate.Place.Name}</b>
+          </span>
+          <small className="candidate-address">
+            <MapPin size={12} />
+            {candidate.Place.Address}
+          </small>
+          <span className="candidate-tags">
+            {score > 0 && (
+              <i>
+                <Star size={12} fill="currentColor" /> {score.toFixed(1)} 分
+              </i>
+            )}
+            {candidate.Place.Cost > 0 && <i>人均 ¥{Math.round(candidate.Place.Cost)}</i>}
+            <i>{candidate.Place.City === '110000' ? '北京' : candidate.Place.Address.slice(0, 3)}</i>
+          </span>
+        </span>
+        <span className="candidate-stats">
+          {complete ? (
+            <>
+              <span>
+                <small>全员平均</small>
+                <b>
+                  {candidate.Mean.toFixed(1)}
+                  <em> 分钟</em>
+                </b>
+              </span>
+              <span>
+                <small>用时方差</small>
+                <b>
+                  {candidate.Variance.toFixed(1)}
+                  <em> 分²</em>
+                </b>
+              </span>
+            </>
+          ) : (
+            <span className="incomplete">
+              <small>路线不完整</small>
+              <b>
+                {candidate.Routes.length - candidate.Missing}/{candidate.Routes.length}
+                <em> 人可达</em>
+              </b>
+            </span>
+          )}
+          <ChevronDown size={17} className={open ? 'rotated' : ''} />
+        </span>
+      </button>
+      {open && (
+        <div className="candidate-details">
+          <div className="candidate-insight">
+            {complete ? (
+              <>
+                <Lightbulb size={16} />
+                <p>
+                  {rank === 0
+                    ? `综合分 ${candidate.Score.toFixed(1)}，兼顾大家的平均用时、时间差与地点口碑。`
+                    : candidate.Variance < 30
+                      ? '大家的到达时间很接近，适合想让彼此少等待的聚会。'
+                      : `最远与最近成员的用时可能相差较大，可结合个人路线判断。`}
+                </p>
+              </>
+            ) : (
+              <>
+                <CircleAlert size={16} />
+                <p>有 {candidate.Missing} 位成员暂未找到可达路线。为了公平比较，这个地点排在完整路线地点之后。</p>
+              </>
+            )}
+          </div>
+          <div className="route-list">
+            {(candidate.Routes || []).map((route, index) => {
+              const guest = event.Guests.find((item) => item.ID === route.User) || event.Guests[index]
+              return guest ? (
+                <RouteRow
+                  key={guest.ID}
+                  guest={guest}
+                  route={route}
+                  index={index}
+                  active={highlightGuest === guest.ID}
+                  onSelect={() => {
+                    onSelect()
+                    setHighlightGuest(highlightGuest === guest.ID ? null : guest.ID)
+                  }}
+                />
+              ) : null
+            })}
+          </div>
+          <div className="candidate-formula">
+            <span>
+              <Info size={13} /> 平均用时 = 每人分钟之和 ÷ {candidate.Routes.length}
+            </span>
+            <span>方差 = 各人与平均值差值的平方的平均</span>
+          </div>
+        </div>
+      )}
+    </article>
+  )
+}
+
+export default function Activity({ state, eventId, navigate, refresh, notify }) {
+  const [event, setEvent] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [options, setOptions] = useState({ ...defaultOptions })
+  const [question, setQuestion] = useState('')
+  const [selectedCandidate, setSelectedCandidate] = useState('')
+  const [highlightGuest, setHighlightGuest] = useState(null)
+  const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const [chatting, setChatting] = useState(false)
+  const [live, setLive] = useState(null)
+  const [localHistory, setLocalHistory] = useState([])
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [managerOpen, setManagerOpen] = useState(false)
+  const [activePreset, setActivePreset] = useState('')
+  const [selectedModel, setSelectedModel] = useState(
+    session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
+  )
+  const chatEnd = useRef(null)
+  const localAI = session.localAI
+  const me = state.users.find((user) => user.id === state.uid) || { name: '', quota: 3, usage: {} }
+  const used = Object.values(me.usage || {}).reduce((sum, value) => sum + value, 0)
+  const remaining = Math.max(0, (me.quota ?? 3) - used)
+  const org = state.orgs.find((item) => item.id === event?.Org)
+  const models = state.ai?.Models?.length ? state.ai.Models : ['deepseek-flash']
+  const prompts = { ...fallbackPresets, ...(state.ai?.Prompts || {}) }
+  const result = event?.Result
+  const selected =
+    result?.Candidates?.find((candidate) => candidate.Place.ID === selectedCandidate) || result?.Candidates?.[0]
+
+  async function fetchEvent(useResultOptions = false, resetLocal = false) {
+    try {
+      const data = await api(`/api/event/${eventId}`)
+      setEvent(data)
+      if (useResultOptions && data.Result) setOptions(normalizeOptions(data.Result.Options))
+      if (resetLocal) {
+        setLocalHistory([])
+        setLive(null)
+      }
+      setSelectedCandidate((previous) =>
+        data.Result?.Candidates?.some((candidate) => candidate.Place.ID === previous)
+          ? previous
+          : data.Result?.Candidates?.[0]?.Place.ID || '',
+      )
+      setError('')
+      return data
+    } catch (err) {
+      setError(err.message)
+      if (err.status === 404 || err.status === 401) refresh()
+      return null
+    } finally {
+      setLoading(false)
+    }
+  }
+  useEffect(() => {
+    setLoading(true)
+    setLocalHistory([])
+    setLive(null)
+    setHighlightGuest(null)
+    fetchEvent(true, true)
+  }, [eventId])
+  useEffect(() => {
+    if (!models.includes(selectedModel)) setSelectedModel(models[0])
+  }, [state.ai?.Models?.join('|')])
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ behavior: chatting ? 'smooth' : 'auto', block: 'end' })
+  }, [event?.Chats?.length, localHistory.length, live?.error, chatting])
+
+  function pickPreset(key) {
+    setActivePreset(key)
+    setOptions((previous) => ({ ...previous, keyword: key }))
+    setQuestion(prompts[key] || key)
+  }
+  async function runSearch(override = {}) {
+    if (searching || chatting) return
+    const next = { ...options, ...override }
+    const payload = { ...next, count: Number(next.count) || 5, minRating: Number(next.minRating) || 0 }
+    setSearching(true)
+    setSearchError('')
+    setHighlightGuest(null)
+    try {
+      const data = await api(`/api/event/${eventId}/search`, { method: 'POST', body: payload })
+      setEvent((previous) => ({ ...previous, Result: data, Stale: false, Revision: previous.Revision + 1 }))
+      setOptions(normalizeOptions(data.Options))
+      setSelectedCandidate(data.Candidates?.[0]?.Place.ID || '')
+      notify(`已按「${sortOptions.find((item) => item.value === data.Options.sort)?.title || '综合推荐'}」完成比较`)
+    } catch (err) {
+      setSearchError(err.message)
+      notify(err.message, 'error')
+    } finally {
+      setSearching(false)
+    }
+  }
+  function changeSort(sort) {
+    if (sort === options.sort && result) return
+    const next = { ...options, sort }
+    setOptions(next)
+    if (result) runSearch({ ...next, reuse: true })
+  }
+  async function sendQuestion(text = question) {
+    const content = text.trim()
+    if (!content) {
+      notify('先说说想去哪里，或者点一个活动灵感', 'error')
+      return
+    }
+    if (chatting) return
+    if (!Object.values(options).includes('__never__') && event.Guests.some((guest) => !guest.Place?.Location)) {
+      notify('有参与人还没有设置出发位置，请先点「参与人」补充', 'error')
+      setManagerOpen(true)
+      return
+    }
+    const payload = {
+      Question: content,
+      Model: localAI.enabled ? localAI.model : selectedModel,
+      Options: { ...options, count: Number(options.count), minRating: Number(options.minRating) },
+    }
+    setChatting(true)
+    setSearchError('')
+    setLive({
+      question: content,
+      status: localAI.enabled ? '正在连接你的模型…' : '正在理解聚会需求…',
+      answer: '',
+      error: '',
+      local: localAI.enabled,
+    })
+    let streamError = ''
+    try {
+      if (localAI.enabled) {
+        const response = await streamLocalChat(event, content, payload.Options, (packet) => {
+          if (packet.status) setLive((previous) => ({ ...previous, status: packet.status }))
+          if (packet.text) setLive((previous) => ({ ...previous, answer: previous.answer + packet.text, status: '' }))
+          if (packet.error) {
+            streamError = packet.error
+            setLive((previous) => ({ ...previous, error: packet.error }))
+          }
+        })
+        if (streamError) throw new ApiError(streamError)
+        setLocalHistory((previous) => [
+          ...previous,
+          {
+            name: me.name,
+            question: content,
+            answer: response.answer,
+            model: localAI.model,
+            time: Math.floor(Date.now() / 1000),
+            local: true,
+          },
+        ])
+        await fetchEvent(false)
+      } else {
+        let finished = false
+        await streamPlatformChat(eventId, payload, (packet) => {
+          if (packet.status) setLive((previous) => ({ ...previous, status: packet.status }))
+          if (packet.text) setLive((previous) => ({ ...previous, answer: previous.answer + packet.text, status: '' }))
+          if (packet.done) finished = true
+          if (packet.error) {
+            streamError = packet.error
+            setLive((previous) => ({ ...previous, error: packet.error, status: '' }))
+          }
+        })
+        if (streamError) throw new ApiError(streamError)
+        if (!finished) throw new ApiError('选址连接中断，请稍后重试')
+        await fetchEvent(true)
+      }
+      await refresh()
+      setLive(null)
+    } catch (err) {
+      setLive((previous) => ({ ...previous, status: '', error: err.message || 'AI 暂时无法回答，请稍后重试' }))
+    } finally {
+      setChatting(false)
+    }
+  }
+  function handleModel(value) {
+    setSelectedModel(value)
+    session.model = value
+  }
+  if (loading)
+    return (
+      <div className="page-wrap">
+        <Spinner label="正在打开这场聚会…" />
+      </div>
+    )
+  if (!event)
+    return (
+      <div className="page-wrap">
+        <EmptyState
+          icon={CalendarDays}
+          title="没有找到这场聚会"
+          text={error || '它可能已被删除，或者你不在这场的参与名单里。'}
+          action={<Button onClick={() => navigate('events')}>返回我的聚会</Button>}
+        />
+      </div>
+    )
+  const turns = [...(event.Chats || []), ...localHistory]
+  const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
+  return (
+    <div className="page-wrap activity-page">
+      <button className="back-link" onClick={() => navigate('events')}>
+        <ArrowLeft size={15} /> 返回聚会列表
+      </button>
+      <header className="activity-head">
+        <div className="activity-head-main">
+          <div className="activity-title-line">
+            <span className="event-org">
+              <i /> {org?.name || '组织活动'}
+            </span>
+            <span className="status-pill">
+              <span /> {result ? '已找到见面灵感' : '等待选址'}
+            </span>
+          </div>
+          <h1>{event.Title}</h1>
+          <div className="activity-head-meta">
+            <span>
+              <CalendarDays size={15} />
+              {formatDate(event.Starts, true)}
+            </span>
+            <button onClick={() => setManagerOpen(true)}>
+              <Users size={15} />
+              {event.Guests.length} 位参与者 · 查看本次位置
+            </button>
+          </div>
+        </div>
+        <div className="activity-head-side">
+          <AvatarStack users={event.Guests.map((guest) => ({ id: guest.ID, name: guest.Name }))} max={5} />
+          <Button variant="soft" icon={Users} onClick={() => setManagerOpen(true)}>
+            参与人与位置
+          </Button>
+        </div>
+      </header>
+      <div className="activity-layout">
+        <section className="planner-card">
+          <div className="planner-head">
+            <div className="ai-mark">
+              <Sparkles size={19} />
+            </div>
+            <div>
+              <span className="eyebrow">MEETUP COPILOT</span>
+              <h2>碰个面 AI</h2>
+            </div>
+            <div className="planner-model">
+              {localAI.enabled ? (
+                <>
+                  <LockKeyhole size={13} />
+                  <span title={localAI.model}>{localAI.model}</span>
+                  <i>本地</i>
+                </>
+              ) : (
+                <>
+                  <Bot size={14} />
+                  <Select
+                    value={selectedModel}
+                    onChange={(event) => handleModel(event.target.value)}
+                    aria-label="选择平台 AI 模型"
+                  >
+                    {models.map((model) => (
+                      <option value={model} key={model}>
+                        {model.replace(/^deepseek\//, '')}
+                      </option>
+                    ))}
+                  </Select>
+                </>
+              )}
+            </div>
+          </div>
+          {localAI.enabled ? (
+            <div className="privacy-banner local">
+              <LockKeyhole size={16} />
+              <div>
+                <b>你的密钥只在这台浏览器里</b>
+                <p>请求直连你的模型服务，Key 不上传服务器，也不消耗平台额度。地点工具经你的登录令牌鉴权访问。</p>
+              </div>
+            </div>
+          ) : (
+            <div className="privacy-banner">
+              <ShieldCheck size={16} />
+              <div>
+                <b>用一句话，把聚会交给我们</b>
+                <p>会调用高德查地点、算每个人的路线，再告诉你为什么推荐这里。</p>
+              </div>
+            </div>
+          )}
+          <div className="planner-body">
+            <div className="chat-scroll">
+              {turns.length === 0 && !live && (
+                <div className="chat-welcome">
+                  <span>
+                    <Sparkles size={24} />
+                  </span>
+                  <h3>先选一个此刻的心情</h3>
+                  <p>点下面的聚会灵感，或直接告诉我：想玩什么、大家怎么去更方便。</p>
+                </div>
+              )}
+              {turns.map((turn, index) => (
+                <div className="chat-turn" key={`${turn.time}-${index}`}>
+                  <div className="chat-question">
+                    <span>{turn.name || '我'}</span>
+                    <p>{turn.question}</p>
+                  </div>
+                  <div className="chat-answer">
+                    <span className="bot-avatar">
+                      <Sparkles size={14} />
+                    </span>
+                    <div>
+                      <small>碰个面 AI · {turn.model?.replace(/^deepseek\//, '')}</small>
+                      <p>{turn.answer}</p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {live && (
+                <div className="chat-turn live">
+                  <div className="chat-question">
+                    <span>{me.name || '我'}</span>
+                    <p>{live.question}</p>
+                  </div>
+                  <div className="chat-answer">
+                    <span className="bot-avatar">
+                      <Sparkles size={14} />
+                    </span>
+                    <div>
+                      <small>碰个面 AI · {live.local ? '个人 API' : selectedModel.replace(/^deepseek\//, '')}</small>
+                      {live.error ? (
+                        <p className="live-error">
+                          <TriangleAlert size={16} /> {live.error}
+                        </p>
+                      ) : (
+                        <>
+                          {live.answer ? (
+                            <p>
+                              {live.answer}
+                              <span className="stream-caret" />
+                            </p>
+                          ) : (
+                            <div className="thinking-line">
+                              <LoaderCircle size={15} className="spin" />
+                              <span>{live.status || '正在想一想…'}</span>
+                            </div>
+                          )}
+                          {live.answer && live.status && (
+                            <div className="thinking-line small">
+                              <LoaderCircle size={13} className="spin" />
+                              <span>{live.status}</span>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div ref={chatEnd} />
+            </div>
+            <div className="preset-chips">
+              {Object.keys(prompts).map((key) => (
+                <button key={key} className={activePreset === key ? 'active' : ''} onClick={() => pickPreset(key)}>
+                  <span>{categoryIcons[key] || '✨'}</span>
+                  {key}
+                </button>
+              ))}
+            </div>
+            <form
+              className="chat-composer"
+              onSubmit={(event) => {
+                event.preventDefault()
+                sendQuestion()
+              }}
+            >
+              <textarea
+                value={question}
+                onChange={(event) => {
+                  setQuestion(event.target.value)
+                  setActivePreset('')
+                }}
+                placeholder="例如：周六想打羽毛球，大家住得比较远…"
+                rows={3}
+                maxLength={800}
+                aria-label="输入聚会需求"
+              />
+              <div className="composer-foot">
+                <small>
+                  {localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
+                </small>
+                <Button type="submit" loading={chatting} icon={localAI.enabled ? Sparkles : Send} className="send-btn">
+                  {localAI.enabled ? '本地 AI 帮我选' : '让 AI 帮我选地方'}
+                </Button>
+              </div>
+            </form>
+            <button className="local-ai-switch" onClick={() => navigate('profile')}>
+              <LockKeyhole size={13} />
+              {localAI.enabled
+                ? '正在使用个人 API Key · 点击管理'
+                : '有自己的 API Key？开启本地直连，不消耗平台额度'}{' '}
+              <span>去设置 →</span>
+            </button>
+          </div>
+        </section>
+        <div className="activity-main">
+          <MapView event={event} candidate={selected} selectedGuest={highlightGuest} />
+          <section className="results-panel">
+            <div className="results-head">
+              <div>
+                <span className="eyebrow">PLACES FOR EVERYONE</span>
+                <h2>大家一起选的见面地点</h2>
+                <p>
+                  {result
+                    ? `${result.Candidates.length} 个候选 · ${completeCount} 个全员可达 · 点击成员路线可在地图高亮`
+                    : '选好排序策略，让每个人的时间都被认真对待。'}
+                </p>
+              </div>
+              {result && (
+                <span className="result-summary-pill">
+                  <Route size={15} /> 本次比较 {event.Guests.length} 人 × {result.Candidates.length} 个地点
+                </span>
+              )}
+            </div>
+            <div className="strategy-card">
+              <div className="strategy-title">
+                <div>
+                  <SlidersHorizontal size={17} />
+                  <b>按什么排序？</b>
+                </div>
+                <small>切换后自动用已找到的地点重新计算，不重复搜索</small>
+              </div>
+              <SortSelector value={options.sort} onChange={changeSort} disabled={searching || chatting} />
+              <div className="strategy-current">
+                <Info size={14} />
+                <span>{sortOptions.find((item) => item.value === options.sort)?.tip}</span>
+              </div>
+            </div>
+            <div className={`advanced-search ${advancedOpen ? 'open' : ''}`}>
+              <button className="advanced-toggle" onClick={() => setAdvancedOpen((value) => !value)}>
+                <span>
+                  <Settings2 size={16} />
+                  <b>搜索条件</b>
+                  <small>
+                    关键词「{options.keyword || '由 AI 识别'}」· {options.traffic ? '交通中点' : '地理中点'} · 取前{' '}
+                    {options.count} 个{options.minRating > 0 ? ` · 评分 ≥ ${options.minRating}` : ''}
+                  </small>
+                </span>
+                {advancedOpen ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+              </button>
+              {advancedOpen && (
+                <div className="advanced-body">
+                  <div className="advanced-grid">
+                    <Field label="地点关键词">
+                      <input
+                        value={options.keyword}
+                        onChange={(event) => {
+                          setOptions((previous) => ({ ...previous, keyword: event.target.value }))
+                          setActivePreset('')
+                        }}
+                        placeholder="如：KTV、羽毛球馆、江西菜"
+                      />
+                    </Field>
+                    <Field label="候选数量">
+                      <Select
+                        value={options.count}
+                        onChange={(event) =>
+                          setOptions((previous) => ({ ...previous, count: Number(event.target.value) }))
+                        }
+                      >
+                        {[3, 5, 8, 10, 15, 20].map((value) => (
+                          <option value={value} key={value}>
+                            前 {value} 个
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="最低评分" hint="0 为不限">
+                      <Select
+                        value={options.minRating}
+                        onChange={(event) =>
+                          setOptions((previous) => ({ ...previous, minRating: Number(event.target.value) }))
+                        }
+                      >
+                        <option value="0">不限评分</option>
+                        <option value="3.5">3.5 分以上</option>
+                        <option value="4">4.0 分以上</option>
+                        <option value="4.5">4.5 分以上</option>
+                      </Select>
+                    </Field>
+                    <Field label="预计出发时间" hint="公交路线用">
+                      <input
+                        type="time"
+                        value={options.departure}
+                        onChange={(event) => setOptions((previous) => ({ ...previous, departure: event.target.value }))}
+                      />
+                    </Field>
+                  </div>
+                  <div className="advanced-bottom">
+                    <button
+                      type="button"
+                      className={`toggle-option ${options.traffic ? 'on' : ''}`}
+                      onClick={() => setOptions((previous) => ({ ...previous, traffic: !previous.traffic }))}
+                      aria-pressed={options.traffic}
+                    >
+                      <i>
+                        <span />
+                      </i>
+                      <span>
+                        <b>考虑交通公平</b>
+                        <small>
+                          {options.traffic ? '往路程更远的成员方向微调中点，再找地点' : '以所有人的地理中心为圆心搜索'}
+                        </small>
+                      </span>
+                    </button>
+                    <Button
+                      icon={Search}
+                      variant="dark"
+                      loading={searching}
+                      disabled={chatting || !options.keyword.trim()}
+                      onClick={() => runSearch({ reuse: false })}
+                    >
+                      用当前条件搜索地点
+                    </Button>
+                  </div>
+                  {!options.keyword.trim() && (
+                    <small className="advanced-hint">输入关键词，或点上方灵感并直接问 AI。</small>
+                  )}
+                </div>
+              )}
+            </div>
+            {searchError && (
+              <div className="result-error">
+                <CircleAlert size={17} />
+                <div>
+                  <b>这次没能算出路线</b>
+                  <p>{searchError}</p>
+                </div>
+                <button onClick={() => setSearchError('')}>
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+            {searching ? (
+              <div className="results-loading">
+                <div className="skeleton title" />
+                <div className="skeleton card" />
+                <div className="skeleton card" />
+                <p>
+                  <LoaderCircle size={16} className="spin" /> 正在用高德逐一计算 {event.Guests.length} 位成员的路线…
+                </p>
+              </div>
+            ) : result?.Candidates?.length ? (
+              <div className="candidate-list">
+                {result.Candidates.map((candidate, index) => (
+                  <CandidateCard
+                    key={candidate.Place.ID || index}
+                    candidate={candidate}
+                    rank={index}
+                    event={event}
+                    selected={selected?.Place.ID === candidate.Place.ID}
+                    onSelect={() => {
+                      setSelectedCandidate(candidate.Place.ID)
+                      setHighlightGuest(null)
+                    }}
+                    highlightGuest={highlightGuest}
+                    setHighlightGuest={setHighlightGuest}
+                  />
+                ))}
+              </div>
+            ) : (
+              !searchError && (
+                <div className="results-empty">
+                  <div className="results-empty-visual">
+                    <span>
+                      <MapPin size={25} />
+                    </span>
+                    <i />
+                    <i />
+                    <i />
+                  </div>
+                  <h3>好地方，值得大家一起挑</h3>
+                  <p>
+                    上面点一个「KTV」或「羽毛球」灵感，再让 AI 帮我选地方；
+                    <br className="desktop-only" />
+                    也可以展开搜索条件，直接按平均用时或方差比较候选地点。
+                  </p>
+                  <button
+                    className="example-question"
+                    onClick={() => {
+                      pickPreset('KTV')
+                      sendQuestion(prompts.KTV)
+                    }}
+                    disabled={chatting}
+                  >
+                    <Sparkles size={15} />“{prompts.KTV}” <span>试试这样问 →</span>
+                  </button>
+                </div>
+              )
+            )}
+          </section>
+        </div>
+      </div>
+      <div className="activity-footnote">
+        <MapPin size={14} />
+        <span>地点与路线来自高德地图。AI 只基于真实候选与路线推荐，线下营业、价格和预订以商家为准。</span>
+        <span>
+          <LockKeyhole size={14} /> 默认位置按成员隐私范围显示，本次活动使用的位置仅活动参与者可见
+        </span>
+      </div>
+      <GuestManager
+        open={managerOpen}
+        onClose={() => setManagerOpen(false)}
+        event={event}
+        state={state}
+        notify={notify}
+        onChanged={async () => {
+          setHighlightGuest(null)
+          const latest = await fetchEvent(false)
+          if (latest) setOptions((previous) => ({ ...previous, reuse: false }))
+        }}
+      />
+    </div>
+  )
+}

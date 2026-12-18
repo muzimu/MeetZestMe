@@ -1,0 +1,470 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type userView struct {
+	ID              int            `json:"id"`
+	Name            string         `json:"name"`
+	Username        string         `json:"username"`
+	Email           string         `json:"email"`
+	Places          []Place        `json:"places"`
+	PlaceVisibility string         `json:"place_visibility"`
+	Quota           int            `json:"quota"`
+	Caps            map[string]int `json:"caps"`
+	Usage           map[string]int `json:"usage"`
+}
+type memberView struct {
+	ID              int    `json:"id"`
+	Name            string `json:"name"`
+	Role            string `json:"role"`
+	Place           *Place `json:"place,omitempty"`
+	HasPlace        bool   `json:"has_place"`
+	PlaceVisibility string `json:"place_visibility,omitempty"`
+}
+type publicPlaceView struct {
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Place Place  `json:"place"`
+}
+type orgView struct {
+	ID      int          `json:"id"`
+	Name    string       `json:"name"`
+	Owner   int          `json:"owner"`
+	Role    string       `json:"role"`
+	Members []memberView `json:"members"`
+}
+type eventView struct {
+	ID     int    `json:"id"`
+	Org    int    `json:"org"`
+	Title  string `json:"title"`
+	Owner  int    `json:"owner"`
+	Starts string `json:"starts"`
+	Count  int    `json:"count"`
+}
+
+func decodePlaces(raw string) []Place {
+	places := []Place{}
+	_ = json.Unmarshal([]byte(raw), &places)
+	if places == nil {
+		places = []Place{}
+	}
+	return places
+}
+func decodeCaps(raw string) map[string]int {
+	caps := map[string]int{}
+	_ = json.Unmarshal([]byte(raw), &caps)
+	return caps
+}
+
+func (a *app) state(_ *http.Request, u actor) (any, error) {
+	users := []userView{}
+	query := a.db.Order("id")
+	if !u.Admin {
+		query = query.Where("id = ?", u.ID)
+	}
+	var records []User
+	if err := query.Find(&records).Error; err != nil {
+		return nil, err
+	}
+	day := today()
+	for _, user := range records {
+		email := ""
+		if user.Email != nil {
+			email = *user.Email
+		}
+		view := userView{
+			ID:              user.ID,
+			Name:            user.Name,
+			Username:        user.Username,
+			Email:           email,
+			Places:          decodePlaces(user.Places),
+			PlaceVisibility: normalizePlaceVisibility(user.PlaceVisibility),
+			Quota:           user.Quota,
+			Caps:            decodeCaps(user.Caps),
+			Usage:           map[string]int{},
+		}
+		var usages []DailyUsage
+		a.db.Where("uid = ? AND day = ?", user.ID, day).Find(&usages)
+		for _, item := range usages {
+			view.Usage[item.Model] = item.Count
+		}
+		users = append(users, view)
+	}
+	orgs := []Organization{}
+	if err := a.db.Order("id").Find(&orgs).Error; err != nil {
+		return nil, err
+	}
+	orgViews := []orgView{}
+	for _, org := range orgs {
+		var mine Membership
+		err := a.db.Where("org = ? AND uid = ?", org.ID, u.ID).First(&mine).Error
+		role := mine.Role
+		if !u.Admin && errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if u.Admin && role == "" {
+			role = "admin"
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		view := orgView{ID: org.ID, Name: org.Name, Owner: org.Owner, Role: role, Members: []memberView{}}
+		var members []Membership
+		a.db.Where("org = ?", org.ID).Order("uid").Find(&members)
+		for _, member := range members {
+			if !u.Admin && role == "pending" {
+				continue
+			}
+			if member.Role == "pending" && !u.Admin && role != "admin" {
+				continue
+			}
+			var user User
+			if a.db.Select("id", "name", "places", "place_visibility").First(&user, member.UID).Error != nil {
+				continue
+			}
+			item := memberView{ID: user.ID, Name: user.Name, Role: member.Role}
+			if member.Role != "pending" {
+				places := decodePlaces(user.Places)
+				item.HasPlace = len(places) > 0
+				item.PlaceVisibility = normalizePlaceVisibility(user.PlaceVisibility)
+				if item.HasPlace && (u.Admin || user.ID == u.ID || item.PlaceVisibility == placeVisibilityOrg || item.PlaceVisibility == placeVisibilityPublic) {
+					place := places[0]
+					item.Place = &place
+				}
+			}
+			view.Members = append(view.Members, item)
+		}
+		orgViews = append(orgViews, view)
+	}
+	publicPlaces := []publicPlaceView{}
+	var publicUsers []User
+	if err := a.db.Select("id", "name", "places", "place_visibility").
+		Where("place_visibility = ?", placeVisibilityPublic).
+		Order("id").
+		Find(&publicUsers).Error; err != nil {
+		return nil, err
+	}
+	for _, user := range publicUsers {
+		places := decodePlaces(user.Places)
+		if len(places) > 0 {
+			publicPlaces = append(publicPlaces, publicPlaceView{ID: user.ID, Name: user.Name, Place: places[0]})
+		}
+	}
+	var events []EventRow
+	if err := a.db.Order("id DESC").Find(&events).Error; err != nil {
+		return nil, err
+	}
+	eventViews := []eventView{}
+	for _, event := range events {
+		var count int64
+		a.db.Model(&EventGuest{}).Where("event = ?", event.ID).Count(&count)
+		if u.Admin || count > 0 {
+			var mine int64
+			a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&mine)
+			if !u.Admin && mine == 0 {
+				continue
+			}
+			eventViews = append(eventViews, eventView{ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts, Count: int(count)})
+		}
+	}
+	settings, err := a.settings()
+	if err != nil {
+		return nil, err
+	}
+	settings.Key = ""
+	if !u.Admin {
+		settings.URL = ""
+	}
+	return object{
+		"uid":           u.ID,
+		"admin":         u.Admin,
+		"users":         users,
+		"orgs":          orgViews,
+		"events":        eventViews,
+		"public_places": publicPlaces,
+		"ai":            settings,
+	}, nil
+}
+
+func (a *app) org(r *http.Request, u actor) (any, error) {
+	var in struct {
+		Action, Name, Invite string
+		Org, User            int
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	out := object{}
+	err := a.transaction(func(tx *gorm.DB) error {
+		switch in.Action {
+		case "create":
+			name := strings.TrimSpace(in.Name)
+			if !valid(name, 40) {
+				return bad("组织名限 1–40 个字")
+			}
+			org := Organization{Name: name, Owner: u.ID}
+			if err := tx.Create(&org).Error; err != nil {
+				if errors.Is(err, gorm.ErrDuplicatedKey) {
+					return bad("组织名已被占用")
+				}
+				return err
+			}
+			out["org"] = org.ID
+			return tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: "admin"}).Error
+		case "join":
+			id, err := joinInvite(tx, u.ID, in.Invite)
+			out["org"] = id
+			return err
+		case "apply":
+			var org Organization
+			err := tx.Where("id = ? OR name = ?", in.Org, strings.TrimSpace(in.Name)).Order("id DESC").First(&org).Error
+			if err != nil {
+				return err
+			}
+			var member Membership
+			err = tx.Where("org = ? AND uid = ?", org.ID, u.ID).First(&member).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				err = tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: "pending"}).Error
+			}
+			out["org"] = org.ID
+			return err
+		}
+		var org Organization
+		if err := tx.First(&org, in.Org).Error; err != nil {
+			return err
+		}
+		var membership Membership
+		err := tx.Where("org = ? AND uid = ?", in.Org, u.ID).First(&membership).Error
+		manager := u.Admin || err == nil && membership.Role == "admin"
+		if !manager {
+			return forbidden
+		}
+		switch in.Action {
+		case "invite":
+			code := token()
+			out["invite"] = code
+			out["expires"] = time.Now().Add(7 * 24 * time.Hour).Unix()
+			return tx.Model(&Organization{}).Where("id = ?", in.Org).Updates(map[string]any{"invite": digest(code), "expires": time.Now().Unix() + 604800}).Error
+		case "approve":
+			return tx.Model(&Membership{}).Where("org = ? AND uid = ? AND role = ?", in.Org, in.User, "pending").Update("role", "member").Error
+		case "reject":
+			return tx.Where("org = ? AND uid = ? AND role = ?", in.Org, in.User, "pending").Delete(&Membership{}).Error
+		case "promote", "demote":
+			if !u.Admin && (org.Owner != u.ID || org.Owner == in.User) {
+				return forbidden
+			}
+			role := "admin"
+			if in.Action == "demote" {
+				role = "member"
+			}
+			return tx.Model(&Membership{}).Where("org = ? AND uid = ? AND role <> ?", in.Org, in.User, "pending").Update("role", role).Error
+		default:
+			return bad("无效操作")
+		}
+	})
+	return out, err
+}
+
+func addGuest(tx *gorm.DB, event, org, uid int) error {
+	var membership Membership
+	err := tx.Where("org = ? AND uid = ? AND role <> ?", org, uid, "pending").First(&membership).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return bad("参与人必须是组织成员，且不能重复添加")
+	}
+	if err != nil {
+		return err
+	}
+	var user User
+	if err = tx.Select("id", "places").First(&user, uid).Error; err != nil {
+		return err
+	}
+	place := Place{Mode: "transit"}
+	if places := decodePlaces(user.Places); len(places) > 0 {
+		place = places[0]
+	}
+	result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&EventGuest{Event: event, UID: uid, Place: encode(place)})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return bad("参与人必须是组织成员，且不能重复添加")
+	}
+	return nil
+}
+
+func (a *app) newEvent(r *http.Request, u actor) (any, error) {
+	var in struct {
+		Org           int
+		Title, Starts string
+		Guests        []int
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if !valid(in.Title, 60) {
+		return nil, bad("请填写活动名称，限 60 字")
+	}
+	if in.Starts != "" {
+		if _, err := time.Parse("2006-01-02T15:04", in.Starts); err != nil {
+			return nil, bad("请检查活动时间")
+		}
+	}
+	var event EventRow
+	err := a.transaction(func(tx *gorm.DB) error {
+		var org Organization
+		if err := tx.First(&org, in.Org).Error; err != nil {
+			return err
+		}
+		event = EventRow{Org: in.Org, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts}
+		if err := tx.Create(&event).Error; err != nil {
+			return err
+		}
+		var member Membership
+		err := tx.Where("org = ? AND uid = ? AND role <> ?", in.Org, u.ID, "pending").First(&member).Error
+		memberExists := err == nil
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if !memberExists && !u.Admin {
+			return forbidden
+		}
+		if memberExists {
+			if err := addGuest(tx, event.ID, in.Org, u.ID); err != nil {
+				return err
+			}
+		} else if len(in.Guests) == 0 {
+			return bad("请选择参与人")
+		}
+		for _, uid := range in.Guests {
+			if uid == u.ID {
+				continue
+			}
+			if err := addGuest(tx, event.ID, in.Org, uid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return event.ID, err
+}
+
+type Guest struct {
+	ID    int
+	Name  string
+	Place Place
+}
+type ChatView struct {
+	Name     string `json:"name"`
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+	Model    string `json:"model"`
+	Time     int64  `json:"time"`
+}
+type Event struct {
+	ID       int        `json:"ID"`
+	Org      int        `json:"Org"`
+	Owner    int        `json:"Owner"`
+	Revision int        `json:"Revision"`
+	Title    string     `json:"Title"`
+	Starts   string     `json:"Starts"`
+	Guests   []Guest    `json:"Guests"`
+	Result   *Result    `json:"Result"`
+	Stale    bool       `json:"Stale"`
+	Chats    []ChatView `json:"Chats"`
+}
+
+func (a *app) loadEvent(id int, u actor) (Event, error) {
+	var record EventRow
+	if err := a.db.First(&record, id).Error; err != nil {
+		return Event{}, err
+	}
+	if !u.Admin {
+		var count int64
+		a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", record.ID, u.ID).Count(&count)
+		if count == 0 {
+			return Event{}, gorm.ErrRecordNotFound
+		}
+	}
+	event := Event{ID: record.ID, Org: record.Org, Owner: record.Owner, Revision: record.Revision, Title: record.Title, Starts: record.Starts, Stale: record.Stale}
+	if record.Result != "" {
+		var result Result
+		if err := json.Unmarshal([]byte(record.Result), &result); err == nil {
+			event.Result = &result
+		}
+	}
+	var guests []EventGuest
+	if err := a.db.Where("event = ?", id).Order("uid").Find(&guests).Error; err != nil {
+		return event, err
+	}
+	event.Guests = []Guest{}
+	for _, guest := range guests {
+		var user User
+		if err := a.db.Select("id", "name").First(&user, guest.UID).Error; err != nil {
+			return event, err
+		}
+		var place Place
+		_ = json.Unmarshal([]byte(guest.Place), &place)
+		event.Guests = append(event.Guests, Guest{ID: user.ID, Name: user.Name, Place: place})
+	}
+	var chats []ChatLog
+	a.db.Where("event = ?", id).Order("id DESC").Limit(25).Find(&chats)
+	event.Chats = []ChatView{}
+	for _, chat := range slices.Backward(chats) {
+
+		var user User
+		a.db.Select("name").First(&user, chat.UID)
+		event.Chats = append(event.Chats, ChatView{Name: user.Name, Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created})
+	}
+	return event, nil
+}
+func (a *app) event(r *http.Request, u actor) (any, error) {
+	return a.loadEvent(integer(r.PathValue("id")), u)
+}
+func (a *app) guest(r *http.Request, u actor) (any, error) {
+	var in struct {
+		User  int
+		Place *Place
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	event, err := a.loadEvent(integer(r.PathValue("id")), u)
+	if err != nil {
+		return nil, err
+	}
+	return true, a.transaction(func(tx *gorm.DB) error {
+		if in.Place == nil {
+			if !u.Admin && event.Owner != u.ID {
+				return forbidden
+			}
+			if err := addGuest(tx, event.ID, event.Org, in.User); err != nil {
+				return err
+			}
+		} else {
+			if !u.Admin && u.ID != in.User {
+				return forbidden
+			}
+			if err := in.Place.validate(); err != nil {
+				return err
+			}
+			result := tx.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, in.User).Update("place", encode(in.Place))
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return gorm.ErrRecordNotFound
+			}
+		}
+		return tx.Model(&EventRow{}).Where("id = ?", event.ID).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "stale": false, "result": ""}).Error
+	})
+}

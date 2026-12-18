@@ -1,0 +1,794 @@
+import React, { useEffect, useState } from 'react'
+import {
+  Bot,
+  Building2,
+  CalendarDays,
+  Check,
+  CircleAlert,
+  Code2,
+  Eye,
+  EyeOff,
+  Globe2,
+  KeyRound,
+  LockKeyhole,
+  Mail,
+  MapPin,
+  Plus,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserRound,
+} from 'lucide-react'
+import { api, session } from './api.js'
+import { Avatar, Button, Field, Modal, PlaceFields, Select } from './ui.jsx'
+
+const emptyPlace = () => ({
+  ID: '',
+  Name: '',
+  Address: '',
+  Location: '',
+  City: '',
+  Label: '',
+  Mode: 'transit',
+  Strategy: 7,
+  Rating: 0,
+  Cost: 0,
+})
+const aq = (p) => ({ ...p, Mode: p.Mode || 'transit', Strategy: p.Strategy ?? 7 })
+const visibilityOptions = [
+  {
+    value: 'activity',
+    title: '仅活动内可见',
+    description: '只有同一场活动的参与者能看到你本次活动使用的位置，组织成员列表不显示默认位置。',
+    icon: CalendarDays,
+    tone: 'platform',
+  },
+  {
+    value: 'org',
+    title: '组织内可见',
+    description: '与你同属一个组织的正式成员可以在成员列表里看到你的默认位置。',
+    icon: Building2,
+    tone: 'org',
+  },
+  {
+    value: 'public',
+    title: '公开',
+    description: '所有已登录用户都可以在「组织与伙伴」的公开出发地列表中看到你的默认位置。',
+    icon: Globe2,
+    tone: 'public',
+  },
+]
+
+export function PlacesEditor({ places, setPlaces, max = 5, notify }) {
+  function update(index, next) {
+    setPlaces((previous) => previous.map((place, i) => (i === index ? aq(next) : place)))
+  }
+  function remove(index) {
+    setPlaces((previous) => previous.filter((_, i) => i !== index))
+  }
+  function makeDefault(index) {
+    setPlaces((previous) => {
+      const next = [...previous]
+      const [selected] = next.splice(index, 1)
+      next.unshift(selected)
+      return next
+    })
+  }
+  function add(label = '') {
+    if (places.length >= max) {
+      notify?.(`最多保存 ${max} 个常用地点`, 'error')
+      return
+    }
+    setPlaces((previous) => [...previous, { ...emptyPlace(), Label: label }])
+  }
+  return (
+    <div className="places-editor">
+      <div className="places-mobile-labels">
+        <button type="button" onClick={() => add('家')}>
+          <span>⌂</span>家
+        </button>
+        <button type="button" onClick={() => add('公司')}>
+          <span>▦</span>公司
+        </button>
+        <button type="button" onClick={() => add('地铁站')}>
+          <span>Ⓜ</span>地铁站
+        </button>
+      </div>
+      {places.map((place, index) => (
+        <PlaceFields
+          key={index}
+          place={aq(place)}
+          index={index}
+          onChange={(next) => update(index, next)}
+          onRemove={() => remove(index)}
+          isDefault={index === 0}
+          onDefault={() => makeDefault(index)}
+        />
+      ))}
+      {places.length === 0 && (
+        <div className="places-empty">
+          <span>
+            <MapPin size={22} />
+          </span>
+          <p>
+            还没有常用地点
+            <br />
+            <small>添加后，发起活动时会自动使用第一个默认位置。</small>
+          </p>
+        </div>
+      )}
+      {places.length < max && (
+        <button type="button" className="add-place-btn" onClick={() => add()}>
+          <Plus size={17} /> 添加常用地点{' '}
+          <small>
+            {places.length}/{max} · 第一个将作为默认位置
+          </small>
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function Onboarding({ user, refresh, notify, onClose }) {
+  const [places, setPlaces] = useState([emptyPlace()])
+  const [busy, setBusy] = useState(false)
+  async function save() {
+    if (!places[0]?.Location) {
+      notify('请从搜索结果里选择你的常用地点', 'error')
+      return
+    }
+    setBusy(true)
+    try {
+      const payload = places.filter((place) => place.Location).map(aq)
+      await api('/api/profile', {
+        method: 'POST',
+        body: { ID: user.id, Name: user.name || user.username, Places: payload },
+      })
+      await refresh()
+      notify('出发位置已保存，现在可以一起选址了')
+      onClose()
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      open
+      onClose={() => {
+        localStorage.setItem(`mezm_onboard_skip_${user.id}`, '1')
+        onClose()
+      }}
+      eyebrow="WELCOME TO MEETZESTME"
+      title="先告诉我们，你通常从哪里出发？"
+      size="medium"
+    >
+      <div className="onboarding-intro">
+        <div className="onboarding-route">
+          <i>你</i>
+          <span />
+          <span />
+          <b>
+            <MapPin size={18} />
+          </b>
+        </div>
+        <p>只需添加一个常用地点。以后发起或参加活动，会自动按这里和对应的交通方式计算大家的会合时间。</p>
+      </div>
+      <PlacesEditor places={places} setPlaces={setPlaces} notify={notify} />
+      <div className="onboarding-tip">
+        <Check size={15} /> 默认公交地铁优先；位置默认仅活动内可见，之后可在「我的」中调整。
+      </div>
+      <div className="modal-actions">
+        <Button
+          variant="ghost"
+          onClick={() => {
+            localStorage.setItem(`mezm_onboard_skip_${user.id}`, '1')
+            onClose()
+          }}
+        >
+          先逛逛，稍后设置
+        </Button>
+        <Button loading={busy} icon={Save} onClick={save}>
+          保存，开始碰个面
+        </Button>
+      </div>
+    </Modal>
+  )
+}
+
+export default function Profile({ state, refresh, notify }) {
+  const me = state.users.find((user) => user.id === state.uid) || {
+    id: state.uid,
+    name: '',
+    username: '',
+    email: '',
+    places: [],
+    place_visibility: 'activity',
+    quota: 3,
+    usage: {},
+  }
+  const [tab, setTab] = useState('info')
+  const [name, setName] = useState(me.name || '')
+  const [places, setPlaces] = useState((me.places || []).map(aq))
+  const [placeVisibility, setPlaceVisibility] = useState(me.place_visibility || 'activity')
+  const [saving, setSaving] = useState(false)
+  const [localAI, setLocalAI] = useState({ enabled: false, url: '', key: '', model: '', ...session.localAI })
+  const [showKey, setShowKey] = useState(false)
+  const [selectedModel, setSelectedModel] = useState(
+    session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
+  )
+  const [password, setPassword] = useState({ next: '', confirm: '', code: '' })
+  const [sendingCode, setSendingCode] = useState(false)
+  const [countdown, setCountdown] = useState(0)
+  const [changingPassword, setChangingPassword] = useState(false)
+  const models = state.ai?.Models?.length ? state.ai.Models : ['deepseek-flash']
+  const used = Object.values(me.usage || {}).reduce((sum, value) => sum + value, 0)
+  const remaining = Math.max(0, (me.quota ?? 3) - used)
+  const roles = []
+  if (state.admin) roles.push('平台管理员')
+  if (
+    state.orgs.some(
+      (org) =>
+        org.role === 'admin' &&
+        org.role !== 'pending' &&
+        org.members.some((member) => member.id === state.uid && member.role !== 'pending'),
+    )
+  )
+    roles.push('组织管理员')
+  const totalPlace = (me.places || [])[0]
+  useEffect(() => {
+    if (!models.includes(selectedModel)) {
+      setSelectedModel(models[0])
+      session.model = models[0]
+    }
+  }, [models.join('|')])
+  useEffect(() => {
+    setPlaceVisibility(me.place_visibility || 'activity')
+  }, [me.id, me.place_visibility])
+  useEffect(() => {
+    if (!countdown) return
+    const timer = setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000)
+    return () => clearInterval(timer)
+  }, [countdown > 0])
+  async function saveProfile() {
+    if (!name.trim()) {
+      notify('昵称不能为空', 'error')
+      return
+    }
+    const validPlaces = places.filter((place) => place.Location).map(aq)
+    if (validPlaces.length !== places.length) {
+      notify('有地点还没从搜索结果中选择，请先补全或删除', 'error')
+      return
+    }
+    setSaving(true)
+    try {
+      await api('/api/profile', {
+        method: 'POST',
+        body: {
+          ID: me.id,
+          Name: name.trim(),
+          Places: validPlaces,
+          PlaceVisibility: placeVisibility,
+        },
+      })
+      await refresh()
+      notify('个人信息、常用地点与隐私设置已保存')
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+  function saveLocalAI() {
+    if (!localAI.url.trim() || !localAI.key.trim() || !localAI.model.trim()) {
+      notify('请完整填写你的 API 地址、Key 和模型名称', 'error')
+      return
+    }
+    if (!/^https?:\/\//.test(localAI.url.trim())) {
+      notify('API 地址需要以 http:// 或 https:// 开头', 'error')
+      return
+    }
+    session.localAI = {
+      ...localAI,
+      url: localAI.url.trim(),
+      key: localAI.key.trim(),
+      model: localAI.model.trim(),
+      enabled: true,
+    }
+    setLocalAI(session.localAI)
+    notify('已启用本地 API。Key 只保存在这台浏览器中，不会上传服务器')
+  }
+  function usePlatform() {
+    session.localAI = { ...localAI, enabled: false }
+    setLocalAI(session.localAI)
+    notify('已切换为平台 AI，对话会按次使用每日额度')
+  }
+  function chooseModel(value) {
+    setSelectedModel(value)
+    session.model = value
+    if (localAI.enabled) {
+      session.localAI = { ...session.localAI, enabled: false }
+      setLocalAI(session.localAI)
+    }
+  }
+  async function sendCode() {
+    if (!me.email) return
+    setSendingCode(true)
+    try {
+      await api('/api/code', { method: 'POST', body: { Email: me.email } })
+      setCountdown(60)
+      notify('验证码已发送到你的邮箱')
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setSendingCode(false)
+    }
+  }
+  async function changePassword(event) {
+    event.preventDefault()
+    if (password.next.length < 8 || password.next.length > 72) {
+      notify('新密码需为 8–72 个字符', 'error')
+      return
+    }
+    if (password.next !== password.confirm) {
+      notify('两次输入的新密码不一致', 'error')
+      return
+    }
+    if (me.email && !password.code.trim()) {
+      notify('请输入邮箱验证码', 'error')
+      return
+    }
+    setChangingPassword(true)
+    try {
+      await api('/api/password', { method: 'POST', body: { Password: password.next, Code: password.code.trim() } })
+      setPassword({ next: '', confirm: '', code: '' })
+      notify('密码已更新，其他设备上的登录已退出')
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setChangingPassword(false)
+    }
+  }
+  return (
+    <div className="page-wrap profile-page">
+      <header className="page-title-row">
+        <div>
+          <span className="eyebrow">YOUR CORNER</span>
+          <h1>我的</h1>
+          <p>告诉朋友你是谁，也告诉我们你通常从哪里出发。</p>
+        </div>
+      </header>
+      <div className="profile-layout">
+        <aside className="profile-card">
+          <div className="profile-cover">
+            <span />
+            <span />
+            <i />
+          </div>
+          <div className="profile-avatar-wrap">
+            <Avatar name={me.name} id={me.id} className="profile-avatar" />
+          </div>
+          <h2>{me.name}</h2>
+          <span className="profile-username">@{me.username}</span>
+          <div className="profile-role-row">
+            {roles.length ? (
+              roles.map((role) => (
+                <span key={role}>
+                  {role === '平台管理员' ? <ShieldCheck size={13} /> : <UserRound size={13} />} {role}
+                </span>
+              ))
+            ) : (
+              <span>普通用户</span>
+            )}
+          </div>
+          <div className="profile-facts">
+            <div>
+              <span>
+                <Mail size={15} /> 登录邮箱
+              </span>
+              <b>{me.email || '未绑定邮箱'}</b>
+            </div>
+            <div>
+              <span>
+                <MapPin size={15} /> 默认出发地
+              </span>
+              <b>{totalPlace?.Label || totalPlace?.Name || '尚未设置'}</b>
+              <small>
+                {totalPlace
+                  ? `${totalPlace.Mode === 'driving' ? '驾车' : totalPlace.Mode === 'walking' ? '步行' : totalPlace.Mode === 'bicycling' ? '骑行' : '公交地铁优先'}`
+                  : '添加常用地点后自动生效'}
+              </small>
+            </div>
+          </div>
+          <div className="profile-quota-mini">
+            <div>
+              <span>
+                <Sparkles size={15} /> 平台 AI 今日额度
+              </span>
+              <b>
+                {remaining}
+                <small> / {me.quota ?? 3} 次剩余</small>
+              </b>
+            </div>
+            <div className="quota-mini-bar">
+              <i style={{ width: `${me.quota ? Math.min(100, (used / me.quota) * 100) : 100}%` }} />
+            </div>
+            <small>各模型分别累计，所有模型共享总额度</small>
+          </div>
+        </aside>
+        <div className="profile-main">
+          <div className="profile-tabs">
+            <button className={tab === 'info' ? 'active' : ''} onClick={() => setTab('info')}>
+              <UserRound size={17} /> 个人信息与位置
+            </button>
+            <button className={tab === 'ai' ? 'active' : ''} onClick={() => setTab('ai')}>
+              <Sparkles size={17} /> AI 模型与额度
+            </button>
+            <button className={tab === 'security' ? 'active' : ''} onClick={() => setTab('security')}>
+              <LockKeyhole size={17} /> 账号安全
+            </button>
+          </div>
+          {tab === 'info' && (
+            <div className="profile-sections">
+              <section className="settings-card">
+                <div className="settings-head">
+                  <div>
+                    <span className="eyebrow">BASIC INFO</span>
+                    <h2>怎么称呼你</h2>
+                    <p>昵称会显示在组织和活动成员列表里。</p>
+                  </div>
+                  <span className="settings-icon">
+                    <UserRound size={20} />
+                  </span>
+                </div>
+                <div className="profile-basic-grid">
+                  <Field label="昵称">
+                    <input
+                      value={name}
+                      maxLength={32}
+                      onChange={(event) => setName(event.target.value)}
+                      placeholder="想让朋友怎么叫你？"
+                    />
+                  </Field>
+                  <Field label="邮箱">
+                    <div className="input-with-icon disabled">
+                      <Mail size={17} />
+                      <input value={me.email || '管理员已创建，未绑定邮箱'} disabled />
+                    </div>
+                  </Field>
+                </div>
+                <div className="settings-save-row">
+                  <small>账号标识：{me.username}</small>
+                  <Button icon={Save} loading={saving} onClick={saveProfile}>
+                    保存个人信息与位置
+                  </Button>
+                </div>
+              </section>
+              <section className="settings-card">
+                <div className="settings-head">
+                  <div>
+                    <span className="eyebrow">MY PLACES</span>
+                    <h2>常用出发地</h2>
+                    <p>最多保存 5 个。活动默认使用第一个位置与它为交通方式；活动中也能临时更换本次位置。</p>
+                  </div>
+                  <span className="settings-icon coral">
+                    <MapPin size={20} />
+                  </span>
+                </div>
+                <PlacesEditor places={places} setPlaces={setPlaces} notify={notify} />
+                <div className="places-footer-note">
+                  <ShieldCheck size={15} />
+                  <span>
+                    只有第一个<strong>默认位置</strong>会按下方隐私范围共享；其他常用地点始终只属于你。活动中临时修改的位置不会回写到个人资料。
+                  </span>
+                </div>
+              </section>
+              <section className="settings-card privacy-settings-card">
+                <div className="settings-head">
+                  <div>
+                    <span className="eyebrow">PRIVACY</span>
+                    <h2>个人隐私设置</h2>
+                    <p>设置默认位置对谁可见。你在活动中临时选择的位置始终只对同一场活动的参与者可见。</p>
+                  </div>
+                  <span className="settings-icon green">
+                    <Eye size={20} />
+                  </span>
+                </div>
+                <div className="visibility-options" role="radiogroup" aria-label="默认位置可见范围">
+                  {visibilityOptions.map((option) => {
+                    const Icon = option.icon
+                    const active = placeVisibility === option.value
+                    return (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={active ? 'active' : ''}
+                        key={option.value}
+                        onClick={() => setPlaceVisibility(option.value)}
+                      >
+                        <span className="mode-radio">{active && <Check size={13} />}</span>
+                        <span className={`mode-icon ${option.tone}`}>
+                          <Icon size={19} />
+                        </span>
+                        <span>
+                          <b>{option.title}</b>
+                          <small>{option.description}</small>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="places-footer-note">
+                  <LockKeyhole size={15} />
+                  <span>
+                    当前选择：<strong>{visibilityOptions.find((item) => item.value === placeVisibility)?.title}</strong>
+                    。组织管理员不会越过你的范围查看默认位置；平台管理员仍可管理用户资料。
+                  </span>
+                </div>
+                <div className="settings-save-row">
+                  <small>位置范围会随个人信息一起保存</small>
+                  <Button icon={Save} loading={saving} onClick={saveProfile}>
+                    保存个人设置
+                  </Button>
+                </div>
+              </section>
+            </div>
+          )}
+          {tab === 'ai' && (
+            <div className="profile-sections">
+              <section className="settings-card ai-settings-card">
+                <div className="settings-head">
+                  <div>
+                    <span className="eyebrow">BRING YOUR OWN KEY</span>
+                    <h2>选择你的 AI 方式</h2>
+                    <p>平台额度每天北京时间零点重置。个人 Key 请求由浏览器直接发出，不经过碰个面服务器。</p>
+                  </div>
+                  <span className="settings-icon violet">
+                    <Bot size={20} />
+                  </span>
+                </div>
+                <div className="ai-mode-cards">
+                  <button className={!localAI.enabled ? 'active' : ''} onClick={usePlatform}>
+                    <span className="mode-radio">{!localAI.enabled && <Check size={13} />}</span>
+                    <span className="mode-icon platform">
+                      <Sparkles size={20} />
+                    </span>
+                    <span>
+                      <b>使用平台 AI</b>
+                      <small>走服务器代理，每次对话消耗 1 次额度</small>
+                      <em>
+                        今日剩余 {remaining} 次 · 共 {me.quota ?? 3} 次
+                      </em>
+                    </span>
+                  </button>
+                  <button
+                    className={localAI.enabled ? 'active' : ''}
+                    onClick={() => setLocalAI((previous) => ({ ...previous, enabled: true }))}
+                  >
+                    <span className="mode-radio">{localAI.enabled && <Check size={13} />}</span>
+                    <span className="mode-icon local">
+                      <KeyRound size={20} />
+                    </span>
+                    <span>
+                      <b>使用我的 API Key</b>
+                      <small>直连你的模型，不消耗平台额度</small>
+                      <em>API 地址与 Key 只保存在本机浏览器</em>
+                    </span>
+                  </button>
+                </div>
+                {!localAI.enabled && (
+                  <div className="platform-model-box">
+                    <div>
+                      <b>平台可用模型</b>
+                      <small>选择会在活动中默认使用的模型</small>
+                    </div>
+                    <Select value={selectedModel} onChange={(event) => chooseModel(event.target.value)}>
+                      {models.map((model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ))}
+                    </Select>
+                    <div className="model-quota-list">
+                      {models.map((model) => {
+                        const normalized = model === 'deepseek/deepseek-flash' ? 'deepseek-flash' : model
+                        const cap = me.caps?.[normalized]
+                        return (
+                          <div key={model}>
+                            <span>
+                              <Bot size={14} />
+                              {model}
+                            </span>
+                            <small>{cap !== undefined ? `该模型每日最多 ${cap} 次` : '无单独限制，共享总额度'}</small>
+                            <i>{me.usage?.[normalized] || 0} 次已用</i>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+                {localAI.enabled && (
+                  <div className="local-ai-form">
+                    <div className="local-privacy">
+                      <LockKeyhole size={17} />
+                      <p>
+                        <b>隐私说明</b>：下面的地址、Key
+                        和模型名不会出现在任何发往碰个面的请求里。只有你在对话中输入的聚会需求，会通过 AI
+                        调用的地点工具发到本平台。浏览器会直接访问你的模型服务，请确认其支持跨域调用（CORS）。
+                      </p>
+                    </div>
+                    <Field label="API 地址" hint="兼容 OpenAI Chat Completions">
+                      <div className="input-with-icon">
+                        <Code2 size={17} />
+                        <input
+                          value={localAI.url}
+                          onChange={(event) => setLocalAI((prev) => ({ ...prev, url: event.target.value }))}
+                          placeholder="https://api.deepseek.com/v1"
+                          autoComplete="off"
+                          spellCheck="false"
+                        />
+                      </div>
+                    </Field>
+                    <div className="form-grid-two">
+                      <Field label="API Key" hint="仅保存在本机">
+                        <div className="input-with-icon">
+                          <KeyRound size={17} />
+                          <input
+                            type={showKey ? 'text' : 'password'}
+                            value={localAI.key}
+                            onChange={(event) => setLocalAI((prev) => ({ ...prev, key: event.target.value }))}
+                            placeholder="sk-…"
+                            autoComplete="off"
+                            spellCheck="false"
+                          />
+                          <button
+                            type="button"
+                            className="eye-btn"
+                            onClick={() => setShowKey((value) => !value)}
+                            aria-label="显示或隐藏 Key"
+                          >
+                            {showKey ? <EyeOff size={17} /> : <Eye size={17} />}
+                          </button>
+                        </div>
+                      </Field>
+                      <Field label="模型名称">
+                        <input
+                          value={localAI.model}
+                          onChange={(event) => setLocalAI((prev) => ({ ...prev, model: event.target.value }))}
+                          placeholder="例如 deepseek-chat"
+                          autoComplete="off"
+                          spellCheck="false"
+                        />
+                      </Field>
+                    </div>
+                    <div className="local-actions">
+                      <Button variant="dark" icon={Save} onClick={saveLocalAI}>
+                        保存并启用本地 API
+                      </Button>
+                      <Button variant="ghost" onClick={usePlatform}>
+                        改用平台额度
+                      </Button>
+                      <button
+                        type="button"
+                        className="text-btn danger"
+                        onClick={() => {
+                          const cleared = { enabled: false, url: '', key: '', model: '' }
+                          session.localAI = cleared
+                          setLocalAI(cleared)
+                          notify('已清除本机保存的 API Key')
+                        }}
+                      >
+                        清除本机密钥
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="ai-privacy-points">
+                  <div>
+                    <ShieldCheck size={17} />
+                    <span>
+                      <b>平台模式</b>
+                      <small>高德与模型密钥均由服务器保管，浏览器不接触服务器 Key。</small>
+                    </span>
+                  </div>
+                  <div>
+                    <LockKeyhole size={17} />
+                    <span>
+                      <b>本地模式</b>
+                      <small>模型请求直连；调用地点工具时只带你的登录令牌，不携带个人 API Key。</small>
+                    </span>
+                  </div>
+                  <div>
+                    <Bot size={17} />
+                    <span>
+                      <b>HTTP MCP 工具</b>
+                      <small>个人模型可通过本平台受鉴权的 MCP 接口读取候选与路线。</small>
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+          {tab === 'security' && (
+            <div className="profile-sections">
+              <section className="settings-card security-card">
+                <div className="settings-head">
+                  <div>
+                    <span className="eyebrow">ACCOUNT SECURITY</span>
+                    <h2>修改登录密码</h2>
+                    <p>
+                      {me.email
+                        ? '验证绑定邮箱后即可修改密码。'
+                        : '你的账号由平台管理员创建、没有绑定邮箱，可以直接设置新密码。'}
+                    </p>
+                  </div>
+                  <span className="settings-icon green">
+                    <LockKeyhole size={20} />
+                  </span>
+                </div>
+                <form className="security-form" onSubmit={changePassword}>
+                  {me.email && (
+                    <Field label="邮箱验证码">
+                      <div className="code-row">
+                        <div className="input-with-icon">
+                          <Mail size={17} />
+                          <input
+                            value={password.code}
+                            onChange={(event) => setPassword((prev) => ({ ...prev, code: event.target.value }))}
+                            maxLength={6}
+                            inputMode="numeric"
+                            placeholder={`发送到 ${me.email}`}
+                          />
+                        </div>
+                        <Button variant="soft" loading={sendingCode} disabled={countdown > 0} onClick={sendCode}>
+                          {countdown ? `${countdown}s 后重发` : '发送验证码'}
+                        </Button>
+                      </div>
+                    </Field>
+                  )}
+                  <div className="form-grid-two">
+                    <Field label="新密码">
+                      <div className="input-with-icon">
+                        <KeyRound size={17} />
+                        <input
+                          type="password"
+                          value={password.next}
+                          onChange={(event) => setPassword((prev) => ({ ...prev, next: event.target.value }))}
+                          placeholder="8–72 个字符"
+                          autoComplete="new-password"
+                        />
+                      </div>
+                    </Field>
+                    <Field label="再次输入新密码">
+                      <div className="input-with-icon">
+                        <KeyRound size={17} />
+                        <input
+                          type="password"
+                          value={password.confirm}
+                          onChange={(event) => setPassword((prev) => ({ ...prev, confirm: event.target.value }))}
+                          placeholder="再输入一次"
+                          autoComplete="new-password"
+                        />
+                      </div>
+                    </Field>
+                  </div>
+                  <div className="settings-save-row">
+                    <small>
+                      <CircleAlert size={14} /> 修改后其他设备会退出登录，当前设备保持登录。
+                    </small>
+                    <Button type="submit" loading={changingPassword} icon={Save}>
+                      确认修改密码
+                    </Button>
+                  </div>
+                </form>
+              </section>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

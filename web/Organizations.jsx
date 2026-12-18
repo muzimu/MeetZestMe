@@ -1,0 +1,425 @@
+import React, { useEffect, useState } from 'react'
+import { Check, ChevronRight, Clock3, Copy, Link2, Plus, ShieldCheck, UserPlus, Users, X } from 'lucide-react'
+import { api } from './api.js'
+import { Avatar, AvatarStack, Button, EmptyState, Field, Modal, transportLabel, visibilityLabel } from './ui.jsx'
+
+export default function Organizations({ state, refresh, notify, initialId }) {
+  const orgs = state.orgs
+  const [selectedId, setSelectedId] = useState(initialId ? Number(initialId) : orgs[0]?.id)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [joinOpen, setJoinOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [target, setTarget] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [invite, setInvite] = useState(null)
+  useEffect(() => {
+    if (initialId) setSelectedId(Number(initialId))
+  }, [initialId])
+  useEffect(() => {
+    if (!orgs.some((org) => org.id === selectedId)) setSelectedId(orgs[0]?.id)
+  }, [orgs.length])
+  const org = orgs.find((item) => item.id === selectedId) || orgs[0]
+  const canManage = org && (state.admin || org.role === 'admin')
+  const isOwner = org && (state.admin || org.owner === state.uid)
+  async function create(event) {
+    event.preventDefault()
+    if (!name.trim()) return
+    setBusy(true)
+    try {
+      const result = await api('/api/org', { method: 'POST', body: { Action: 'create', Name: name.trim() } })
+      await refresh()
+      setSelectedId(result.org)
+      setCreateOpen(false)
+      setName('')
+      notify('组织创建成功，你已成为组织管理员')
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function apply(event) {
+    event.preventDefault()
+    if (!target.trim()) return
+    setBusy(true)
+    try {
+      const result = await api('/api/org', {
+        method: 'POST',
+        body: { Action: 'apply', Name: target.trim(), Org: /^\d+$/.test(target.trim()) ? Number(target.trim()) : 0 },
+      })
+      await refresh()
+      setSelectedId(result.org)
+      setJoinOpen(false)
+      setTarget('')
+      notify('申请已发送，等待组织管理员通过')
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function makeInvite() {
+    if (!org) return
+    setBusy(true)
+    try {
+      const result = await api('/api/org', { method: 'POST', body: { Action: 'invite', Org: org.id } })
+      const url = `${window.location.origin}/?invite=${result.invite}`
+      setInvite({ url, org: org.name, expires: result.expires })
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function action(kind, user) {
+    try {
+      await api('/api/org', { method: 'POST', body: { Action: kind, Org: org.id, User: user.id } })
+      await refresh()
+      notify(
+        {
+          approve: '已通过加入申请',
+          reject: '已婉拒这次申请',
+          promote: '已设为组织管理员',
+          demote: '已调整为普通成员',
+        }[kind],
+      )
+      if (kind === 'demote' || kind === 'reject') setInvite(null)
+    } catch (error) {
+      notify(error.message, 'error')
+    }
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(invite.url)
+      notify('邀请链接已复制')
+    } catch {
+      notify('请手动长按或选中链接复制', 'error')
+    }
+  }
+  const pending = org?.members.filter((member) => member.role === 'pending') || []
+  const active = org?.members.filter((member) => member.role !== 'pending') || []
+  const publicPlaces = state.public_places || []
+  return (
+    <div className="page-wrap org-page">
+      <header className="page-title-row">
+        <div>
+          <span className="eyebrow">CIRCLES & CREW</span>
+          <h1>组织与伙伴</h1>
+          <p>和熟悉的人，在同一个圈子里商量下一场见面。</p>
+        </div>
+        <div className="title-actions">
+          <Button variant="soft" icon={UserPlus} onClick={() => setJoinOpen(true)}>
+            加入组织
+          </Button>
+          <Button icon={Plus} onClick={() => setCreateOpen(true)}>
+            创建组织
+          </Button>
+        </div>
+      </header>
+      {orgs.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="还没有你的圈子"
+          text="创建一个组织，把朋友们邀请进来；或者输入组织管理员分享的组织名称／编号，申请加入他们。"
+        >
+          <div className="empty-actions">
+            <Button icon={Plus} onClick={() => setCreateOpen(true)}>
+              创建第一个组织
+            </Button>
+            <Button variant="soft" onClick={() => setJoinOpen(true)}>
+              申请加入组织
+            </Button>
+          </div>
+        </EmptyState>
+      ) : (
+        <div className="org-layout">
+          <aside className="org-list">
+            <div className="org-list-label">
+              我的组织 <span>{orgs.length}</span>
+            </div>
+            {orgs.map((item) => (
+              <button
+                key={item.id}
+                className={`org-list-item ${item.id === org?.id ? 'active' : ''}`}
+                onClick={() => setSelectedId(item.id)}
+              >
+                <span className="org-monogram">{item.name.slice(0, 1)}</span>
+                <span>
+                  <b>{item.name}</b>
+                  <small>
+                    {item.role === 'pending'
+                      ? '等待管理员审核'
+                      : `${item.members.filter((member) => member.role !== 'pending').length} 位成员`}
+                  </small>
+                </span>
+                {item.role === 'pending' ? <Clock3 size={15} /> : <ChevronRight size={16} />}
+              </button>
+            ))}
+            <div className="org-list-tip">
+              <ShieldCheck size={17} />
+              <p>组织管理员可以邀请成员、审核申请。平台管理员可查看所有组织。</p>
+            </div>
+          </aside>
+          {org &&
+            (org.role === 'pending' ? (
+              <section className="org-detail pending-panel">
+                <div className="pending-icon">
+                  <Clock3 size={30} />
+                </div>
+                <span className="eyebrow">WAITING FOR APPROVAL</span>
+                <h2>{org.name}</h2>
+                <p>你的加入申请已送到组织管理员那里。通过后，就能看到组织成员并参加活动。</p>
+                <Button
+                  variant="ghost"
+                  onClick={() => setSelectedId(orgs.find((item) => item.role !== 'pending')?.id)}
+                  disabled={!orgs.some((item) => item.role !== 'pending')}
+                >
+                  查看其他组织
+                </Button>
+              </section>
+            ) : (
+              <section className="org-detail">
+                <div className="org-cover">
+                  <div>
+                    <span className="eyebrow">OUR LITTLE CIRCLE</span>
+                    <h2>{org.name}</h2>
+                    <div className="org-cover-meta">
+                      <AvatarStack users={active} max={5} />
+                      <span>{active.length} 位伙伴正在这里</span>
+                    </div>
+                  </div>
+                  {canManage && (
+                    <Button variant="light" icon={Link2} loading={busy && !invite} onClick={makeInvite}>
+                      邀请新成员
+                    </Button>
+                  )}
+                </div>
+                <div className="org-content">
+                  {canManage && (
+                    <div className="pending-box">
+                      <div className="pending-head">
+                        <div>
+                          <span className="eyebrow">JOIN REQUESTS</span>
+                          <h3>
+                            加入申请 <i>{pending.length}</i>
+                          </h3>
+                        </div>
+                        <small>通过后即可查看已向组织公开的默认位置、参加组织活动</small>
+                      </div>
+                      {pending.length ? (
+                        <div className="request-list">
+                          {pending.map((member) => (
+                            <div className="request-row" key={member.id}>
+                              <Avatar name={member.name} id={member.id} />
+                              <div>
+                                <b>{member.name}</b>
+                                <small>希望加入「{org.name}」</small>
+                              </div>
+                              <div className="request-actions">
+                                <Button size="sm" icon={Check} onClick={() => action('approve', member)}>
+                                  通过
+                                </Button>
+                                <Button size="sm" variant="ghost" onClick={() => action('reject', member)}>
+                                  婉拒
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="no-request">暂时没有新的申请。把邀请链接发给朋友，他们注册后会自动加入。</p>
+                      )}
+                    </div>
+                  )}
+                  <div className="members-head">
+                    <div>
+                      <span className="eyebrow">MEMBERS</span>
+                      <h3>组织成员</h3>
+                    </div>
+                    <span className="privacy-note">
+                      <ShieldCheck size={14} /> 默认位置按成员隐私范围显示
+                    </span>
+                  </div>
+                  <div className="member-grid">
+                    {active.map((member) => (
+                      <article className="member-card" key={member.id}>
+                        <div className="member-top">
+                          <Avatar name={member.name} id={member.id} size="avatar-lg" />
+                          <div>
+                            <b>
+                              {member.name}
+                              {member.id === state.uid && <em>我</em>}
+                            </b>
+                            <span className={member.role === 'admin' ? 'role-badge admin' : 'role-badge'}>
+                              {member.role === 'admin' ? (member.id === org.owner ? '创建者' : '组织管理员') : '成员'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="member-place">
+                          {member.place ? (
+                            <>
+                              <span>
+                                <MapPinIcon />
+                              </span>
+                              <div>
+                                <small>默认出发地 · {visibilityLabel(member.place_visibility)}</small>
+                                <b>{member.place.Label || member.place.Name}</b>
+                              </div>
+                            </>
+                          ) : (
+                            <span className={`no-place ${member.has_place ? 'private' : ''}`}>
+                              {member.has_place && member.place_visibility === 'activity'
+                                ? '默认位置仅活动内可见'
+                                : '尚未设置默认位置'}
+                            </span>
+                          )}
+                        </div>
+                        {isOwner && member.id !== org.owner && (
+                          <button
+                            className="member-manage"
+                            onClick={() => action(member.role === 'admin' ? 'demote' : 'promote', member)}
+                          >
+                            {member.role === 'admin' ? '取消组织管理员' : '设为组织管理员'}
+                          </button>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                  {!canManage && (
+                    <div className="org-permission-note">
+                      <ShieldCheck size={18} />
+                      <div>
+                        <b>你是普通成员</b>
+                        <p>组织管理员负责邀请与审核新成员。你可以查看成员向组织公开的默认位置，并参加组织活动。</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            ))}
+        </div>
+      )}
+      {publicPlaces.length > 0 && (
+        <section className="public-places-panel">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">OPEN STARTING POINTS</span>
+              <h2>公开出发地</h2>
+            </div>
+            <span className="section-note">{publicPlaces.length} 位用户选择公开默认位置</span>
+          </div>
+          <div className="public-place-grid">
+            {publicPlaces.map((item) => (
+              <article className="public-place-card" key={item.id}>
+                <Avatar name={item.name} id={item.id} />
+                <div>
+                  <b>
+                    {item.name}
+                    {item.id === state.uid && <em>我</em>}
+                  </b>
+                  <span>
+                    <MapPinIcon />
+                    {item.place.Label || item.place.Name}
+                  </span>
+                  <small>{item.place.Address || item.place.Name}</small>
+                </div>
+                <i>{transportLabel(item.place.Mode)}</i>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="创建你的组织" eyebrow="NEW CIRCLE">
+        <form className="form-stack" onSubmit={create}>
+          <div className="modal-illustration">
+            <span>
+              <Users size={27} />
+            </span>
+            <p>一个组织，就是一群会经常见面的人。创建后你可以邀请伙伴、审核加入申请。</p>
+          </div>
+          <Field label="组织名称">
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={40}
+              placeholder="例如：周末去哪儿、产品设计部"
+              autoFocus
+            />
+          </Field>
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button type="submit" loading={busy} icon={Plus}>
+              创建组织
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal open={joinOpen} onClose={() => setJoinOpen(false)} title="加入一个组织" eyebrow="FIND YOUR CIRCLE">
+        <form className="form-stack" onSubmit={apply}>
+          <div className="modal-illustration">
+            <span>
+              <UserPlus size={27} />
+            </span>
+            <p>输入组织管理员告诉你的组织名称或数字编号，我们会把申请交给管理员审核。</p>
+          </div>
+          <Field label="组织名称或编号">
+            <input
+              value={target}
+              onChange={(event) => setTarget(event.target.value)}
+              placeholder="例如：周末去哪儿 或 12"
+              autoFocus
+            />
+          </Field>
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setJoinOpen(false)}>
+              取消
+            </Button>
+            <Button type="submit" loading={busy}>
+              发送加入申请
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal open={!!invite} onClose={() => setInvite(null)} title="邀请链接已生成" eyebrow="ONE LINK, ONE MORE FRIEND">
+        <div className="invite-modal">
+          <div className="invite-art">
+            <Link2 size={26} />
+            <div>
+              <b>{invite?.org}</b>
+              <small>群友正在等你加入</small>
+            </div>
+          </div>
+          <p>把这条链接发给朋友。新朋友注册后会自动加入组织；已有账号的朋友登录后也会直接加入。</p>
+          <div className="invite-link-box">
+            <input readOnly value={invite?.url || ''} onFocus={(event) => event.target.select()} />
+            <Button icon={Copy} onClick={copy}>
+              复制
+            </Button>
+          </div>
+          <div className="invite-tips">
+            <Clock3 size={14} /> 链接 7 天内有效 · 重新生成会让旧链接失效
+          </div>
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setInvite(null)}>
+              关闭
+            </Button>
+            <Button variant="soft" icon={Link2} onClick={makeInvite}>
+              重新生成
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  )
+}
+
+function MapPinIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" />
+      <circle cx="12" cy="10" r="3" />
+    </svg>
+  )
+}

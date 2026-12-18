@@ -1,0 +1,145 @@
+# 碰个面 · MeetZestMe
+
+面向多人聚会的选址与出行决策应用。每个人从自己的常用地点出发，系统通过高德地图计算所有参与者的到达时间，并按平均用时、总体方差、评分或综合分排序候选地点；平台 AI 基于真实候选与路线进行流式推荐，也支持用户自带 API Key 在浏览器本地直连模型。
+
+## 功能
+
+- 邮箱验证码注册；邮箱 + 密码或邮箱验证码登录；平台管理员可创建无邮箱的用户名 / 密码账号。
+- 平台管理员 `muzimu` 可查看所有用户和组织，调整每个用户与模型的每日额度，管理开放模型与五套预设提示词。
+- 用户最多保存 5 个常用地点并设置标签（家、公司、地铁站等）及每个地点的默认交通方式；未选择时默认公交地铁且地铁优先。个人隐私设置可控制默认位置的可见范围：默认仅活动内可见，也可选择组织内可见或公开；其他常用地点始终仅自己可见。
+- 用户可创建或申请加入组织；组织创建者不限数量地任命组织管理员；组织管理员通过申请、生成邀请链接；新用户通过邀请链接注册后自动入组。
+- 组织成员可在组织内发起活动、添加参与人；只有活动参与者和平台管理员可查看活动。默认位置按成员隐私范围显示，活动使用的位置仅同一活动的参与者可见。
+- 多人路线规划不设固定人数上限（实际耗时随参与者与候选数量增加），提供平均最快、用时方差最小、口碑优先与综合推荐四种排序，缺路线地点始终排在完整地点之后。
+- 平台 AI 默认每人每天共享 3 次免费对话，可按模型单独设置上限；北京时间每日零点重置，失败请求自动退还额度。
+- 用户可填写自己的 OpenAI 兼容 API 地址、Key 与模型，请求由浏览器直接发往模型服务，Key 仅保存在浏览器 `localStorage`，不消耗平台额度。
+- 为本地模型提供带登录令牌鉴权的 HTTP MCP 工具：`find_venues` 与 `current_venues`。
+- 完整移动端适配；预设头像为浅肤色卡通 SVG。
+
+## 技术栈
+
+- 前端：React 19、Vite 8、Lucide、原生 CSS
+- 后端：Go 标准库 HTTP 服务、GORM、SQLite / PostgreSQL
+- 地图：高德地图 JS API v2（后端代理）+ Web 服务 API（地点搜索、路线规划）
+- AI：Magpie 或任意 OpenAI 兼容接口，SSE 流式输出
+- 部署：Docker 多阶段构建，Caddy 反向代理
+
+## 本地运行
+
+需要 Go 1.27.5+、Node 22+。
+
+```bash
+cp config.example.yaml config.yaml
+# 编辑 config.yaml，填入 admin_password、SMTP、高德两个 Key、Magpie URL 与 Key
+
+cd web && npm ci && npm run build && cd ..
+go run .
+```
+
+访问 <http://localhost:8080>。
+
+也可以直接用 Docker：
+
+```bash
+docker compose up -d --build
+```
+
+## 配置说明
+
+完整示例见 [`config.example.yaml`](./config.example.yaml)。`config.yaml`、`.env*` 和数据库文件均在 `.gitignore` 中，不会进入 Git。
+
+- `admin_password`：首次初始化数据库时创建平台管理员 `muzimu` 的密码，不会在之后每次启动时覆盖已有密码。
+- `database.driver`：`sqlite` 或 `postgres`。生产建议使用 PostgreSQL，例如：
+  `host=db user=meetzestme password=... dbname=meetzestme port=5432 sslmode=disable TimeZone=Asia/Shanghai`
+- `email`：SMTP 配置。163 邮箱 465 端口使用 `tls_mode: ssl`；若使用 587 端口改为 `starttls`。部分邮箱需要填写客户端授权码。
+- `amap.web`：高德 Web 服务 Key，后端调用地点搜索、逆地理编码与路线 API。
+- `amap.js` / `amap.security`：高德 JS API Key 与安全密钥，只由后端代理使用，不直接暴露给浏览器。
+- `ai`：初始平台模型网关配置。部署后可以在管理后台同步模型列表、勾选对普通用户开放的模型并修改 Key。
+
+修改 `config.yaml` 后需重启服务。
+
+## 角色与权限
+
+| 角色 | 权限 |
+| --- | --- |
+| 平台管理员 `muzimu` | 查看全部用户、组织、活动和用户地点；创建无邮箱账号；调整任意用户资料、地点和额度；管理模型与预设提示词；拥有所有活动访问权限 |
+| 组织创建者 | 自动成为组织管理员；可任命或取消其他组织管理员；可邀请成员并审核申请 |
+| 组织管理员 | 邀请新成员、审核或拒绝加入申请；不能任命其他管理员 |
+| 普通成员 | 查看按隐私范围向自己公开的成员默认位置、参加活动和与 AI 交互；可修改自己的资料、默认位置隐私范围及活动中的本人本次出发位置 |
+
+## 自带 API Key 与本地模型
+
+在「我的 → AI 模型与额度」中填写 API 地址（如 `https://api.example.com/v1`）、Key 和模型名后，浏览器会直接调用该服务的 `/chat/completions`。
+
+- 服务必须允许当前站点的跨域请求（CORS）。浏览器直接请求第三方服务且不上传 Key 时，CORS 是浏览器的强制限制。
+- 模型支持工具调用时，浏览器会先让模型调用本地 MCP 工具，再由模型流式总结；不支持工具调用时，前端会从用户问题推断基本参数并直接调用 MCP。
+- 本地模式的模型请求不经过本平台服务器，个人 Key 不会出现在任何发往本平台的请求中，也不消耗平台额度。
+
+### HTTP MCP
+
+地址：`POST /mcp/{eventId}`，要求请求头 `Authorization: Bearer <登录令牌>`，且登录用户必须是该活动参与者（平台管理员不受限）。
+
+工具：
+
+- `find_venues`：按活动参与者本次出发地搜索关键词地点，调用高德计算路线，返回全员平均分钟、总体方差、评分与各人路线摘要。`sort` 支持 `mean`、`variance`、`balanced`、`rating`。
+- `current_venues`：读取活动最近一次计算出的候选与路线。
+
+该接口支持 MCP Streamable HTTP（`initialize`、`tools/list`、`tools/call`），调用 MCP 不消耗平台 AI 对话额度。
+
+## SSE 与 Caddy
+
+平台 AI 对话通过 `POST /api/event/{id}/chat` 以 SSE 返回。生产 Caddy 反向代理必须关闭响应缓冲，模板见 [`deploy/meetzestme.caddy`](./deploy/meetzestme.caddy)：
+
+```caddyfile
+meet.muzimu.cn {
+	tls {
+		issuer acme {
+			dir https://acme.zerossl.com/v2/DV90
+		}
+	}
+	reverse_proxy meetzestme-app:8080 {
+		flush_interval -1
+		header_up X-Real-IP {remote_host}
+	}
+}
+```
+
+## 生产部署
+
+镜像在本地构建并推送到阿里云 ACR，服务器只拉取成品镜像运行。`deploy/docker-compose.prod.yml` 假设 Caddy 与 PostgreSQL 容器都在 `space-ludo_default` Docker 网络中，并且应用容器名是 `meetzestme-app`。
+
+```bash
+# 本地构建 linux/amd64 镜像并推送到 ACR（阿里云 ACR 需要关闭 provenance/sbom）
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --build-arg NODE_IMAGE=docker.1ms.run/library/node:24-alpine \
+  --build-arg GO_IMAGE=docker.m.daocloud.io/library/golang:1.27.5-alpine \
+  --build-arg ALPINE_IMAGE=docker.1ms.run/library/alpine:3.22 \
+  -t <ACR>/<namespace>/meetzestme:<tag> --push .
+
+# 服务器上准备 /root/meetzestme/config.yaml（权限 600）以及 deploy/.env：
+# MEETZESTME_IMAGE=<ACR>/<namespace>/meetzestme:<tag>
+sudo chown 10001:10001 /root/meetzestme/config.yaml
+sudo chmod 600 /root/meetzestme/config.yaml
+cd /root/meetzestme
+docker compose -f deploy/docker-compose.prod.yml pull app
+docker compose -f deploy/docker-compose.prod.yml up -d --no-build
+
+# 将 deploy/meetzestme.caddy 复制到 Caddy 的 host-extra 目录后校验并重载
+docker exec space-ludo-caddy-1 caddy validate --config /etc/caddy/Caddyfile
+docker exec space-ludo-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+```
+
+## 测试
+
+```bash
+go test ./...
+go vet ./...
+npm --prefix web run build
+
+# 可选：额外对 PostgreSQL 执行并发额度测试
+TEST_POSTGRES_DSN='host=127.0.0.1 user=postgres dbname=meetzestme_test port=5432 sslmode=disable' go test -run TestQuotaReservationConcurrentPostgres -v
+```
+
+## 资源署名
+
+- 预设卡通头像基于 DiceBear [Adventurer](https://www.dicebear.com/styles/adventurer/) 风格（作者 Lisa Wischofsky），遵循 CC BY 4.0，署名信息已保留在各 SVG 的 metadata 中。
+- 字体为 DM Sans 与 Instrument Serif，遵循 SIL Open Font License。

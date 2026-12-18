@@ -1,0 +1,32 @@
+# 复制为 config.yaml 后填写。config*.yaml（config.example.yaml 除外）已被 .gitignore 忽略。
+admin_password: ""
+
+# SQLite 开箱即用；生产可切为 postgres 并填写完整 DSN。
+database:
+  driver: sqlite
+  dsn: data/meet.db
+  # driver: postgres
+  # dsn: host=db user=meetzestme password=... dbname=meetzestme port=5432 sslmode=disable TimeZone=Asia/Shanghai
+
+# 163/QQ 等常见邮箱：465 端口一般使用 ssl；587 端口一般使用 starttls。
+email:
+  smtp_host: smtp.163.com
+  smtp_port: 465
+  username: ""
+  password: ""
+  from: ""
+  from_name: "MeetZestMe 碰个面"
+  tls_mode: ssl
+
+# 高德 Web 服务 Key 与 Web 端（JS API）Key 分开填写。
+# JS API 请求全部经后端 /api/sdk 与 /api/amap/* 代理，安全密钥不下发到浏览器。
+amap:
+  web: ""
+  js: ""
+  security: ""
+
+# 初始平台 AI 配置；部署后可在「平台管理 → 模型与 AI 接入」中同步模型、开放模型和修改 Key。
+ai:
+  url: https://ai.muzimu.cn
+  key: ""
+  model: deepseek-flash

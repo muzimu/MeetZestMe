@@ -1,0 +1,30 @@
+name: meetzestme
+
+services:
+  app:
+    image: ${MEETZESTME_IMAGE:-meetzestme:latest}
+    container_name: meetzestme-app
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ../config.yaml:/app/config.yaml:ro
+      - meetzestme-data:/app/data
+    networks:
+      - proxy
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  proxy:
+    external: true
+    name: space-ludo_default
+
+volumes:
+  meetzestme-data:

@@ -1,0 +1,15 @@
+.git
+.gitignore
+.serena
+config*.yaml
+!config.example.yaml
+data
+*.db*
+.env*
+node_modules
+web/node_modules
+web/dist
+dist
+build
+.DS_Store
+*.log
