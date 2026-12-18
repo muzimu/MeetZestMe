@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Bot,
   Building2,
@@ -11,6 +11,7 @@ import {
   Globe2,
   KeyRound,
   LockKeyhole,
+  LoaderCircle,
   Mail,
   MapPin,
   Plus,
@@ -233,6 +234,10 @@ export default function Profile({ state, refresh, notify }) {
   const [placeVisibility, setPlaceVisibility] = useState(me.place_visibility || 'activity')
   const [orgInviteMode, setOrgInviteMode] = useState(me.org_invite_mode || 'direct')
   const [saving, setSaving] = useState(false)
+  const [placesSave, setPlacesSave] = useState('idle')
+  const placesRef = useRef(places)
+  const savedPlacesRef = useRef(JSON.stringify((me.places || []).map(aq)))
+  const autoSaveRef = useRef({ timer: null, running: false })
   const [localAI, setLocalAI] = useState({ enabled: false, url: '', key: '', model: '', ...session.localAI })
   const [showKey, setShowKey] = useState(false)
   const [selectedModel, setSelectedModel] = useState(
@@ -273,6 +278,50 @@ export default function Profile({ state, refresh, notify }) {
     const timer = setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000)
     return () => clearInterval(timer)
   }, [countdown > 0])
+  useEffect(() => {
+    placesRef.current = places
+    const auto = autoSaveRef.current
+    clearTimeout(auto.timer)
+    if (places.some((place) => !place.Location)) {
+      setPlacesSave('idle')
+      return
+    }
+    if (JSON.stringify(places.map(aq)) === savedPlacesRef.current) return
+    setPlacesSave('saving')
+    auto.timer = setTimeout(flushPlaces, 500)
+    return () => clearTimeout(auto.timer)
+  }, [places])
+  async function flushPlaces() {
+    const auto = autoSaveRef.current
+    if (auto.running) return
+    auto.running = true
+    try {
+      while (true) {
+        const current = placesRef.current
+        if (current.some((place) => !place.Location)) {
+          setPlacesSave('idle')
+          break
+        }
+        const snapshot = JSON.stringify(current.map(aq))
+        if (snapshot === savedPlacesRef.current) {
+          setPlacesSave('saved')
+          break
+        }
+        setPlacesSave('saving')
+        await api('/api/profile', {
+          method: 'POST',
+          body: { ID: me.id, Name: me.name || me.username, Places: current.map(aq) },
+        })
+        savedPlacesRef.current = snapshot
+        await refresh(true)
+      }
+    } catch (error) {
+      setPlacesSave('error')
+      notify(error.message, 'error')
+    } finally {
+      auto.running = false
+    }
+  }
   async function saveProfile() {
     if (!name.trim()) {
       notify('昵称不能为空', 'error')
@@ -295,6 +344,9 @@ export default function Profile({ state, refresh, notify }) {
           OrgInviteMode: orgInviteMode,
         },
       })
+      clearTimeout(autoSaveRef.current.timer)
+      savedPlacesRef.current = JSON.stringify(validPlaces)
+      setPlacesSave('idle')
       await refresh()
       notify('个人信息、常用地点与隐私设置已保存')
     } catch (error) {
@@ -493,11 +545,21 @@ export default function Profile({ state, refresh, notify }) {
                   <div>
                     <span className="eyebrow">MY PLACES</span>
                     <h2>常用出发地</h2>
-                    <p>最多保存 5 个。活动默认使用第一个位置与它为交通方式；活动中也能临时更换本次位置。</p>
+                    <p>最多保存 5 个，选中地点后会自动保存。活动默认使用第一个位置与它的交通方式；活动中也能临时更换本次位置。</p>
                   </div>
-                  <span className="settings-icon coral">
-                    <MapPin size={20} />
-                  </span>
+                  <div className="settings-head-aside">
+                    {placesSave !== 'idle' && (
+                      <span className={`places-save-state ${placesSave}`} role="status" aria-live="polite">
+                        {placesSave === 'saving' && <LoaderCircle size={13} className="spin" />}
+                        {placesSave === 'saved' && <Check size={13} />}
+                        {placesSave === 'error' && <CircleAlert size={13} />}
+                        {placesSave === 'saving' ? '正在保存…' : placesSave === 'saved' ? '已自动保存' : '自动保存失败'}
+                      </span>
+                    )}
+                    <span className="settings-icon coral">
+                      <MapPin size={20} />
+                    </span>
+                  </div>
                 </div>
                 <PlacesEditor places={places} setPlaces={setPlaces} notify={notify} />
                 <div className="places-footer-note">

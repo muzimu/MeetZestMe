@@ -3448,6 +3448,27 @@ textarea {
   line-height: 1.7;
   max-width: 620px;
 }
+.settings-head-aside {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+}
+.places-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.places-save-state.saved {
+  color: #47765e;
+}
+.places-save-state.error {
+  color: #bf634c;
+}
 .settings-icon {
   width: 41px;
   height: 41px;
@@ -6540,6 +6561,12 @@ textarea {
     width: 35px;
     height: 35px;
     border-radius: 10px;
+  }
+  .settings-head-aside {
+    gap: 6px;
+  }
+  .places-save-state {
+    font-size: 9px;
   }
   .profile-basic-grid {
     grid-template-columns: 1fr;
