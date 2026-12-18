@@ -483,7 +483,7 @@ func (a *app) mcpHandler() http.Handler {
 			}
 			return nil, object{"venues": summary(result), "sort": result.Options.Sort}, nil
 		})
-		mcp.AddTool(server, &mcp.Tool{Name: "current_venues", Description: "查询这次活动最近比较的地点和路线耗时。"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "current_venues", Description: "查询这次活动当前方案的地点和路线耗时。"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
 			if e.Result == nil || e.Stale {
 				return nil, nil, bad("请先搜索地点")
 			}

@@ -9,6 +9,7 @@ import {
   CircleAlert,
   Clock3,
   Info,
+  Layers,
   Lightbulb,
   LoaderCircle,
   LockKeyhole,
@@ -31,7 +32,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError, session, streamLocalChat, streamPlatformChat } from './api.js'
 import MapView from './MapView.jsx'
-import { formatDate } from './Events.jsx'
+import { formatDate, timeAgo } from './Events.jsx'
 import {
   Avatar,
   AvatarStack,
@@ -273,7 +274,7 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
                     <ModeChooser place={place} onChange={(next) => updatePlace(guest.ID, next)} />
                     <div className="guest-save-row">
                       <small>
-                        {event.Result ? '保存后当前路线结果会失效，需要重新计算。' : '地点与交通方式会用于本次计算。'}
+                        {event.Result ? '保存后已保存的方案会失效，需要重新计算。' : '地点与交通方式会用于本次计算。'}
                       </small>
                       <Button size="sm" loading={saving} onClick={() => saveGuest(guest.ID)}>
                         保存本次位置
@@ -547,6 +548,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const [selectedCandidate, setSelectedCandidate] = useState('')
   const [highlightGuest, setHighlightGuest] = useState(null)
   const [searching, setSearching] = useState(false)
+  const [switchingPlan, setSwitchingPlan] = useState(false)
   const [searchError, setSearchError] = useState('')
   const [chatting, setChatting] = useState(false)
   const [live, setLive] = useState(null)
@@ -613,7 +615,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     setQuestion(prompts[key] || key)
   }
   async function runSearch(override = {}) {
-    if (searching || chatting) return
+    if (searching || chatting || switchingPlan) return
     const next = { ...options, ...override }
     const payload = { ...next, count: Number(next.count) || 5, minRating: Number(next.minRating) || 0 }
     setSearching(true)
@@ -621,10 +623,10 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     setHighlightGuest(null)
     try {
       const data = await api(`/api/event/${eventId}/search`, { method: 'POST', body: payload })
-      setEvent((previous) => ({ ...previous, Result: data, Stale: false, Revision: previous.Revision + 1 }))
-      setOptions(normalizeOptions(data.Options))
-      setSelectedCandidate(data.Candidates?.[0]?.Place.ID || '')
-      notify(`已按「${sortOptions.find((item) => item.value === data.Options.sort)?.title || '综合推荐'}」完成比较`)
+      setEvent(data)
+      setOptions(normalizeOptions(data.Result?.Options))
+      setSelectedCandidate(data.Result?.Candidates?.[0]?.Place.ID || '')
+      notify(`已按「${sortOptions.find((item) => item.value === data.Result?.Options?.sort)?.title || '综合推荐'}」完成比较`)
     } catch (err) {
       setSearchError(err.message)
       notify(err.message, 'error')
@@ -632,8 +634,24 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       setSearching(false)
     }
   }
+  async function switchPlan(planId) {
+    if (!event || planId === event.ActivePlan || switchingPlan || searching || chatting) return
+    setSwitchingPlan(true)
+    setSearchError('')
+    setHighlightGuest(null)
+    try {
+      const data = await api(`/api/event/${eventId}/plan`, { method: 'POST', body: { Plan: planId } })
+      setEvent(data)
+      setOptions(normalizeOptions(data.Result?.Options))
+      setSelectedCandidate(data.Result?.Candidates?.[0]?.Place.ID || '')
+    } catch (err) {
+      notify(err.message, 'error')
+    } finally {
+      setSwitchingPlan(false)
+    }
+  }
   function changeSort(sort) {
-    if (sort === options.sort && result) return
+    if ((sort === options.sort && result) || switchingPlan) return
     const next = { ...options, sort }
     setOptions(next)
     if (result) runSearch({ ...next, reuse: true })
@@ -644,7 +662,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       notify('先说说想去哪里，或者点一个活动灵感', 'error')
       return
     }
-    if (chatting) return
+    if (chatting || switchingPlan) return
     if (!Object.values(options).includes('__never__') && event.Guests.some((guest) => !guest.Place?.Location)) {
       notify('有参与人还没有设置出发位置，请先点「参与人」补充', 'error')
       setManagerOpen(true)
@@ -687,7 +705,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
             local: true,
           },
         ])
-        await fetchEvent(false)
+        await fetchEvent(true)
       } else {
         let finished = false
         await streamPlatformChat(eventId, payload, (packet) => {
@@ -957,6 +975,38 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                 </span>
               )}
             </div>
+            {event.Plans?.length > 0 && (
+              <div className="plan-switcher">
+                <div className="plan-switcher-label">
+                  <Layers size={14} />
+                  <span>方案</span>
+                  {event.Plans.length > 1 && <small>{event.Plans.length} 个</small>}
+                  {switchingPlan && <LoaderCircle size={12} className="spin" />}
+                </div>
+                <div className="plan-tabs" role="tablist" aria-label="切换方案">
+                  {event.Plans.map((plan) => {
+                    const active = plan.ID === event.ActivePlan
+                    return (
+                      <button
+                        key={plan.ID}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className={`plan-tab ${active ? 'active' : ''}`}
+                        onClick={() => switchPlan(plan.ID)}
+                        disabled={switchingPlan || searching || chatting}
+                        title={`${plan.Title || '未命名方案'} · ${plan.Count} 个候选 · 更新于 ${timeAgo(plan.Updated)}`}
+                      >
+                        <b>{plan.Title || '未命名方案'}</b>
+                        <small>
+                          {plan.Count} 个候选 · {timeAgo(plan.Updated)}
+                        </small>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
             <div className="strategy-card">
               <div className="strategy-title">
                 <div>
@@ -965,7 +1015,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                 </div>
                 <small>切换后自动用已找到的地点重新计算，不重复搜索</small>
               </div>
-              <SortSelector value={options.sort} onChange={changeSort} disabled={searching || chatting} />
+              <SortSelector value={options.sort} onChange={changeSort} disabled={searching || chatting || switchingPlan} />
               <div className="strategy-current">
                 <Info size={14} />
                 <span>{sortOptions.find((item) => item.value === options.sort)?.tip}</span>
@@ -1052,7 +1102,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                       icon={Search}
                       variant="dark"
                       loading={searching}
-                      disabled={chatting || !options.keyword.trim()}
+                      disabled={chatting || switchingPlan || !options.keyword.trim()}
                       onClick={() => runSearch({ reuse: false })}
                     >
                       用当前条件搜索地点

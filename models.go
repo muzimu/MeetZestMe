@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -128,17 +129,29 @@ type Membership struct {
 func (Membership) TableName() string { return "members" }
 
 type EventRow struct {
-	ID       int    `gorm:"primaryKey"`
-	Org      int    `gorm:"not null;index"`
-	Title    string `gorm:"type:text;not null"`
-	Owner    int    `gorm:"not null"`
-	Starts   string `gorm:"type:text;not null;default:''"`
-	Revision int    `gorm:"not null;default:0"`
-	Result   string `gorm:"type:text;not null;default:''"`
-	Stale    bool   `gorm:"not null;default:false"`
+	ID         int    `gorm:"primaryKey"`
+	Org        int    `gorm:"not null;index"`
+	Title      string `gorm:"type:text;not null"`
+	Owner      int    `gorm:"not null"`
+	Starts     string `gorm:"type:text;not null;default:''"`
+	Revision   int    `gorm:"not null;default:0"`
+	Result     string `gorm:"type:text;not null;default:''"`
+	ActivePlan int    `gorm:"not null;default:0"`
+	Stale      bool   `gorm:"not null;default:false"`
 }
 
 func (EventRow) TableName() string { return "events" }
+
+type EventPlan struct {
+	ID      int    `gorm:"primaryKey"`
+	Event   int    `gorm:"not null;index"`
+	Title   string `gorm:"type:text;not null"`
+	Result  string `gorm:"type:text;not null"`
+	Created int64  `gorm:"not null"`
+	Updated int64  `gorm:"not null"`
+}
+
+func (EventPlan) TableName() string { return "plans" }
 
 type EventGuest struct {
 	Event int    `gorm:"primaryKey"`
@@ -188,7 +201,7 @@ type Setting struct {
 
 func (Setting) TableName() string { return "settings" }
 
-var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Organization{}, &Membership{}, &EventRow{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
+var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Organization{}, &Membership{}, &EventRow{}, &EventPlan{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
 
 func openDB(cfg config) (*gorm.DB, error) {
 	driver := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
@@ -243,6 +256,9 @@ func openDB(cfg config) (*gorm.DB, error) {
 	if err := db.AutoMigrate(models...); err != nil {
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
+	if err := backfillEventPlans(db); err != nil {
+		return nil, fmt.Errorf("backfill event plans: %w", err)
+	}
 	if err := db.Exec(
 		"UPDATE users SET place_visibility = ? WHERE place_visibility IS NULL OR place_visibility NOT IN (?, ?, ?)",
 		placeVisibilityActivity,
@@ -264,6 +280,40 @@ func openDB(cfg config) (*gorm.DB, error) {
 		return nil, fmt.Errorf("create case-insensitive username index: %w", err)
 	}
 	return db, nil
+}
+
+// backfillEventPlans 把升级前只保存了一份 Result 的活动迁移为可切换的方案。
+func backfillEventPlans(db *gorm.DB) error {
+	var events []EventRow
+	if err := db.Where("result <> ''").Find(&events).Error; err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	for _, event := range events {
+		var count int64
+		if err := db.Model(&EventPlan{}).Where("event = ?", event.ID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			continue
+		}
+		var result Result
+		if err := json.Unmarshal([]byte(event.Result), &result); err != nil {
+			continue
+		}
+		title := strings.TrimSpace(result.Options.Keyword)
+		if title == "" {
+			title = "历史方案"
+		}
+		plan := EventPlan{Event: event.ID, Title: title, Result: event.Result, Created: now, Updated: now}
+		if err := db.Create(&plan).Error; err != nil {
+			return err
+		}
+		if err := db.Model(&EventRow{}).Where("id = ?", event.ID).Update("active_plan", plan.ID).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func seed(db *gorm.DB, cfg config) error {

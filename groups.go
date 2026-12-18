@@ -507,7 +507,20 @@ func fillEmptyGuestPlaces(tx *gorm.DB, uid int, place Place) error {
 	if len(eventIDs) == 0 {
 		return nil
 	}
-	return tx.Model(&EventRow{}).Where("id IN ?", eventIDs).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "stale": false, "result": ""}).Error
+	return clearEventResults(tx, eventIDs...)
+}
+
+// clearEventResults 在参与人或出发位置变化后清空所有已保存的方案，避免展示过期路线。
+func clearEventResults(tx *gorm.DB, eventIDs ...int) error {
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	if err := tx.Where("event IN ?", eventIDs).Delete(&EventPlan{}).Error; err != nil {
+		return err
+	}
+	return tx.Model(&EventRow{}).Where("id IN ?", eventIDs).Updates(map[string]any{
+		"revision": gorm.Expr("revision + 1"), "stale": false, "result": "", "active_plan": 0,
+	}).Error
 }
 
 func (a *app) newEvent(r *http.Request, u actor) (any, error) {
@@ -579,17 +592,26 @@ type ChatView struct {
 	Model    string `json:"model"`
 	Time     int64  `json:"time"`
 }
+type PlanView struct {
+	ID      int    `json:"ID"`
+	Title   string `json:"Title"`
+	Count   int    `json:"Count"`
+	Created int64  `json:"Created"`
+	Updated int64  `json:"Updated"`
+}
 type Event struct {
-	ID       int        `json:"ID"`
-	Org      int        `json:"Org"`
-	Owner    int        `json:"Owner"`
-	Revision int        `json:"Revision"`
-	Title    string     `json:"Title"`
-	Starts   string     `json:"Starts"`
-	Guests   []Guest    `json:"Guests"`
-	Result   *Result    `json:"Result"`
-	Stale    bool       `json:"Stale"`
-	Chats    []ChatView `json:"Chats"`
+	ID         int        `json:"ID"`
+	Org        int        `json:"Org"`
+	Owner      int        `json:"Owner"`
+	Revision   int        `json:"Revision"`
+	Title      string     `json:"Title"`
+	Starts     string     `json:"Starts"`
+	Guests     []Guest    `json:"Guests"`
+	Result     *Result    `json:"Result"`
+	ActivePlan int        `json:"ActivePlan"`
+	Plans      []PlanView `json:"Plans"`
+	Stale      bool       `json:"Stale"`
+	Chats      []ChatView `json:"Chats"`
 }
 
 func (a *app) loadEvent(id int, u actor) (Event, error) {
@@ -605,7 +627,32 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 		}
 	}
 	event := Event{ID: record.ID, Org: record.Org, Owner: record.Owner, Revision: record.Revision, Title: record.Title, Starts: record.Starts, Stale: record.Stale}
-	if record.Result != "" {
+	var plans []EventPlan
+	if err := a.db.Where("event = ?", id).Order("created DESC, id DESC").Find(&plans).Error; err != nil {
+		return event, err
+	}
+	event.Plans = []PlanView{}
+	active := -1
+	for i, plan := range plans {
+		var result Result
+		_ = json.Unmarshal([]byte(plan.Result), &result)
+		if plan.ID == record.ActivePlan {
+			active = i
+		}
+		event.Plans = append(event.Plans, PlanView{
+			ID: plan.ID, Title: plan.Title, Count: len(result.Candidates), Created: plan.Created, Updated: plan.Updated,
+		})
+	}
+	if active < 0 && len(plans) > 0 {
+		active = 0
+	}
+	if active >= 0 {
+		event.ActivePlan = plans[active].ID
+		var result Result
+		if err := json.Unmarshal([]byte(plans[active].Result), &result); err == nil {
+			event.Result = &result
+		}
+	} else if record.Result != "" {
 		var result Result
 		if err := json.Unmarshal([]byte(record.Result), &result); err == nil {
 			event.Result = &result
@@ -638,6 +685,31 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 }
 func (a *app) event(r *http.Request, u actor) (any, error) {
 	return a.loadEvent(integer(r.PathValue("id")), u)
+}
+func (a *app) selectPlan(r *http.Request, u actor) (any, error) {
+	var in struct {
+		Plan int
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	event, err := a.loadEvent(integer(r.PathValue("id")), u)
+	if err != nil {
+		return nil, err
+	}
+	var plan EventPlan
+	if err := a.db.Where("id = ? AND event = ?", in.Plan, event.ID).First(&plan).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, bad("方案不存在或已失效")
+		}
+		return nil, err
+	}
+	if err := a.db.Model(&EventRow{}).Where("id = ?", event.ID).Updates(map[string]any{
+		"result": plan.Result, "active_plan": plan.ID,
+	}).Error; err != nil {
+		return nil, err
+	}
+	return a.loadEvent(event.ID, u)
 }
 func (a *app) guest(r *http.Request, u actor) (any, error) {
 	var in struct {
@@ -674,6 +746,6 @@ func (a *app) guest(r *http.Request, u actor) (any, error) {
 				return gorm.ErrRecordNotFound
 			}
 		}
-		return tx.Model(&EventRow{}).Where("id = ?", event.ID).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "stale": false, "result": ""}).Error
+		return clearEventResults(tx, event.ID)
 	})
 }

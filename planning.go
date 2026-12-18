@@ -3,10 +3,12 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -35,7 +37,10 @@ type Result struct {
 	Candidates []Candidate
 }
 
-const maxSearchRadius = 50000
+const (
+	maxSearchRadius = 50000
+	maxEventPlans   = 12
+)
 
 func (c *Candidate) measure() {
 	// Population variance over all participants, in minutes squared. Never prefer missing routes.
@@ -209,13 +214,66 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 	ctx, cancel := context.WithTimeout(ctx, 210*time.Second)
 	defer cancel()
 	result := &Result{Options: opts}
+	reuse := opts.Reuse && e.Result != nil
 	save := func() (*Result, error) {
-		update := a.db.Model(&EventRow{}).Where("id = ? AND revision = ?", e.ID, e.Revision).Updates(map[string]any{"result": encode(result), "stale": false, "revision": gorm.Expr("revision + 1")})
-		if update.Error != nil {
-			return nil, update.Error
-		}
-		if update.RowsAffected == 0 {
-			return nil, bad("活动已更新，请刷新后重试")
+		encoded := encode(result)
+		now := time.Now().Unix()
+		err := a.transaction(func(tx *gorm.DB) error {
+			planID := 0
+			if reuse && e.ActivePlan > 0 {
+				var plan EventPlan
+				err := tx.Where("id = ? AND event = ?", e.ActivePlan, e.ID).First(&plan).Error
+				if err == nil {
+					if err := tx.Model(&EventPlan{}).Where("id = ?", plan.ID).Updates(map[string]any{"result": encoded, "updated": now}).Error; err != nil {
+						return err
+					}
+					planID = plan.ID
+				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			}
+			if planID == 0 {
+				title := strings.TrimSpace(result.Options.Keyword)
+				if title == "" {
+					title = "未命名方案"
+				}
+				plan := EventPlan{Event: e.ID, Title: title, Result: encoded, Created: now, Updated: now}
+				if err := tx.Create(&plan).Error; err != nil {
+					return err
+				}
+				planID = plan.ID
+			}
+			update := tx.Model(&EventRow{}).Where("id = ? AND revision = ?", e.ID, e.Revision).Updates(map[string]any{
+				"result": encoded, "active_plan": planID, "stale": false, "revision": gorm.Expr("revision + 1"),
+			})
+			if update.Error != nil {
+				return update.Error
+			}
+			if update.RowsAffected == 0 {
+				return bad("活动已更新，请刷新后重试")
+			}
+			var ids []int
+			if err := tx.Model(&EventPlan{}).Where("event = ?", e.ID).Order("created ASC, id ASC").Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			if len(ids) > maxEventPlans {
+				drop := ids[:len(ids)-maxEventPlans]
+				prune := drop[:0]
+				for _, id := range drop {
+					if id != planID {
+						prune = append(prune, id)
+					}
+				}
+				if len(prune) > 0 {
+					if err := tx.Where("id IN ?", prune).Delete(&EventPlan{}).Error; err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 		return result, nil
 	}
@@ -299,5 +357,8 @@ func (a *app) search(r *http.Request, u actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.plan(r.Context(), u, e, opts)
+	if _, err := a.plan(r.Context(), u, e, opts); err != nil {
+		return nil, err
+	}
+	return a.loadEvent(e.ID, u)
 }
