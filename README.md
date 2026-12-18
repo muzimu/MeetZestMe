@@ -14,7 +14,8 @@
 - 平台管理员可在「平台管理 → 使用记录」查看每次成功使用平台 AI 的时间、用户、模型，以及扣减后的当日剩余额度；记录按北京时间展示。
 - 用户可填写自己的 OpenAI 兼容 API 地址、Key 与模型，请求由浏览器直接发往模型服务，Key 仅保存在浏览器 `localStorage`，不消耗平台额度。
 - 为本地模型提供带登录令牌鉴权的 HTTP MCP 工具：`find_venues` 与 `current_venues`。
-- 完整移动端适配；预设头像为浅肤色卡通 SVG。
+- 完整移动端适配；预设头像为 DiceBear Adventurer 卡通 SVG。
+- 支持在「我的」中使用当前 AI 接口重新生成头像：AI 提供不同 seed，浏览器使用与预设相同的 DiceBear Adventurer 引擎本地渲染 SVG；每次生成多个方案并保留历史方案，点击选择并确认后才更新个人资料。平台 AI 每次生成消耗 1 次当日额度，个人 API 不消耗平台额度。
 
 ## 技术栈
 
@@ -142,5 +143,5 @@ TEST_POSTGRES_DSN='host=127.0.0.1 user=postgres dbname=meetzestme_test port=5432
 
 ## 资源署名
 
-- 预设卡通头像基于 DiceBear [Adventurer](https://www.dicebear.com/styles/adventurer/) 风格（作者 Lisa Wischofsky），遵循 CC BY 4.0，署名信息已保留在各 SVG 的 metadata 中。
+- 预设与重新生成的头像均基于 DiceBear [Adventurer](https://www.dicebear.com/styles/adventurer/) 风格（作者 Lisa Wischofsky），遵循 CC BY 4.0；署名信息保留在预设 SVG 的 metadata 与生成头像的 desc 中。
 - 字体为 DM Sans 与 Instrument Serif，遵循 SIL Open Font License。

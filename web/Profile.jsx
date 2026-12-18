@@ -23,6 +23,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { api, session } from './api.js'
+import AvatarStudio from './AvatarStudio.jsx'
 import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole } from './ui.jsx'
 
 const emptyPlace = () => ({
@@ -229,6 +230,7 @@ export default function Profile({ state, refresh, notify }) {
     usage: {},
   }
   const [tab, setTab] = useState('info')
+  const [avatarOpen, setAvatarOpen] = useState(false)
   const [name, setName] = useState(me.name || '')
   const [places, setPlaces] = useState((me.places || []).map(aq))
   const [placeVisibility, setPlaceVisibility] = useState(me.place_visibility || 'activity')
@@ -442,7 +444,7 @@ export default function Profile({ state, refresh, notify }) {
             <i />
           </div>
           <div className="profile-avatar-wrap">
-            <Avatar name={me.name} id={me.id} className="profile-avatar" />
+            <Avatar name={me.name} id={me.id} avatar={me.avatar} className="profile-avatar" />
           </div>
           <h2>{me.name}</h2>
           <span className="profile-username">@{me.username}</span>
@@ -457,6 +459,9 @@ export default function Profile({ state, refresh, notify }) {
               <span>普通用户</span>
             )}
           </div>
+          <button type="button" className="profile-avatar-change" onClick={() => setAvatarOpen(true)}>
+            <Sparkles size={13} /> AI 更换头像
+          </button>
           <div className="profile-facts">
             <div>
               <span>
@@ -918,6 +923,18 @@ export default function Profile({ state, refresh, notify }) {
           )}
         </div>
       </div>
+      {avatarOpen && (
+        <AvatarStudio
+          open
+          onClose={() => setAvatarOpen(false)}
+          me={me}
+          localAI={localAI}
+          selectedModel={selectedModel}
+          remaining={remaining}
+          refresh={refresh}
+          notify={notify}
+        />
+      )}
     </div>
   )
 }

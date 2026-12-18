@@ -125,7 +125,7 @@ function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
               setMobileMenu(false)
             }}
           >
-            <Avatar name={me.name} id={me.id} />
+            <Avatar name={me.name} id={me.id} avatar={me.avatar} />
             <div>
               <b>{me.name}</b>
               <small>
@@ -158,7 +158,7 @@ function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
               <Sparkles size={14} /> AI 选址
             </button>
             <button onClick={() => navigate('profile')} aria-label="我的">
-              <Avatar name={me.name} id={me.id} />
+              <Avatar name={me.name} id={me.id} avatar={me.avatar} />
             </button>
           </div>
         </header>

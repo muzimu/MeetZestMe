@@ -34,6 +34,7 @@ type User struct {
 	Email           *string `gorm:"size:128;uniqueIndex"`
 	Password        string  `gorm:"type:text;not null;default:''"`
 	Name            string  `gorm:"type:text;not null"`
+	Avatar          string  `gorm:"type:text;not null;default:''"`
 	Places          string  `gorm:"type:text;not null;default:'[]'"`
 	PlaceVisibility string  `gorm:"size:16;not null;default:'activity'"`
 	OrgInviteMode   string  `gorm:"size:16;not null;default:'direct'"`

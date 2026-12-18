@@ -7,6 +7,8 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@dicebear/adventurer": "^9.4.3",
+    "@dicebear/core": "^9.4.3",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -242,7 +242,7 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
               <article className="guest-edit-card" key={guest.ID}>
                 <div className="guest-edit-head">
                   <div className="guest-edit-person">
-                    <Avatar name={guest.Name} id={guest.ID} />
+                    <Avatar name={guest.Name} id={guest.ID} avatar={guest.Avatar} />
                     <div>
                       <b>
                         {guest.Name}
@@ -317,7 +317,7 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
                 <div className="add-guest-list">
                   {candidates.map((member) => (
                     <button key={member.id} disabled={saving} onClick={() => addGuest(member.id)}>
-                      <Avatar name={member.name} id={member.id} />
+                      <Avatar name={member.name} id={member.id} avatar={member.avatar} />
                       <span>
                         <b>{member.name}</b>
                         <small>
@@ -393,7 +393,7 @@ function RouteRow({ guest, route, index, active, onSelect }) {
       title="点击在图上高亮这位成员的路线"
     >
       <i style={{ background: color }} />
-      <Avatar name={guest.Name} id={guest.ID} />
+      <Avatar name={guest.Name} id={guest.ID} avatar={guest.Avatar} />
       <span className="route-person">
         <b>{guest.Name}</b>
         <small>
@@ -762,7 +762,10 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
           </div>
         </div>
         <div className="activity-head-side">
-          <AvatarStack users={event.Guests.map((guest) => ({ id: guest.ID, name: guest.Name }))} max={5} />
+          <AvatarStack
+            users={event.Guests.map((guest) => ({ id: guest.ID, name: guest.Name, avatar: guest.Avatar }))}
+            max={5}
+          />
           <Button variant="soft" icon={Users} onClick={() => setManagerOpen(true)}>
             参与人与位置
           </Button>

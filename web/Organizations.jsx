@@ -112,7 +112,7 @@ function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, link
             </div>
             {results.map((user) => (
               <article className="invite-user-result" key={user.id}>
-                <Avatar name={user.name} id={user.id} />
+                <Avatar name={user.name} id={user.id} avatar={user.avatar} />
                 <div>
                   <b>{user.name}</b>
                   <small>@{user.username}</small>
@@ -408,7 +408,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                         <div className="request-list">
                           {pending.map((member) => (
                             <div className="request-row" key={member.id}>
-                              <Avatar name={member.name} id={member.id} />
+                              <Avatar name={member.name} id={member.id} avatar={member.avatar} />
                               <div>
                                 <b>{member.name}</b>
                                 <small>@{member.username} · 希望加入「{org.name}」</small>
@@ -443,7 +443,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                       <div className="request-list">
                         {invited.map((member) => (
                           <div className="request-row" key={member.id}>
-                            <Avatar name={member.name} id={member.id} />
+                            <Avatar name={member.name} id={member.id} avatar={member.avatar} />
                             <div>
                               <b>{member.name}</b>
                               <small>@{member.username} · 等待对方确认</small>
@@ -476,7 +476,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                     {active.map((member) => (
                       <article className="member-card" key={member.id}>
                         <div className="member-top">
-                          <Avatar name={member.name} id={member.id} size="avatar-lg" />
+                          <Avatar name={member.name} id={member.id} avatar={member.avatar} size="avatar-lg" />
                           <div>
                             <b>
                               {member.name}
@@ -555,7 +555,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
           <div className="public-place-grid">
             {publicPlaces.map((item) => (
               <article className="public-place-card" key={item.id}>
-                <Avatar name={item.name} id={item.id} />
+                <Avatar name={item.name} id={item.id} avatar={item.avatar} />
                 <div>
                   <b>
                     {item.name}

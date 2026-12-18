@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { api } from './api.js'
+import { avatarURL } from './avatar.js'
 
 export function Logo({ light = false, compact = false }) {
   return (
@@ -42,12 +43,13 @@ export function Logo({ light = false, compact = false }) {
 }
 
 const avatarTones = ['#f2a98f', '#a9cbb8', '#efc66f', '#aab9df', '#d6afcc', '#82c2bd', '#e1b48f']
-export function avatarSrc(name = '友', id = 0) {
+export function avatarSrc(name = '友', id = 0, avatar = '') {
+  if (avatar) return avatarURL(avatar)
   const seed = Math.abs(Number(id) || [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0))
   return `/avatars/friend${seed % 8}.svg`
 }
-export function Avatar({ name = '友', id = 0, size = '', photo, className = '' }) {
-  const src = photo || avatarSrc(name, id)
+export function Avatar({ name = '友', id = 0, size = '', avatar = '', photo, className = '' }) {
+  const src = photo || avatarSrc(name, id, avatar)
   return <img className={`avatar avatar-photo ${size} ${className}`} src={src} alt="" aria-hidden="true" />
 }
 
@@ -56,7 +58,12 @@ export function AvatarStack({ users = [], max = 4 }) {
   return (
     <span className="avatar-stack">
       {visible.map((user, index) => (
-        <Avatar key={user.id || user.ID || index} name={user.name || user.Name} id={user.id || user.ID} />
+        <Avatar
+          key={user.id || user.ID || index}
+          name={user.name || user.Name}
+          id={user.id || user.ID}
+          avatar={user.avatar || user.Avatar}
+        />
       ))}
       {users.length > max && <span className="avatar avatar-extra">+{users.length - max}</span>}
     </span>

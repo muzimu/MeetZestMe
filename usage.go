@@ -17,6 +17,7 @@ type aiUsageView struct {
 	UserID    int    `json:"user_id"`
 	Name      string `json:"name"`
 	Username  string `json:"username"`
+	Avatar    string `json:"avatar"`
 	Model     string `json:"model"`
 	Remaining int    `json:"remaining"`
 	Quota     int    `json:"quota"`
@@ -73,7 +74,7 @@ func (a *app) aiUsage(r *http.Request, _ actor) (any, error) {
 	users := map[int]User{}
 	if len(userIDs) > 0 {
 		var records []User
-		if err := a.db.Select("id", "name", "username").Where("id IN ?", userIDs).Find(&records).Error; err != nil {
+		if err := a.db.Select("id", "name", "username", "avatar").Where("id IN ?", userIDs).Find(&records).Error; err != nil {
 			return nil, err
 		}
 		for _, user := range records {
@@ -95,6 +96,7 @@ func (a *app) aiUsage(r *http.Request, _ actor) (any, error) {
 			UserID:    log.UID,
 			Name:      name,
 			Username:  user.Username,
+			Avatar:    user.Avatar,
 			Model:     log.Model,
 			Remaining: log.Remaining,
 			Quota:     log.Quota,

@@ -16,6 +16,7 @@ type userView struct {
 	ID              int            `json:"id"`
 	Name            string         `json:"name"`
 	Username        string         `json:"username"`
+	Avatar          string         `json:"avatar"`
 	Email           string         `json:"email"`
 	Places          []Place        `json:"places"`
 	PlaceVisibility string         `json:"place_visibility"`
@@ -28,6 +29,7 @@ type memberView struct {
 	ID              int    `json:"id"`
 	Name            string `json:"name"`
 	Username        string `json:"username"`
+	Avatar          string `json:"avatar"`
 	Role            string `json:"role"`
 	Place           *Place `json:"place,omitempty"`
 	HasPlace        bool   `json:"has_place"`
@@ -37,12 +39,14 @@ type orgUserOption struct {
 	ID       int    `json:"id"`
 	Name     string `json:"name"`
 	Username string `json:"username"`
+	Avatar   string `json:"avatar"`
 	Status   string `json:"status"`
 }
 type publicPlaceView struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Place Place  `json:"place"`
+	ID     int    `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar"`
+	Place  Place  `json:"place"`
 }
 type orgView struct {
 	ID      int          `json:"id"`
@@ -94,6 +98,7 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 			ID:              user.ID,
 			Name:            user.Name,
 			Username:        user.Username,
+			Avatar:          user.Avatar,
 			Email:           email,
 			Places:          decodePlaces(user.Places),
 			PlaceVisibility: normalizePlaceVisibility(user.PlaceVisibility),
@@ -138,10 +143,10 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 				continue
 			}
 			var user User
-			if a.db.Select("id", "name", "username", "places", "place_visibility").First(&user, member.UID).Error != nil {
+			if a.db.Select("id", "name", "username", "avatar", "places", "place_visibility").First(&user, member.UID).Error != nil {
 				continue
 			}
-			item := memberView{ID: user.ID, Name: user.Name, Username: user.Username, Role: member.Role}
+			item := memberView{ID: user.ID, Name: user.Name, Username: user.Username, Avatar: user.Avatar, Role: member.Role}
 			if activeMembershipRole(member.Role) {
 				places := decodePlaces(user.Places)
 				item.HasPlace = len(places) > 0
@@ -157,7 +162,7 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 	}
 	publicPlaces := []publicPlaceView{}
 	var publicUsers []User
-	if err := a.db.Select("id", "name", "places", "place_visibility").
+	if err := a.db.Select("id", "name", "avatar", "places", "place_visibility").
 		Where("place_visibility = ?", placeVisibilityPublic).
 		Order("id").
 		Find(&publicUsers).Error; err != nil {
@@ -166,7 +171,7 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 	for _, user := range publicUsers {
 		places := decodePlaces(user.Places)
 		if len(places) > 0 {
-			publicPlaces = append(publicPlaces, publicPlaceView{ID: user.ID, Name: user.Name, Place: places[0]})
+			publicPlaces = append(publicPlaces, publicPlaceView{ID: user.ID, Name: user.Name, Avatar: user.Avatar, Place: places[0]})
 		}
 	}
 	var events []EventRow
@@ -295,7 +300,7 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			term := strings.ToLower(username)
 			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(term)
 			var targets []User
-			err := tx.Select("id", "name", "username").
+			err := tx.Select("id", "name", "username", "avatar").
 				Where(`LOWER(username) LIKE ? ESCAPE '\'`, "%"+escaped+"%").
 				Order(clause.Expr{
 					SQL:                `CASE WHEN LOWER(username) = ? THEN 0 WHEN LOWER(username) LIKE ? ESCAPE '\' THEN 1 ELSE 2 END`,
@@ -332,6 +337,7 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 					ID:       target.ID,
 					Name:     target.Name,
 					Username: target.Username,
+					Avatar:   target.Avatar,
 					Status:   statuses[target.ID],
 				})
 			}
@@ -561,9 +567,10 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 }
 
 type Guest struct {
-	ID    int
-	Name  string
-	Place Place
+	ID     int
+	Name   string
+	Avatar string
+	Place  Place
 }
 type ChatView struct {
 	Name     string `json:"name"`
@@ -611,12 +618,12 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	event.Guests = []Guest{}
 	for _, guest := range guests {
 		var user User
-		if err := a.db.Select("id", "name").First(&user, guest.UID).Error; err != nil {
+		if err := a.db.Select("id", "name", "avatar").First(&user, guest.UID).Error; err != nil {
 			return event, err
 		}
 		var place Place
 		_ = json.Unmarshal([]byte(guest.Place), &place)
-		event.Guests = append(event.Guests, Guest{ID: user.ID, Name: user.Name, Place: place})
+		event.Guests = append(event.Guests, Guest{ID: user.ID, Name: user.Name, Avatar: user.Avatar, Place: place})
 	}
 	var chats []ChatLog
 	a.db.Where("event = ?", id).Order("id DESC").Limit(25).Find(&chats)

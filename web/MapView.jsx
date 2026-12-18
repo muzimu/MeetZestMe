@@ -133,7 +133,7 @@ function SchematicMap({ event, candidate, selectedGuest }) {
               '--route-color': routeColors[index % routeColors.length],
             }}
           >
-            <Avatar name={guest.Name} id={guest.ID} />
+            <Avatar name={guest.Name} id={guest.ID} avatar={guest.Avatar} />
             <div>
               <b>{guest.Name}</b>
               <small>{guest.Place?.Label || guest.Place?.Name}</small>
@@ -226,7 +226,7 @@ export default function MapView({ event, candidate, selectedGuest }) {
       content.className = `amap-person ${selectedGuest !== null && selectedGuest !== guest.ID ? 'dimmed' : ''}`
       content.style.setProperty('--route-color', routeColors[index % routeColors.length])
       content.innerHTML = `<img class="avatar avatar-photo" alt="" aria-hidden="true" /><span></span>`
-      content.querySelector('img').src = avatarSrc(guest.Name, guest.ID)
+      content.querySelector('img').src = avatarSrc(guest.Name, guest.ID, guest.Avatar)
       content.querySelector('span').textContent = guest.Name
       overlays.push(new AMap.Marker({ position, content, offset: new AMap.Pixel(-14, -14) }))
     }
@@ -322,7 +322,7 @@ export default function MapView({ event, candidate, selectedGuest }) {
                 className={route?.Error ? 'missing' : ''}
                 style={{ '--route-color': routeColors[index % routeColors.length] }}
               >
-                <Avatar name={guest.Name} id={guest.ID} />
+                <Avatar name={guest.Name} id={guest.ID} avatar={guest.Avatar} />
                 <span>
                   <b>{guest.Name}</b>
                   <small>{guest.Place?.Label || guest.Place?.Name}</small>

@@ -487,7 +487,7 @@ export default function Admin({ state, refresh, notify }) {
                     <tr key={user.id}>
                       <td>
                         <div className="user-cell">
-                          <Avatar name={user.name} id={user.id} />
+                          <Avatar name={user.name} id={user.id} avatar={user.avatar} />
                           <span>
                             <b>
                               {user.name}
@@ -603,7 +603,7 @@ export default function Admin({ state, refresh, notify }) {
                       </td>
                       <td>
                         <div className="user-cell">
-                          <Avatar name={record.name} id={record.user_id} />
+                          <Avatar name={record.name} id={record.user_id} avatar={record.avatar} />
                           <span>
                             <b>{record.name}</b>
                             <small>

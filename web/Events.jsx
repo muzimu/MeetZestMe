@@ -43,6 +43,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   const org = orgs.find((item) => String(item.id) === orgId)
   const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
   const selfMember = members.some((member) => member.id === state.uid)
+  const selfUser = state.users.find((item) => item.id === state.uid)
   const toggle = (id) =>
     setGuests((previous) => {
       const next = new Set(previous)
@@ -134,7 +135,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
             <div className="member-select-grid">
               {selfMember && (
                 <div className="member-option checked disabled">
-                  <Avatar name={state.users.find((item) => item.id === state.uid)?.name} id={state.uid} />
+                  <Avatar name={selfUser?.name} id={state.uid} avatar={selfUser?.avatar} />
                   <span>
                     <b>我（发起人）</b>
                     <small>必选</small>
@@ -154,7 +155,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
                     onClick={() => toggle(member.id)}
                     aria-pressed={guests.has(member.id)}
                   >
-                    <Avatar name={member.name} id={member.id} />
+                    <Avatar name={member.name} id={member.id} avatar={member.avatar} />
                     <span>
                       <b>{member.name}</b>
                       <small>{memberPlaceLabel(member)}</small>
