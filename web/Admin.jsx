@@ -633,15 +633,11 @@ export default function Admin({ state, refresh, notify }) {
                 })}
               </tbody>
             </table>
-            {usageLoading && usageRecords.length === 0 && (
-              <div className="table-empty">正在读取使用记录…</div>
-            )}
+            {usageLoading && usageRecords.length === 0 && <div className="table-empty">正在读取使用记录…</div>}
             {!usageLoading && usageLoaded && usageRecords.length === 0 && (
               <div className="table-empty">还没有平台 AI 使用记录</div>
             )}
-            {!usageLoading && !usageLoaded && (
-              <div className="table-empty">暂时没有读取到使用记录，请点击刷新重试</div>
-            )}
+            {!usageLoading && !usageLoaded && <div className="table-empty">暂时没有读取到使用记录，请点击刷新重试</div>}
           </div>
           {usageRecords.length > 0 && (
             <div className="usage-footer">

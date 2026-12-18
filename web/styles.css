@@ -4288,6 +4288,7 @@ textarea {
   overflow: hidden;
   background: #f1ede2;
   position: relative;
+  isolation: isolate;
 }
 .schematic-map {
   position: absolute;
@@ -5335,6 +5336,9 @@ textarea {
 }
 .guest-save-row .btn {
   flex: 0 0 auto;
+}
+.modal-actions .btn.guest-manager-done {
+  margin-right: 0;
 }
 .guest-locked-place {
   display: flex;

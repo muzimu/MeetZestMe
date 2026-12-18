@@ -310,7 +310,7 @@ function GuestManager({ open, onClose, event, state, notify, onChanged }) {
         </div>
       )}
       <div className="modal-actions">
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="primary" className="guest-manager-done" onClick={onClose}>
           完成
         </Button>
       </div>
