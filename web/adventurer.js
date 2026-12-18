@@ -15,9 +15,15 @@ const adventurerBackgrounds = [
   'c8d9b8',
   'f4b8ca',
 ]
+const adventurerSkinColors = ['f2d3b1']
 
 function batchSeed(seed, nonce, index) {
   return `${String(seed).trim().slice(0, 48)}::${nonce}::${index}`
+}
+
+function randomToken() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
 
 export function renderAdventurerAvatars(seeds = [], nonce = Date.now().toString(36)) {
@@ -29,6 +35,7 @@ export function renderAdventurerAvatars(seeds = [], nonce = Date.now().toString(
       seed: batchSeed(seed, nonce, index),
       size: 160,
       backgroundColor: adventurerBackgrounds,
+      skinColor: adventurerSkinColors,
       radius: 50,
     }).toString()
     const clean = sanitizeAvatarSVG(svg.replace('</svg>', `<desc>${avatarAttribution}</desc></svg>`))
@@ -37,4 +44,12 @@ export function renderAdventurerAvatars(seeds = [], nonce = Date.now().toString(
     avatars.push(clean)
   }
   return avatars
+}
+
+export function renderRandomAdventurerAvatars(name = '', count = 6) {
+  const total = Math.min(Math.max(Number(count) || 6, 1), 6)
+  const nonce = randomToken()
+  const base = String(name || '').trim().slice(0, 24) || 'friend'
+  const seeds = Array.from({ length: total }, (_, index) => `${base}-${nonce}-${index}`)
+  return renderAdventurerAvatars(seeds, nonce)
 }

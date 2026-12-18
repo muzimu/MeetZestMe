@@ -17,6 +17,7 @@ import {
   Plus,
   Save,
   ShieldCheck,
+  Shuffle,
   Sparkles,
   Trash2,
   UserPlus,
@@ -460,7 +461,7 @@ export default function Profile({ state, refresh, notify }) {
             )}
           </div>
           <button type="button" className="profile-avatar-change" onClick={() => setAvatarOpen(true)}>
-            <Sparkles size={13} /> AI 更换头像
+            <Shuffle size={13} /> 更换头像
           </button>
           <div className="profile-facts">
             <div>
@@ -928,9 +929,6 @@ export default function Profile({ state, refresh, notify }) {
           open
           onClose={() => setAvatarOpen(false)}
           me={me}
-          localAI={localAI}
-          selectedModel={selectedModel}
-          remaining={remaining}
           refresh={refresh}
           notify={notify}
         />
