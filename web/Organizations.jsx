@@ -5,6 +5,7 @@ import {
   Avatar,
   AvatarStack,
   Button,
+  Confirm,
   EmptyState,
   Field,
   Modal,
@@ -170,6 +171,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
   const [busy, setBusy] = useState(false)
   const [invite, setInvite] = useState(null)
   const [inviteOpen, setInviteOpen] = useState(false)
+  const [removeTarget, setRemoveTarget] = useState(null)
   useEffect(() => {
     if (initialId) setSelectedId(Number(initialId))
   }, [initialId])
@@ -179,6 +181,11 @@ export default function Organizations({ state, refresh, notify, initialId }) {
   const org = orgs.find((item) => item.id === selectedId) || orgs[0]
   const canManage = org && (state.admin || org.role === 'admin')
   const isOwner = org && (state.admin || org.owner === state.uid)
+  function canRemove(member) {
+    if (!canManage || member.id === state.uid || !isActiveRole(member.role)) return false
+    if (state.admin || org.owner === state.uid) return true
+    return member.role === 'member'
+  }
   async function create(event) {
     event.preventDefault()
     if (!name.trim()) return
@@ -244,9 +251,11 @@ export default function Organizations({ state, refresh, notify, initialId }) {
           decline_invite: '已婉拒组织邀请',
           promote: '已设为组织管理员',
           demote: '已调整为普通成员',
+          remove: '已移除组织成员',
         }[kind],
       )
       if (kind === 'demote' || kind === 'reject' || kind === 'cancel_invite') setInvite(null)
+      if (kind === 'remove') setRemoveTarget(null)
     } catch (error) {
       notify(error.message, 'error')
     } finally {
@@ -329,7 +338,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
             ))}
             <div className="org-list-tip">
               <ShieldCheck size={17} />
-              <p>组织管理员可以邀请成员、审核申请。平台管理员可查看所有组织。</p>
+              <p>组织管理员可以邀请、审核并移除成员。平台管理员可管理所有组织。</p>
             </div>
           </aside>
           {org &&
@@ -497,14 +506,26 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                             </span>
                           )}
                         </div>
-                        {isOwner && member.id !== org.owner && (
-                          <button
-                            className="member-manage"
-                            onClick={() => action(member.role === 'admin' ? 'demote' : 'promote', member)}
-                          >
-                            {member.role === 'admin' ? '取消组织管理员' : '设为组织管理员'}
-                          </button>
-                        )}
+                        {(isOwner && member.id !== org.owner) || canRemove(member) ? (
+                          <div className="member-actions">
+                            {isOwner && member.id !== org.owner && (
+                              <button
+                                className="member-manage"
+                                onClick={() => action(member.role === 'admin' ? 'demote' : 'promote', member)}
+                              >
+                                {member.role === 'admin' ? '取消组织管理员' : '设为组织管理员'}
+                              </button>
+                            )}
+                            {canRemove(member) && (
+                              <button
+                                className="member-manage danger"
+                                onClick={() => setRemoveTarget(member)}
+                              >
+                                移除成员
+                              </button>
+                            )}
+                          </div>
+                        ) : null}
                       </article>
                     ))}
                   </div>
@@ -616,6 +637,16 @@ export default function Organizations({ state, refresh, notify, initialId }) {
           </div>
         </form>
       </Modal>
+      <Confirm
+        open={!!removeTarget}
+        title="移除组织成员"
+        text={`移除后，「${removeTarget?.name || ''}」将不再是「${org?.name || ''}」的成员，无法加入该组织的新活动，已有活动参与记录不受影响；之后可以重新申请或被邀请加入。`}
+        confirmText="移除成员"
+        danger
+        busy={busy}
+        onConfirm={() => action('remove', removeTarget)}
+        onClose={() => !busy && setRemoveTarget(null)}
+      />
       <Modal open={!!invite} onClose={() => setInvite(null)} title="邀请链接已生成" eyebrow="ONE LINK, ONE MORE FRIEND">
         <div className="invite-modal">
           <div className="invite-art">

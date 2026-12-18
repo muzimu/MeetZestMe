@@ -405,6 +405,35 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			return tx.Model(&Membership{}).
 				Where("org = ? AND uid = ? AND role IN ?", in.Org, in.User, []string{membershipMember, membershipAdmin}).
 				Update("role", role).Error
+		case "remove":
+			var target Membership
+			err := lock(tx).Where("org = ? AND uid = ?", in.Org, in.User).First(&target).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return bad("该用户不是组织成员")
+			}
+			if err != nil {
+				return err
+			}
+			if !activeMembershipRole(target.Role) {
+				return bad("该用户不是组织成员")
+			}
+			if !u.Admin {
+				if target.UID == u.ID {
+					return bad("不能移除自己")
+				}
+				if target.UID == org.Owner || (org.Owner != u.ID && target.Role == membershipAdmin) {
+					return forbidden
+				}
+			}
+			result := tx.Where("org = ? AND uid = ? AND role IN ?", in.Org, in.User, []string{membershipMember, membershipAdmin}).
+				Delete(&Membership{})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return bad("该用户不是组织成员")
+			}
+			return nil
 		default:
 			return bad("无效操作")
 		}

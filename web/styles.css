@@ -2248,6 +2248,17 @@ textarea {
   font-weight: 500;
   text-align: center;
 }
+.member-actions {
+  display: flex;
+  gap: 8px;
+}
+.member-actions .member-manage {
+  width: auto;
+  flex: 1;
+}
+.member-manage.danger {
+  color: #b54b3b;
+}
 .member-manage:hover {
   text-decoration: underline;
 }
