@@ -284,6 +284,35 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		result.Center = e.Result.Center
 		result.Venues = slices.Clone(e.Result.Venues)
 		result.Candidates = slices.Clone(e.Result.Candidates)
+		// 复用旧方案时补算之前缺失的路线，避免一次限流失败后一直显示“不可用”。
+		var retries errgroup.Group
+		retries.SetLimit(6)
+		for i := range result.Candidates {
+			candidate := &result.Candidates[i]
+			for j := range candidate.Routes {
+				route := &candidate.Routes[j]
+				if route.Error == "" {
+					continue
+				}
+				index := slices.IndexFunc(e.Guests, func(g Guest) bool { return g.ID == route.User })
+				if index < 0 {
+					continue
+				}
+				guest := e.Guests[index]
+				retries.Go(func() error {
+					next := a.maps.route(ctx, guest.Place, candidate.Place, guest.Place.Mode, opts.Departure)
+					next.User = guest.ID
+					*route = next
+					return nil
+				})
+			}
+		}
+		if err := retries.Wait(); err != nil {
+			return nil, err
+		}
+		if ctx.Err() != nil {
+			return nil, bad("路线计算超时，请减少候选数重试")
+		}
 		for i := range result.Candidates {
 			result.Candidates[i].measure()
 		}

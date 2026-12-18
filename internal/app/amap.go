@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tidwall/gjson"
@@ -53,19 +56,92 @@ func (p *Place) validate() error {
 	return nil
 }
 
+const (
+	// 高德个人认证开发者基础 LBS 服务免费配额为 3 QPS，整个后端的 Web 服务请求共享这个令牌桶。
+	amapFreeQPS     = 3
+	amapMaxAttempts = 5
+	amapRetryDelay  = time.Second
+)
+
 type mapClient struct {
-	key    string
-	client http.Client
-	pace   *rate.Limiter
+	key     string
+	client  http.Client
+	pace    *rate.Limiter
+	mu      sync.Mutex
+	hold    time.Time
+	backoff time.Duration
 }
 
 func newMapClient(key string) *mapClient {
-	return &mapClient{key: key, client: http.Client{Timeout: 12 * time.Second}, pace: rate.NewLimiter(5, 2)}
+	return &mapClient{key: key, client: http.Client{Timeout: 12 * time.Second}, pace: rate.NewLimiter(amapFreeQPS, 1)}
 }
+
+// wait 先等全局冷却结束，再从令牌桶取令牌，保证整个后端请求高德的节奏不超过免费额度。
+func (m *mapClient) wait(ctx context.Context) error {
+	for {
+		m.mu.Lock()
+		wait := time.Until(m.hold)
+		m.mu.Unlock()
+		if wait > 0 {
+			if err := sleep(ctx, wait); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := m.pace.Wait(ctx); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		holding := time.Now().Before(m.hold)
+		m.mu.Unlock()
+		if !holding {
+			return nil
+		}
+	}
+}
+
+// cooldown 在触发高德限流时让所有并发请求一起暂停，避免各自重试继续撞 QPS。
+func (m *mapClient) cooldown(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if until := time.Now().Add(d); until.After(m.hold) {
+		m.hold = until
+	}
+}
+
+func (m *mapClient) retryDelay(attempt int) time.Duration {
+	base := m.backoff
+	if base <= 0 {
+		base = amapRetryDelay
+	}
+	return base << attempt
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func amapThrottled(code int64) bool {
+	switch code {
+	case 10014, 10015, 10016, 10019, 10020, 10021, 10029:
+		return true
+	default:
+		return false
+	}
+}
+
+// get 是所有后端高德 Web 服务请求的入口：统一限流，失败按指数退避重试。
 func (m *mapClient) get(ctx context.Context, path string, params url.Values) (gjson.Result, error) {
 	params.Set("key", m.key)
-	for attempt := range 3 {
-		if err := m.pace.Wait(ctx); err != nil {
+	for attempt := range amapMaxAttempts {
+		if err := m.wait(ctx); err != nil {
 			return gjson.Result{}, err
 		}
 		req, err := http.NewRequestWithContext(ctx, "GET", "https://restapi.amap.com/"+path+"?"+params.Encode(), nil)
@@ -73,28 +149,40 @@ func (m *mapClient) get(ctx context.Context, path string, params url.Values) (gj
 			return gjson.Result{}, bad("高德请求参数错误")
 		}
 		res, err := m.client.Do(req)
-		if err != nil {
-			continue
+		var data []byte
+		if err == nil {
+			data, err = io.ReadAll(io.LimitReader(res.Body, 5<<20))
+			_ = res.Body.Close()
 		}
-		data, err := io.ReadAll(io.LimitReader(res.Body, 5<<20))
-		_ = res.Body.Close()
-		if err != nil {
-			continue
+		var throttled int64
+		if err == nil {
+			parsed := gjson.ParseBytes(data)
+			if parsed.Get("status").String() == "1" {
+				return parsed, nil
+			}
+			code := parsed.Get("infocode").Int()
+			// 10044 日调用量超限、10003 日配额超限等不可重试错误直接返回。
+			if code != 0 && !amapThrottled(code) {
+				log.Printf("amap %s error: infocode=%d info=%s", path, code, parsed.Get("info").String())
+				return gjson.Result{}, bad(fmt.Sprintf("高德服务错误 %d", code))
+			}
+			if amapThrottled(code) {
+				throttled = code
+			}
 		}
-		parsed := gjson.ParseBytes(data)
-		if parsed.Get("status").String() == "1" {
-			return parsed, nil
+		if attempt == amapMaxAttempts-1 {
+			break
 		}
-		code := parsed.Get("infocode").Int()
-		if code != 10021 && code != 10020 && code != 10004 && code != 10044 && code != 10019 && code != 0 {
-			return gjson.Result{}, bad(fmt.Sprintf("高德服务错误 %d", code))
+		delay := m.retryDelay(attempt)
+		if throttled != 0 {
+			log.Printf("amap %s throttled: infocode=%d retry %d/%d in %v", path, throttled, attempt+1, amapMaxAttempts-1, delay)
+			m.cooldown(delay)
 		}
-		select {
-		case <-ctx.Done():
-			return gjson.Result{}, ctx.Err()
-		case <-time.After(time.Duration(attempt+1) * 450 * time.Millisecond):
+		if err := sleep(ctx, delay); err != nil {
+			return gjson.Result{}, err
 		}
 	}
+	log.Printf("amap %s failed after %d attempts", path, amapMaxAttempts)
 	return gjson.Result{}, problem{502, "高德暂时繁忙，请稍后重试"}
 }
 func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([]Place, error) {
@@ -278,7 +366,12 @@ func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure s
 	}
 	res, err := m.get(ctx, path, params)
 	if err != nil {
-		r.Error = "高德路线暂不可用"
+		var issue problem
+		if errors.As(err, &issue) && issue.status == http.StatusBadGateway {
+			r.Error = "高德服务繁忙，请稍后重试"
+		} else {
+			r.Error = "高德路线暂不可用"
+		}
 		return r
 	}
 	item := res.Get(key)

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -265,5 +266,66 @@ func TestBackfillEventPlansMigratesLegacyResult(t *testing.T) {
 	}
 	if len(loaded.Plans) != 1 || loaded.ActivePlan != plans[0].ID || loaded.Result == nil || loaded.Result.Options.Keyword != "KTV" {
 		t.Fatalf("loaded event = plans %+v active %d result %+v", loaded.Plans, loaded.ActivePlan, loaded.Result)
+	}
+}
+
+func TestReuseRetriesMissingRoutes(t *testing.T) {
+	guests := planTestGuests()
+	a, event := newPlanTestApp(t, guests...)
+	var failing atomic.Bool
+	failing.Store(true)
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/v5/place/around"):
+			return aroundBody(aroundPOI("ktv-1", "星汇·娱乐(回龙观店)", "116.340000,40.070000", 4.5, 0))
+		case strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated"):
+			if failing.Load() {
+				return throttledBody("10021", "CUQPS_HAS_EXCEEDED_THE_LIMIT")
+			}
+			return map[string]any{"status": "1", "route": map[string]any{"transits": []map[string]any{{
+				"cost": map[string]any{"duration": "1200"}, "distance": "8000",
+			}}}}
+		default:
+			return map[string]any{"status": "0", "info": "unexpected path"}
+		}
+	})
+	a.maps.backoff = time.Millisecond
+	admin := actor{ID: 1, Admin: true}
+
+	first, err := a.plan(context.Background(), admin, event, Options{Keyword: "KTV"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Candidates) != 1 || first.Candidates[0].Missing != len(guests) {
+		t.Fatalf("first plan = %+v, want %d missing routes", first.Candidates, len(guests))
+	}
+	if got := first.Candidates[0].Routes[0].Error; got != "高德服务繁忙，请稍后重试" {
+		t.Fatalf("first route error = %q, want busy message", got)
+	}
+
+	loaded, err := a.loadEvent(event.ID, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Guests = guests
+	failing.Store(false)
+	retried, err := a.plan(context.Background(), admin, loaded, Options{
+		Keyword: "KTV", Sort: "mean", Reuse: true,
+		Count: loaded.Result.Options.Count, MinRating: loaded.Result.Options.MinRating,
+		Traffic: loaded.Result.Options.Traffic, Departure: loaded.Result.Options.Departure,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(retried.Candidates) != 1 || retried.Candidates[0].Missing != 0 {
+		t.Fatalf("retried plan = %+v, want all routes recovered", retried.Candidates)
+	}
+	for i, route := range retried.Candidates[0].Routes {
+		if route.Error != "" || route.Seconds != 1200 || route.User != guests[i].ID {
+			t.Fatalf("route %d = %+v, want 1200s for guest %d", i, route, guests[i].ID)
+		}
+	}
+	if retried.Candidates[0].Mean != 20 {
+		t.Fatalf("mean = %v, want 20", retried.Candidates[0].Mean)
 	}
 }

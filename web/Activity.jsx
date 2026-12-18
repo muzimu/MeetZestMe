@@ -430,7 +430,7 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
         className="candidate-summary"
         onClick={() => {
           onSelect()
-          setOpen(true)
+          setOpen((value) => !value)
         }}
         aria-expanded={open}
       >
