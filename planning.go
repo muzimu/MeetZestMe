@@ -35,6 +35,8 @@ type Result struct {
 	Candidates []Candidate
 }
 
+const maxSearchRadius = 50000
+
 func (c *Candidate) measure() {
 	// Population variance over all participants, in minutes squared. Never prefer missing routes.
 	var sum, squared float64
@@ -160,6 +162,43 @@ func (m *mapClient) midpoint(ctx context.Context, e Event, opts Options) (string
 	return fmt.Sprintf("%.6f,%.6f", weightedX/total, weightedY/total), meters, nil
 }
 
+func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius int, minRating float64, count int) ([]Place, bool, error) {
+	var picked []Place
+	seen := map[string]bool{}
+	found := false
+	for {
+		venues, err := m.places(ctx, keyword, center, radius)
+		if err != nil {
+			if len(picked) > 0 {
+				return picked, found, nil
+			}
+			return nil, found, err
+		}
+		for _, p := range venues {
+			key := p.ID
+			if key == "" {
+				key = p.Name + "@" + p.Location
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			found = true
+			if p.Rating < minRating {
+				continue
+			}
+			picked = append(picked, p)
+			if len(picked) >= count {
+				return picked, found, nil
+			}
+		}
+		if radius >= maxSearchRadius {
+			return picked, found, nil
+		}
+		radius = min(maxSearchRadius, radius*4)
+	}
+}
+
 func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result, error) {
 	if err := validateOptions(&opts, e); err != nil {
 		return nil, err
@@ -204,23 +243,16 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 			return nil, err
 		}
 		result.Center = center
-		venues, err := a.maps.places(ctx, opts.Keyword, center, radius)
+		venues, found, err := a.maps.nearby(ctx, opts.Keyword, center, radius, opts.MinRating, opts.Count)
 		if err != nil {
 			return nil, err
 		}
-		if len(venues) == 0 && radius < 25000 {
-			venues, err = a.maps.places(ctx, opts.Keyword, center, min(50000, radius*4))
-			if err != nil {
-				return nil, err
+		result.Venues = venues
+		if len(result.Venues) == 0 {
+			if !found {
+				return nil, bad(fmt.Sprintf("50 公里内没有找到「%s」，试试其他关键词", opts.Keyword))
 			}
-		}
-		for _, p := range venues {
-			if p.Rating >= opts.MinRating {
-				result.Venues = append(result.Venues, p)
-			}
-			if len(result.Venues) == opts.Count {
-				break
-			}
+			return nil, bad("50 公里内没有符合条件的地点，试试其他关键词或降低评分要求")
 		}
 	}
 	if len(result.Venues) == 0 {

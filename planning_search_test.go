@@ -1,0 +1,233 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"golang.org/x/time/rate"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func fakeMapClient(handle func(*http.Request) any) *mapClient {
+	return &mapClient{
+		key:  "test",
+		pace: rate.NewLimiter(rate.Inf, 1),
+		client: http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body, err := json.Marshal(handle(r))
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(string(body))),
+				Request:    r,
+			}, nil
+		})},
+	}
+}
+
+func aroundPOI(id, name, location string, rating, cost float64) map[string]any {
+	return map[string]any{
+		"id": id, "name": name, "cityname": "北京市", "adname": "东城区", "address": "测试路1号",
+		"location": location, "adcode": "110101",
+		"business": map[string]any{"rating": rating, "cost": cost},
+	}
+}
+
+func aroundBody(pois ...map[string]any) map[string]any {
+	items := make([]map[string]any, 0, len(pois))
+	items = append(items, pois...)
+	return map[string]any{"status": "1", "pois": items}
+}
+
+func TestNearbyExpandsRadiusUntilCount(t *testing.T) {
+	var radii []int
+	m := fakeMapClient(func(r *http.Request) any {
+		radius, _ := strconv.Atoi(r.URL.Query().Get("radius"))
+		radii = append(radii, radius)
+		switch {
+		case radius <= 2500:
+			return aroundBody(aroundPOI("a", "牛New寿喜烧(近店)", "116.400000,39.900000", 4.5, 100))
+		case radius <= 10000:
+			return aroundBody(
+				aroundPOI("a", "牛New寿喜烧(近店)", "116.400000,39.900000", 4.5, 100),
+				aroundPOI("b", "牛New寿喜烧(低分店)", "116.410000,39.900000", 3.2, 80),
+			)
+		default:
+			return aroundBody(
+				aroundPOI("c", "牛New寿喜烧(远店)", "116.420000,39.900000", 4.6, 120),
+				aroundPOI("d", "牛New寿喜烧(更远店)", "116.430000,39.900000", 4.7, 130),
+			)
+		}
+	})
+
+	venues, found, err := m.nearby(context.Background(), "牛New寿喜烧", "116.390000,39.900000", 2500, 4.0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || len(venues) != 2 || venues[0].ID != "a" || venues[1].ID != "c" {
+		t.Fatalf("nearby = %+v found=%v, want IDs [a c] and found=true", venues, found)
+	}
+	if want := []int{2500, 10000, 40000}; !slices.Equal(radii, want) {
+		t.Fatalf("radius sequence = %v, want %v", radii, want)
+	}
+}
+
+func TestNearbyExpandsToFiftyKilometersWhenEmpty(t *testing.T) {
+	var radii []int
+	m := fakeMapClient(func(r *http.Request) any {
+		radius, _ := strconv.Atoi(r.URL.Query().Get("radius"))
+		radii = append(radii, radius)
+		return aroundBody()
+	})
+
+	venues, found, err := m.nearby(context.Background(), "牛New寿喜烧", "116.390000,39.900000", 2500, 0, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found || len(venues) != 0 {
+		t.Fatalf("nearby = %+v found=%v, want empty and not found", venues, found)
+	}
+	if want := []int{2500, 10000, 40000, 50000}; !slices.Equal(radii, want) {
+		t.Fatalf("radius sequence = %v, want %v", radii, want)
+	}
+}
+
+func newPlanTestApp(t *testing.T, guests ...Guest) (*app, Event) {
+	t.Helper()
+	a := openPrivacyTestApp(t)
+	if err := a.db.Create(&EventRow{ID: 1, Org: 1, Title: "测试活动", Owner: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return a, Event{ID: 1, Org: 1, Owner: 1, Title: "测试活动", Guests: guests}
+}
+
+func TestPlanExpandsSearchToDistantStores(t *testing.T) {
+	guests := []Guest{
+		{ID: 1, Name: "muzimu", Place: Place{ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号", Location: "116.310794,40.062454", City: "110114"}},
+		{ID: 2, Name: "Mia", Place: Place{ID: "g2", Name: "天鑫家园", Address: "北京市昌平区霍营东小口镇", Location: "116.375206,40.080639", City: "110114"}},
+	}
+	a, e := newPlanTestApp(t, guests...)
+
+	stores := []struct {
+		id, name, location string
+		rating, cost       float64
+		minutes            [2]int
+	}{
+		{"100", "牛New寿喜烧(王府井apm店)", "116.411903,39.914432", 4.5, 143, [2]int{5358, 3954}},
+		{"200", "牛New寿喜烧(北京银泰中心建国门外大街店)", "116.459475,39.907225", 4.6, 230, [2]int{5292, 4248}},
+		{"300", "牛New寿喜烧(朝阳大悦城店)", "116.518262,39.924775", 4.5, 228, [2]int{5622, 4656}},
+		{"400", "牛New寿喜烧(朝阳合生汇店)", "116.482144,39.893742", 4.5, 217, [2]int{5880, 5166}},
+		{"500", "牛New寿喜烧(长楹天街店)", "116.598460,39.924989", 4.6, 183, [2]int{5982, 5016}},
+	}
+	durations := map[string][2]int{}
+	var pois []map[string]any
+	for _, store := range stores {
+		pois = append(pois, aroundPOI(store.id, store.name, store.location, store.rating, store.cost))
+		durations[store.location] = store.minutes
+	}
+	var radii []int
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		if strings.HasSuffix(r.URL.Path, "/v5/place/around") {
+			radius, _ := strconv.Atoi(r.URL.Query().Get("radius"))
+			radii = append(radii, radius)
+			if radius >= 40000 {
+				return aroundBody(pois...)
+			}
+			return aroundBody()
+		}
+		if strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated") {
+			query := r.URL.Query()
+			minutes := durations[query.Get("destination")]
+			seconds := minutes[0]
+			if query.Get("origin") == guests[1].Place.Location {
+				seconds = minutes[1]
+			}
+			return map[string]any{"status": "1", "route": map[string]any{"transits": []map[string]any{{
+				"cost": map[string]any{"duration": strconv.Itoa(seconds)}, "distance": "20000",
+			}}}}
+		}
+		return map[string]any{"status": "0", "info": "unexpected path"}
+	})
+
+	result, err := a.plan(context.Background(), actor{ID: 1}, e, Options{Keyword: "牛New寿喜烧"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Candidates) != 5 {
+		t.Fatalf("candidates = %d, want 5", len(result.Candidates))
+	}
+	if want := []int{2500, 10000, 40000}; !slices.Equal(radii, want) {
+		t.Fatalf("radius sequence = %v, want %v", radii, want)
+	}
+	if result.Candidates[0].Place.Name != "牛New寿喜烧(北京银泰中心建国门外大街店)" {
+		t.Fatalf("top candidate = %q, want 银泰中心", result.Candidates[0].Place.Name)
+	}
+	for i, candidate := range result.Candidates {
+		if candidate.Missing != 0 {
+			t.Fatalf("candidate %d has %d missing routes", i, candidate.Missing)
+		}
+	}
+	var saved EventRow
+	if err := a.db.First(&saved, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Revision != 1 || saved.Stale || saved.Result == "" {
+		t.Fatalf("saved event = revision %d stale %v result length %d", saved.Revision, saved.Stale, len(saved.Result))
+	}
+}
+
+func TestPlanReportsFiftyKilometerSearchWhenEmpty(t *testing.T) {
+	a, e := newPlanTestApp(t, Guest{
+		ID: 1, Name: "muzimu",
+		Place: Place{ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号", Location: "116.310794,40.062454", City: "110114"},
+	})
+	var radii []int
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		radius, _ := strconv.Atoi(r.URL.Query().Get("radius"))
+		radii = append(radii, radius)
+		return aroundBody()
+	})
+
+	_, err := a.plan(context.Background(), actor{ID: 1}, e, Options{Keyword: "牛New寿喜烧"})
+	var issue problem
+	if !errors.As(err, &issue) || issue.message != "50 公里内没有找到「牛New寿喜烧」，试试其他关键词" {
+		t.Fatalf("plan error = %v", err)
+	}
+	if want := []int{2500, 10000, 40000, 50000}; !slices.Equal(radii, want) {
+		t.Fatalf("radius sequence = %v, want %v", radii, want)
+	}
+}
+
+func TestPlanReportsRatingFilterWithinFiftyKilometers(t *testing.T) {
+	a, e := newPlanTestApp(t, Guest{
+		ID: 1, Name: "muzimu",
+		Place: Place{ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号", Location: "116.310794,40.062454", City: "110114"},
+	})
+	var radii []int
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		radius, _ := strconv.Atoi(r.URL.Query().Get("radius"))
+		radii = append(radii, radius)
+		return aroundBody(aroundPOI("a", "牛New寿喜烧(评分不足)", "116.400000,39.900000", 4.0, 100))
+	})
+
+	_, err := a.plan(context.Background(), actor{ID: 1}, e, Options{Keyword: "牛New寿喜烧", MinRating: 4.8})
+	var issue problem
+	if !errors.As(err, &issue) || issue.message != "50 公里内没有符合条件的地点，试试其他关键词或降低评分要求" {
+		t.Fatalf("plan error = %v", err)
+	}
+	if want := []int{2500, 10000, 40000, 50000}; !slices.Equal(radii, want) {
+		t.Fatalf("radius sequence = %v, want %v", radii, want)
+	}
+}
