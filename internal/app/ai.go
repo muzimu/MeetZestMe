@@ -26,11 +26,12 @@ type settings struct {
 
 func initialSettings(cfg config) settings {
 	return settings{URL: cfg.AI.URL, Key: cfg.AI.Key, Model: cfg.AI.Model, Models: []string{cfg.AI.Model}, Prompts: map[string]string{
-		"KTV":     "找适合大家欢唱的 KTV，考虑包间人数、地铁和散场返程。",
-		"羽毛球":     "找室内羽毛球馆，兼顾换乘、球场条件，提醒提前订场。",
-		"汤泉":      "找适合朋友放松的汤泉洗浴，考虑人均预算和回程。",
-		"牛New寿喜烧": "找牛New寿喜烧的门店，兼顾大家用时和人均消费。",
-		"江西菜":     "找家江西菜馆，优先评分好、方便大家到达的赣菜餐厅。",
+		"KTV": "找适合大家欢唱的 KTV，考虑包间人数、地铁和散场返程。",
+		"羽毛球": "找室内羽毛球馆，兼顾换乘、球场条件，提醒提前订场。",
+		"汤泉":  "找适合朋友放松的汤泉洗浴，考虑人均预算和回程。",
+		"自助餐": "找适合多人聚餐的自助餐厅，兼顾大家用时、人均预算和评分。",
+		"江西菜": "找家江西菜馆，优先评分好、方便大家到达的赣菜餐厅。",
+		"电影院": "找方便大家集合的电影院，兼顾交通、场次时间和周边餐饮。",
 	}}
 }
 
@@ -40,7 +41,20 @@ func (a *app) settings() (settings, error) {
 	if err := a.db.First(&record, 1).Error; err != nil {
 		return s, err
 	}
-	return s, json.Unmarshal([]byte(record.Data), &s)
+	if err := json.Unmarshal([]byte(record.Data), &s); err != nil {
+		return s, err
+	}
+	defaults := initialSettings(a.cfg).Prompts
+	prompts := make(map[string]string, len(defaults))
+	for name, fallback := range defaults {
+		if prompt := strings.TrimSpace(s.Prompts[name]); prompt != "" {
+			prompts[name] = s.Prompts[name]
+		} else {
+			prompts[name] = fallback
+		}
+	}
+	s.Prompts = prompts
+	return s, nil
 }
 
 func (a *app) readSettings(r *http.Request) (settings, error) {

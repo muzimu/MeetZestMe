@@ -104,7 +104,6 @@ function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
           </span>
           <div>
             <b>发起一场聚会</b>
-            <small>选个大家都方便的地方</small>
           </div>
           <ChevronRight size={16} />
         </button>

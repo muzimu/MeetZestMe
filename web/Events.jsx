@@ -78,7 +78,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
     }
   }
   return (
-    <Modal open={open} onClose={onClose} title="发起一场新聚会" eyebrow="A NEW GATHERING" size="medium">
+    <Modal open={open} onClose={onClose} title="发起一场新聚会" size="medium">
       {orgs.length === 0 ? (
         <EmptyState
           icon={Users}
@@ -233,7 +233,6 @@ export default function EventsPage({ state, navigate, onCreate }) {
     <div className="page-wrap">
       <header className="page-title-row">
         <div>
-          <span className="eyebrow">GATHERINGS</span>
           <h1>我们的聚会</h1>
           <p>每一场见面，都值得被好好安排。</p>
         </div>

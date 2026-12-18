@@ -181,7 +181,6 @@ export function Onboarding({ user, refresh, notify, onClose }) {
         localStorage.setItem(`mezm_onboard_skip_${user.id}`, '1')
         onClose()
       }}
-      eyebrow="WELCOME TO MEETZESTME"
       title="先告诉我们，你通常从哪里出发？"
       size="medium"
     >
@@ -432,7 +431,6 @@ export default function Profile({ state, refresh, notify }) {
     <div className="page-wrap profile-page">
       <header className="page-title-row">
         <div>
-          <span className="eyebrow">YOUR CORNER</span>
           <h1>我的</h1>
           <p>告诉朋友你是谁，也告诉我们你通常从哪里出发。</p>
         </div>
@@ -515,7 +513,6 @@ export default function Profile({ state, refresh, notify }) {
               <section className="settings-card">
                 <div className="settings-head">
                   <div>
-                    <span className="eyebrow">BASIC INFO</span>
                     <h2>怎么称呼你</h2>
                     <p>昵称会显示在组织和活动成员列表里。</p>
                   </div>
@@ -549,7 +546,6 @@ export default function Profile({ state, refresh, notify }) {
               <section className="settings-card">
                 <div className="settings-head">
                   <div>
-                    <span className="eyebrow">MY PLACES</span>
                     <h2>常用出发地</h2>
                     <p>最多保存 5 个，选中地点后会自动保存。活动默认使用第一个位置与它的交通方式；活动中也能临时更换本次位置。</p>
                   </div>
@@ -578,7 +574,6 @@ export default function Profile({ state, refresh, notify }) {
               <section className="settings-card privacy-settings-card">
                 <div className="settings-head">
                   <div>
-                    <span className="eyebrow">PRIVACY</span>
                     <h2>个人隐私设置</h2>
                     <p>设置默认位置对谁可见，以及组织管理员邀请你时是否需要手动确认。</p>
                   </div>
@@ -621,7 +616,6 @@ export default function Profile({ state, refresh, notify }) {
                 <div className="privacy-divider" />
                 <div className="privacy-subhead">
                   <div>
-                    <span className="eyebrow">ORGANIZATION INVITES</span>
                     <h3>组织邀请模式</h3>
                     <p>决定组织管理员按用户名邀请你时，是直接加入还是先由你确认。</p>
                   </div>
@@ -677,7 +671,6 @@ export default function Profile({ state, refresh, notify }) {
               <section className="settings-card ai-settings-card">
                 <div className="settings-head">
                   <div>
-                    <span className="eyebrow">BRING YOUR OWN KEY</span>
                     <h2>选择你的 AI 方式</h2>
                     <p>平台额度每天北京时间零点重置。个人 Key 请求由浏览器直接发出，不经过碰个面服务器。</p>
                   </div>
@@ -852,7 +845,6 @@ export default function Profile({ state, refresh, notify }) {
               <section className="settings-card security-card">
                 <div className="settings-head">
                   <div>
-                    <span className="eyebrow">ACCOUNT SECURITY</span>
                     <h2>修改登录密码</h2>
                     <p>
                       {me.email

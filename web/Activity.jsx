@@ -80,10 +80,11 @@ const fallbackPresets = {
   KTV: '找适合大家欢唱的 KTV',
   羽毛球: '找室内羽毛球馆',
   汤泉: '找适合朋友放松的汤泉',
-  牛New寿喜烧: '找牛New寿喜烧门店',
+  自助餐: '找适合聚会的自助餐厅',
   江西菜: '找评分好的江西菜馆',
+  电影院: '找方便大家集合的电影院',
 }
-const categoryIcons = { KTV: '🎤', 羽毛球: '🏸', 汤泉: '♨️', 牛New寿喜烧: '🥩', 江西菜: '🌶️' }
+const categoryIcons = { KTV: '🎤', 羽毛球: '🏸', 汤泉: '♨️', 自助餐: '🍱', 江西菜: '🌶️', 电影院: '🎬' }
 
 function normalizeOptions(raw) {
   if (!raw) return { ...defaultOptions }
@@ -225,7 +226,6 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
         open={open}
         onClose={onClose}
         title="本次聚会，从哪里出发？"
-        eyebrow={`${event.Guests.length} PEOPLE · THIS GATHERING`}
         size="large"
       >
         <div className="guest-manager-intro">
@@ -446,7 +446,7 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
           </span>
           <small className="candidate-address">
             <MapPin size={12} />
-            {candidate.Place.Address}
+            <span>{candidate.Place.Address}</span>
           </small>
           <span className="candidate-tags">
             {score > 0 && (
@@ -796,7 +796,6 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
               <Sparkles size={19} />
             </div>
             <div>
-              <span className="eyebrow">MEETUP COPILOT</span>
               <h2>碰个面 AI</h2>
             </div>
             <div className="planner-model">
@@ -951,7 +950,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
               <LockKeyhole size={13} />
               {localAI.enabled
                 ? '正在使用个人 API Key · 点击管理'
-                : '有自己的 API Key？开启本地直连，不消耗平台额度'}{' '}
+                : '有个人 API Key？开启本地直连，不扣额度'}{' '}
               <span>去设置 →</span>
             </button>
           </div>
@@ -961,7 +960,6 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
           <section className="results-panel">
             <div className="results-head">
               <div>
-                <span className="eyebrow">PLACES FOR EVERYONE</span>
                 <h2>大家一起选的见面地点</h2>
                 <p>
                   {result

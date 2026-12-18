@@ -93,7 +93,7 @@ export function Button({
   )
 }
 
-export function Modal({ open, onClose, title, eyebrow, children, size = '' }) {
+export function Modal({ open, onClose, title, children, size = '' }) {
   useEffect(() => {
     if (!open) return
     const onKey = (event) => {
@@ -122,7 +122,6 @@ export function Modal({ open, onClose, title, eyebrow, children, size = '' }) {
       >
         <header className="modal-head">
           <div>
-            {eyebrow && <span className="eyebrow">{eyebrow}</span>}
             {title && <h2>{title}</h2>}
           </div>
           <button className="icon-btn subtle" onClick={onClose} aria-label="关闭">

@@ -57,7 +57,7 @@ body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
@@ -172,12 +172,12 @@ p {
   line-height: 1.05;
 }
 .logo-type b {
-  font-size: 21px;
+  font-size: 23px;
   letter-spacing: 0.04em;
   font-weight: 700;
 }
 .logo-type small {
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.15em;
   color: var(--ink-soft);
@@ -267,12 +267,12 @@ p {
   min-height: 50px;
   border-radius: 15px;
   padding: 0 23px;
-  font-size: 15px;
+  font-size: 16px;
 }
 .btn-sm {
   min-height: 34px;
   padding: 0 12px;
-  font-size: 12px;
+  font-size: 14px;
   border-radius: 9px;
 }
 .icon-btn {
@@ -300,7 +300,7 @@ p {
   border: 0;
   background: none;
   color: var(--coral-dark);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   padding: 4px 6px;
 }
@@ -312,7 +312,7 @@ p {
   background: none;
   color: var(--coral-dark);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 14.5px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -345,7 +345,7 @@ p {
 .avatar-extra {
   background: var(--forest);
   color: white;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
 }
 .avatar-stack {
@@ -362,7 +362,7 @@ p {
   color: var(--coral-dark);
   letter-spacing: 0.14em;
   font-weight: 700;
-  font-size: 10px;
+  font-size: 13px;
   text-transform: uppercase;
 }
 .field {
@@ -372,7 +372,7 @@ p {
   min-width: 0;
 }
 .field-label {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ink-soft);
   display: flex;
@@ -383,7 +383,7 @@ p {
 .field-label small {
   font-weight: 400;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13.5px;
 }
 input,
 textarea,
@@ -484,7 +484,7 @@ textarea {
   border-radius: 12px;
   padding: 13px;
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: 14px;
 }
 .inline-message {
   color: #b34e3d;
@@ -533,7 +533,7 @@ textarea {
   margin-bottom: 5px;
 }
 .empty h3 {
-  font-size: 18px;
+  font-size: 20px;
 }
 .empty p {
   color: var(--ink-soft);
@@ -590,7 +590,7 @@ textarea {
 }
 .modal-head h2 {
   margin-top: 5px;
-  font-size: 23px;
+  font-size: 25px;
   letter-spacing: -0.025em;
 }
 .modal-body {
@@ -630,7 +630,7 @@ textarea {
   border-radius: 14px;
   box-shadow: 0 16px 40px rgba(17, 39, 29, 0.23);
   animation: rise 0.24s ease;
-  font-size: 13px;
+  font-size: 14.5px;
 }
 .toast > span {
   width: 25px;
@@ -693,10 +693,10 @@ textarea {
   flex-direction: column;
 }
 .invite-callout b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .invite-callout span {
-  font-size: 11px;
+  font-size: 13.5px;
   opacity: 0.78;
 }
 .auth-heading {
@@ -728,7 +728,7 @@ textarea {
   background: transparent;
   border-radius: 9px;
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
 }
 .auth-tabs button.active {
@@ -755,14 +755,14 @@ textarea {
 .code-row .btn {
   min-height: 47px;
   min-width: 112px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .form-error {
   background: #fceae4;
   color: #a34436;
   border-radius: 10px;
   padding: 9px 12px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .auth-submit {
   width: 100%;
@@ -775,7 +775,7 @@ textarea {
 .form-note,
 .form-switch {
   text-align: center;
-  font-size: 11px;
+  font-size: 13.5px;
   color: var(--muted);
   line-height: 1.65;
 }
@@ -792,7 +792,7 @@ textarea {
   display: flex;
   justify-content: space-between;
   color: #979b94;
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .auth-foot span:first-child {
   display: inline-flex;
@@ -836,7 +836,7 @@ textarea {
   z-index: 2;
 }
 .auth-visual-tag {
-  font-size: 10px;
+  font-size: 13px;
   color: #c1d3c8;
   letter-spacing: 0.08em;
   border: 1px solid rgba(255, 255, 255, 0.13);
@@ -872,7 +872,7 @@ textarea {
   max-width: 470px;
   color: #c4d5cb;
   margin-top: 18px;
-  font-size: 13px;
+  font-size: 14.5px;
   line-height: 1.9;
 }
 .auth-map {
@@ -913,10 +913,10 @@ textarea {
   line-height: 1.3;
 }
 .map-card b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .map-card small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .map-card i {
@@ -926,7 +926,7 @@ textarea {
   color: #2d6650;
   padding: 4px 7px;
   border-radius: 7px;
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 .map-card-one {
@@ -969,13 +969,13 @@ textarea {
 }
 .auth-quote p {
   font-family: var(--serif);
-  font-size: 19px;
+  font-size: 21px;
   line-height: 1.45;
   color: #f4efe4;
 }
 .auth-quote small {
   color: #9bb4a6;
-  font-size: 10px;
+  font-size: 13px;
   margin-top: 4px;
 }
 
@@ -1011,7 +1011,7 @@ textarea {
 .sidebar-workspace-label {
   margin: 38px 10px 10px;
   color: #a2a69e;
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.13em;
   font-weight: 600;
 }
@@ -1086,11 +1086,11 @@ textarea {
   line-height: 1.4;
 }
 .sidebar-create b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .sidebar-create small {
   color: #abc4b5;
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .sidebar-create > svg {
   color: #93b6a3;
@@ -1123,11 +1123,11 @@ textarea {
   line-height: 1.4;
 }
 .sidebar-mini-ai b {
-  font-size: 10px;
+  font-size: 13px;
   color: #72552c;
 }
 .sidebar-mini-ai small {
-  font-size: 8px;
+  font-size: 12px;
   color: #a3835f;
 }
 .sidebar-user {
@@ -1151,14 +1151,14 @@ textarea {
   min-width: 0;
 }
 .sidebar-user b {
-  font-size: 12px;
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sidebar-user small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .sidebar-user > svg {
   color: #a7aca5;
@@ -1170,7 +1170,7 @@ textarea {
   display: inline-flex;
   gap: 6px;
   align-items: center;
-  font-size: 10px;
+  font-size: 13px;
   margin: 7px 7px 0;
   padding: 4px;
 }
@@ -1245,7 +1245,7 @@ textarea {
 }
 .home-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 290px;
+  grid-template-columns: minmax(0, 1fr) 310px;
   gap: 25px;
   align-items: start;
 }
@@ -1285,7 +1285,7 @@ textarea {
   align-items: flex-start;
 }
 .hero-kicker {
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.07em;
   color: #bbd2c3;
   display: inline-flex;
@@ -1313,9 +1313,10 @@ textarea {
 }
 .hero-copy > p {
   color: #b9cec2;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.85;
   margin-top: 14px;
+  text-wrap: balance;
 }
 .hero-actions {
   display: flex;
@@ -1335,7 +1336,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 500;
 }
 .hero-link:hover {
@@ -1362,13 +1363,13 @@ textarea {
   line-height: 1.35;
 }
 .hero-proof b {
-  font-size: 9px;
+  font-size: 12.5px;
   color: #d5e4dc;
   font-weight: 500;
 }
 .hero-proof small {
   color: #86a899;
-  font-size: 8px;
+  font-size: 12px;
 }
 .hero-map {
   position: absolute;
@@ -1402,7 +1403,7 @@ textarea {
   background: #f2d3b1;
 }
 .hero-avatar span {
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 700;
 }
 .ha-one {
@@ -1454,10 +1455,10 @@ textarea {
   line-height: 1.25;
 }
 .hero-pin b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .hero-pin small {
-  font-size: 8px;
+  font-size: 12px;
   color: #c5d9cd;
 }
 .hero-travel {
@@ -1467,7 +1468,7 @@ textarea {
   align-items: center;
   gap: 4px;
   border-radius: 7px;
-  font-size: 8px;
+  font-size: 12px;
   color: #ecf5ef;
   background: rgba(24, 55, 43, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -1496,28 +1497,28 @@ textarea {
   margin: 26px 2px 13px;
 }
 .section-heading h2 {
-  font-size: 19px;
+  font-size: 21px;
   letter-spacing: -0.02em;
   margin-top: 2px;
 }
 .section-note {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--muted);
 }
 .preset-row {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 .preset-card {
   min-width: 0;
   border: 0;
   text-align: left;
-  padding: 13px 11px;
+  padding: 12px 10px;
   border-radius: 16px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   position: relative;
   overflow: hidden;
   transition:
@@ -1529,13 +1530,13 @@ textarea {
   box-shadow: 0 9px 19px rgba(38, 49, 40, 0.1);
 }
 .preset-icon {
-  width: 39px;
-  height: 39px;
+  width: 36px;
+  height: 36px;
   flex: 0 0 auto;
   display: grid;
   place-items: center;
   background: rgba(255, 255, 255, 0.53);
-  border-radius: 13px;
+  border-radius: 12px;
 }
 .preset-card > span:nth-child(2) {
   display: flex;
@@ -1544,13 +1545,13 @@ textarea {
   line-height: 1.35;
 }
 .preset-card b {
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .preset-card small {
-  font-size: 9px;
+  font-size: 12.5px;
   opacity: 0.64;
   white-space: nowrap;
 }
@@ -1585,6 +1586,10 @@ textarea {
 .preset-red {
   background: #f3dad6;
   color: #914b43;
+}
+.preset-purple {
+  background: #e4e0f1;
+  color: #574a86;
 }
 .recent-section {
   margin-top: 5px;
@@ -1632,10 +1637,10 @@ textarea {
 }
 .event-mini-main small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
 }
 .event-mini-main b {
-  font-size: 13px;
+  font-size: 14.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1648,7 +1653,7 @@ textarea {
   margin-left: -11px;
 }
 .event-count {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--muted);
   min-width: 32px;
 }
@@ -1674,7 +1679,7 @@ textarea {
   margin-bottom: 14px;
 }
 .side-card-head h3 {
-  font-size: 15px;
+  font-size: 16px;
   margin-top: 3px;
 }
 .side-card-head > svg {
@@ -1683,11 +1688,11 @@ textarea {
 .quota-main {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 .quota-ring {
-  width: 83px;
-  height: 83px;
+  width: 76px;
+  height: 76px;
   position: relative;
   flex: 0 0 auto;
 }
@@ -1707,11 +1712,11 @@ textarea {
 .quota-ring b {
   font-family: var(--serif);
   font-weight: 400;
-  font-size: 27px;
+  font-size: 29px;
   color: var(--coral-dark);
 }
 .quota-ring small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 3px;
 }
@@ -1721,7 +1726,7 @@ textarea {
   gap: 4px;
 }
 .quota-copy p {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--ink-soft);
   line-height: 1.55;
 }
@@ -1729,7 +1734,7 @@ textarea {
   color: var(--coral-dark);
 }
 .quota-copy > span {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
   line-height: 1.5;
 }
@@ -1742,7 +1747,7 @@ textarea {
 .quota-models i {
   font-style: normal;
   background: var(--paper-deep);
-  font-size: 8px;
+  font-size: 12px;
   padding: 2px 5px;
   border-radius: 5px;
   color: var(--ink-soft);
@@ -1753,7 +1758,7 @@ textarea {
   border-top: 1px solid var(--line);
   width: 100%;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .next-event {
   width: 100%;
@@ -1780,11 +1785,11 @@ textarea {
   flex: 0 0 auto;
 }
 .next-date b {
-  font-size: 20px;
+  font-size: 22px;
   color: var(--coral-dark);
 }
 .next-date span {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
 }
 .next-event > div:nth-child(2) {
@@ -1795,7 +1800,7 @@ textarea {
   gap: 1px;
 }
 .next-event > div:nth-child(2) b {
-  font-size: 12px;
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1805,7 +1810,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 .next-event > svg {
@@ -1821,7 +1826,7 @@ textarea {
   color: var(--muted);
 }
 .next-empty p {
-  font-size: 10px;
+  font-size: 13px;
 }
 .circle-row {
   display: flex;
@@ -1863,11 +1868,11 @@ textarea {
   line-height: 1.45;
 }
 .circle-row b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .circle-row small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .circle-row > svg {
   color: #b1b4ab;
@@ -1880,7 +1885,7 @@ textarea {
   align-items: center;
   gap: 4px;
   font-weight: 600;
-  font-size: 10px;
+  font-size: 13px;
   padding: 10px 2px 0;
   margin-top: 6px;
 }
@@ -1904,14 +1909,14 @@ textarea {
   align-items: center;
   padding: 5px 8px 10px;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 .org-list-label span {
   background: var(--paper-deep);
   border-radius: 6px;
   padding: 1px 6px;
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .org-list-item {
   width: 100%;
@@ -1943,7 +1948,7 @@ textarea {
   color: var(--forest);
   border-radius: 11px;
   font-family: var(--serif);
-  font-size: 19px;
+  font-size: 21px;
   flex: 0 0 auto;
 }
 .org-list-item:nth-of-type(2n) .org-monogram {
@@ -1962,13 +1967,13 @@ textarea {
   line-height: 1.45;
 }
 .org-list-item b {
-  font-size: 12px;
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .org-list-item small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .org-list-item.active small {
@@ -1987,7 +1992,7 @@ textarea {
   margin-top: 13px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.7;
 }
 .org-list-tip svg {
@@ -2047,7 +2052,7 @@ textarea {
   gap: 9px;
   margin-top: 13px;
   color: #c6d8cf;
-  font-size: 10px;
+  font-size: 13px;
 }
 .org-cover-meta .avatar {
   width: 26px;
@@ -2075,20 +2080,20 @@ textarea {
   margin-bottom: 9px;
 }
 .pending-head h3 {
-  font-size: 15px;
+  font-size: 16px;
   margin-top: 2px;
 }
 .pending-head h3 i {
   font-style: normal;
   margin-left: 4px;
-  font-size: 10px;
+  font-size: 13px;
   background: #f6ddb1;
   padding: 2px 6px;
   border-radius: 7px;
   color: #88612f;
 }
 .pending-head > small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: #a3957d;
 }
 .request-list {
@@ -2111,10 +2116,10 @@ textarea {
   line-height: 1.5;
 }
 .request-row b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .request-row small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .request-actions {
@@ -2122,7 +2127,7 @@ textarea {
   gap: 4px;
 }
 .no-request {
-  font-size: 11px;
+  font-size: 13.5px;
   color: var(--muted);
   padding: 5px 0;
 }
@@ -2133,11 +2138,11 @@ textarea {
   margin-bottom: 14px;
 }
 .members-head h3 {
-  font-size: 19px;
+  font-size: 21px;
   margin-top: 2px;
 }
 .privacy-note {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
   display: inline-flex;
   align-items: center;
@@ -2173,7 +2178,7 @@ textarea {
   min-width: 0;
 }
 .member-top b {
-  font-size: 12px;
+  font-size: 14px;
   display: flex;
   gap: 4px;
   align-items: center;
@@ -2182,13 +2187,13 @@ textarea {
   background: var(--coral-soft);
   color: var(--coral-dark);
   font-style: normal;
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 500;
   padding: 1px 4px;
   border-radius: 4px;
 }
 .role-badge {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--ink-soft);
   background: var(--paper-deep);
   align-self: flex-start;
@@ -2221,10 +2226,10 @@ textarea {
 }
 .member-place small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .member-place b {
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -2232,7 +2237,7 @@ textarea {
 }
 .no-place {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
 }
 .no-place.private {
   color: var(--ink-soft);
@@ -2244,7 +2249,7 @@ textarea {
   background: transparent;
   color: var(--coral-dark);
   padding: 9px 0 0;
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 500;
   text-align: center;
 }
@@ -2276,10 +2281,10 @@ textarea {
   margin-top: 2px;
 }
 .org-permission-note b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .org-permission-note p {
-  font-size: 9px;
+  font-size: 12.5px;
   margin-top: 2px;
   line-height: 1.65;
 }
@@ -2321,14 +2326,14 @@ textarea {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .public-place-card b em {
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--coral-soft);
   color: var(--coral-dark);
-  font-size: 8px;
+  font-size: 12px;
   font-style: normal;
   font-weight: 500;
 }
@@ -2338,7 +2343,7 @@ textarea {
   gap: 3px;
   overflow: hidden;
   color: var(--forest);
-  font-size: 10px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2348,7 +2353,7 @@ textarea {
 .public-place-card small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2358,7 +2363,7 @@ textarea {
   border-radius: 6px;
   background: var(--paper-deep);
   color: var(--ink-soft);
-  font-size: 8px;
+  font-size: 12px;
   font-style: normal;
 }
 .pending-panel {
@@ -2387,7 +2392,7 @@ textarea {
 .pending-panel p {
   max-width: 365px;
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: 14px;
   margin: 10px 0 18px;
   line-height: 1.8;
 }
@@ -2414,12 +2419,12 @@ textarea {
 }
 .invite-direct-head h3 {
   margin-top: 3px;
-  font-size: 18px;
+  font-size: 20px;
 }
 .invite-direct-head p {
   margin-top: 4px;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   line-height: 1.7;
 }
 .invite-user-search {
@@ -2444,11 +2449,11 @@ textarea {
   justify-content: space-between;
   gap: 10px;
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 13px;
 }
 .invite-results-head small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .invite-user-result {
   display: flex;
@@ -2467,11 +2472,11 @@ textarea {
   line-height: 1.45;
 }
 .invite-user-result b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .invite-user-result small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 .invite-status-tag {
@@ -2480,7 +2485,7 @@ textarea {
   border-radius: 7px;
   background: var(--yellow-soft);
   color: #87602f;
-  font-size: 9px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 .invite-search-message {
@@ -2489,7 +2494,7 @@ textarea {
   border-radius: 10px;
   background: #fdf0eb;
   color: #a35a49;
-  font-size: 10px;
+  font-size: 13px;
 }
 .invite-empty-message {
   padding: 10px 12px;
@@ -2497,7 +2502,7 @@ textarea {
   border-radius: 12px;
   background: #faf8f2;
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.65;
 }
 .invite-link-divider {
@@ -2505,7 +2510,7 @@ textarea {
   align-items: center;
   gap: 9px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .invite-link-divider::before,
 .invite-link-divider::after {
@@ -2529,12 +2534,12 @@ textarea {
   gap: 3px;
 }
 .invite-link-callout b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .invite-link-callout p {
   max-width: 390px;
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.65;
 }
 .modal-illustration {
@@ -2557,14 +2562,14 @@ textarea {
 }
 .modal-illustration p {
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   line-height: 1.7;
 }
 .invite-modal > p {
   color: var(--ink-soft);
   line-height: 1.8;
   margin: 15px 0;
-  font-size: 12px;
+  font-size: 14px;
 }
 .invite-art {
   display: flex;
@@ -2583,11 +2588,11 @@ textarea {
 .invite-art b {
   font-family: var(--serif);
   font-weight: 400;
-  font-size: 21px;
+  font-size: 23px;
 }
 .invite-art small {
   color: #b6cdbf;
-  font-size: 10px;
+  font-size: 13px;
 }
 .invite-link-box {
   display: flex;
@@ -2599,20 +2604,20 @@ textarea {
 .invite-link-box input {
   border: 0 !important;
   background: transparent !important;
-  font-size: 10px;
+  font-size: 13px;
   box-shadow: none !important;
 }
 .invite-link-box .btn {
   min-height: 35px;
   padding: 0 12px;
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .invite-tips {
   display: flex;
   gap: 4px;
   align-items: center;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   margin-top: 10px;
 }
 
@@ -2630,7 +2635,7 @@ textarea {
   background: transparent;
   padding: 7px 15px;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--ink-soft);
 }
@@ -2646,7 +2651,7 @@ textarea {
   background: var(--paper-deep);
   padding: 1px 5px;
   border-radius: 5px;
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .events-grid {
   display: grid;
@@ -2690,11 +2695,11 @@ textarea {
 }
 .event-date b {
   font-family: var(--serif);
-  font-size: 25px;
+  font-size: 27px;
   font-weight: 400;
 }
 .event-date span {
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .event-card:nth-child(3n + 2) .event-date {
   background: var(--green-soft);
@@ -2712,7 +2717,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 .event-org i {
@@ -2722,7 +2727,7 @@ textarea {
   background: var(--coral);
 }
 .event-card h3 {
-  font-size: 15px;
+  font-size: 16px;
   margin-top: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2733,7 +2738,7 @@ textarea {
   flex-wrap: wrap;
   gap: 10px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   margin-top: 6px;
 }
 .event-meta span {
@@ -2802,11 +2807,11 @@ textarea {
   line-height: 1.45;
 }
 .member-option b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .member-option small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2846,7 +2851,7 @@ textarea {
   border-radius: 8px;
   padding: 5px 11px;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2888,7 +2893,7 @@ textarea {
   color: var(--ink-soft);
   display: grid;
   place-items: center;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
   flex: 0 0 auto;
 }
@@ -2903,13 +2908,13 @@ textarea {
   min-width: 0;
 }
 .place-card-title b {
-  font-size: 11px;
+  font-size: 13.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .place-card-title small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .place-default .place-card-title small {
@@ -2944,7 +2949,7 @@ textarea {
   background: transparent !important;
   padding: 8px 0 !important;
   min-height: 38px;
-  font-size: 11px;
+  font-size: 13.5px;
   box-shadow: none !important;
 }
 .search-input.small {
@@ -2976,14 +2981,14 @@ textarea {
   line-height: 1.45;
 }
 .picked-place b {
-  font-size: 10px;
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .picked-place small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3006,7 +3011,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-soft);
 }
@@ -3022,7 +3027,7 @@ textarea {
 }
 .saved-places-head small {
   margin-left: auto;
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 400;
   color: #aaa79e;
   flex: 0 0 auto;
@@ -3042,7 +3047,7 @@ textarea {
   color: var(--ink-soft);
   border-radius: 999px;
   padding: 4px 9px;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.5;
   transition:
     border-color 0.16s ease,
@@ -3063,7 +3068,7 @@ textarea {
 }
 .saved-place-chip em {
   font-style: normal;
-  font-size: 8px;
+  font-size: 12px;
   background: var(--yellow-soft);
   color: #8a6a1f;
   border-radius: 4px;
@@ -3117,10 +3122,10 @@ textarea {
   line-height: 1.45;
 }
 .search-results b {
-  font-size: 10px;
+  font-size: 13px;
 }
 .search-results small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3131,7 +3136,7 @@ textarea {
   text-align: right;
   padding: 4px 8px;
   color: #aaa79e;
-  font-size: 8px;
+  font-size: 12px;
 }
 .place-options {
   display: grid;
@@ -3145,13 +3150,13 @@ textarea {
   gap: 5px;
 }
 .mini-field > span {
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-soft);
 }
 .mini-field input {
   padding: 7px 9px;
-  font-size: 10px;
+  font-size: 13px;
   min-height: 33px;
   border-radius: 8px;
 }
@@ -3169,7 +3174,7 @@ textarea {
   border: 1px solid transparent;
   border-radius: 7px;
   padding: 4px 5px;
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .mode-select-row button.active {
   background: #e3f0e6;
@@ -3185,7 +3190,7 @@ textarea {
   margin-top: 9px;
   padding-top: 8px;
   border-top: 1px dashed var(--line);
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 .strategy-row .select-wrap {
@@ -3193,7 +3198,7 @@ textarea {
 }
 .strategy-row select {
   padding: 5px 24px 5px 8px;
-  font-size: 9px;
+  font-size: 12.5px;
   min-height: 29px;
   border-radius: 7px;
 }
@@ -3206,7 +3211,7 @@ textarea {
   border: 0;
   background: transparent;
   color: var(--coral-dark);
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 500;
   padding: 8px 0 0;
 }
@@ -3231,12 +3236,12 @@ textarea {
   place-items: center;
 }
 .places-empty p {
-  font-size: 11px;
+  font-size: 13.5px;
   line-height: 1.7;
 }
 .places-empty p small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .add-place-btn {
   display: flex;
@@ -3247,7 +3252,7 @@ textarea {
   color: var(--ink-soft);
   border-radius: 12px;
   padding: 11px 13px;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 500;
   width: 100%;
 }
@@ -3258,7 +3263,7 @@ textarea {
 .add-place-btn small {
   margin-left: auto;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 400;
 }
 .onboarding-intro {
@@ -3285,7 +3290,7 @@ textarea {
   place-items: center;
   color: #713b2b;
   font-style: normal;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 700;
 }
 .onboarding-route span {
@@ -3305,12 +3310,12 @@ textarea {
   place-items: center;
 }
 .onboarding-intro p {
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.75;
   color: var(--ink-soft);
 }
 .onboarding-tip {
-  font-size: 10px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -3379,13 +3384,13 @@ textarea {
 .profile-card h2 {
   font-family: var(--serif);
   font-weight: 400;
-  font-size: 27px;
+  font-size: 29px;
   margin-top: 6px;
   line-height: 1.2;
 }
 .profile-username {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
   display: block;
   margin-top: 3px;
 }
@@ -3404,7 +3409,7 @@ textarea {
   color: #886322;
   padding: 3px 8px;
   border-radius: 7px;
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 .profile-role-row span + span {
@@ -3429,18 +3434,18 @@ textarea {
 }
 .profile-facts span {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 .profile-facts b {
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 .profile-facts small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .profile-quota-mini {
@@ -3461,17 +3466,17 @@ textarea {
   align-items: center;
   gap: 4px;
   color: #88662f;
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .profile-quota-mini b {
   color: #8a6028;
-  font-size: 19px;
+  font-size: 21px;
   font-family: var(--serif);
   font-weight: 400;
 }
 .profile-quota-mini b small {
   font-family: var(--font);
-  font-size: 8px;
+  font-size: 12px;
 }
 .quota-mini-bar {
   height: 4px;
@@ -3488,7 +3493,7 @@ textarea {
 }
 .profile-quota-mini > small {
   color: #a38e70;
-  font-size: 8px;
+  font-size: 12px;
 }
 .profile-main {
   min-width: 0;
@@ -3508,7 +3513,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 14px;
   white-space: nowrap;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
@@ -3537,12 +3542,12 @@ textarea {
   margin-bottom: 20px;
 }
 .settings-head h2 {
-  font-size: 19px;
+  font-size: 21px;
   margin-top: 3px;
 }
 .settings-head p {
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   margin-top: 4px;
   line-height: 1.7;
   max-width: 620px;
@@ -3557,7 +3562,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--muted);
   white-space: nowrap;
@@ -3605,7 +3610,7 @@ textarea {
 }
 .settings-save-row > small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3616,7 +3621,7 @@ textarea {
   align-items: flex-start;
   gap: 5px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.7;
 }
 .places-footer-note svg {
@@ -3696,15 +3701,15 @@ textarea {
 }
 .visibility-options {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 11px;
+  grid-template-columns: 1fr;
+  gap: 9px;
 }
 .visibility-options > button {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  min-height: 128px;
-  padding: 13px;
+  gap: 11px;
+  min-height: 0;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: #faf8f2;
@@ -3718,15 +3723,15 @@ textarea {
 .visibility-options > button > span:last-child {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
 }
 .visibility-options b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .visibility-options small {
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.65;
 }
 .privacy-divider {
@@ -3736,33 +3741,33 @@ textarea {
 }
 .privacy-subhead h3 {
   margin-top: 2px;
-  font-size: 16px;
+  font-size: 17px;
 }
 .privacy-subhead p {
   max-width: 620px;
   margin-top: 3px;
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.65;
 }
 .invite-mode-options {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .invite-mode-options > button {
-  min-height: 112px;
+  min-height: 0;
 }
 .ai-mode-cards b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .ai-mode-cards small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
   line-height: 1.5;
 }
 .ai-mode-cards em {
   font-style: normal;
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   margin-top: 3px;
 }
 .platform-model-box {
@@ -3781,11 +3786,11 @@ textarea {
   line-height: 1.5;
 }
 .platform-model-box b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .platform-model-box small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .platform-model-box select {
   background: var(--card);
@@ -3803,7 +3808,7 @@ textarea {
   align-items: center;
   gap: 7px;
   padding: 7px 1px;
-  font-size: 10px;
+  font-size: 13px;
 }
 .model-quota-list span {
   display: inline-flex;
@@ -3813,7 +3818,7 @@ textarea {
   font-weight: 500;
 }
 .model-quota-list small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .model-quota-list i {
@@ -3821,7 +3826,7 @@ textarea {
   background: var(--card);
   border-radius: 6px;
   padding: 3px 6px;
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 .local-ai-form {
@@ -3839,7 +3844,7 @@ textarea {
   color: #745386;
   padding: 11px 12px;
   border-radius: 11px;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.7;
 }
 .local-privacy svg {
@@ -3880,10 +3885,10 @@ textarea {
 }
 .ai-privacy-points b {
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 13px;
 }
 .ai-privacy-points small {
-  font-size: 8px;
+  font-size: 12px;
   line-height: 1.7;
 }
 .security-form {
@@ -3897,7 +3902,7 @@ textarea {
   border: 0;
   background: none;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3925,7 +3930,7 @@ textarea {
   border-radius: 7px;
 }
 .status-pill {
-  font-size: 9px;
+  font-size: 12.5px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3957,7 +3962,7 @@ textarea {
   align-items: center;
   gap: 5px;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   border: 0;
   background: transparent;
   padding: 0;
@@ -4023,7 +4028,7 @@ textarea {
   line-height: 1.25;
 }
 .planner-head h2 {
-  font-size: 17px;
+  font-size: 18px;
   letter-spacing: -0.02em;
 }
 .planner-model {
@@ -4036,18 +4041,19 @@ textarea {
   color: #7c8c84;
 }
 .planner-model .select-wrap {
-  width: 120px;
+  width: 138px;
+  max-width: none;
 }
 .planner-model select {
   background: #f2f4ee;
   border-color: transparent;
-  font-size: 9px;
+  font-size: 12.5px;
   padding: 5px 24px 5px 8px;
   min-height: 29px;
   border-radius: 8px;
 }
 .planner-model > span {
-  font-size: 9px;
+  font-size: 12.5px;
   max-width: 98px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4057,7 +4063,7 @@ textarea {
   font-style: normal;
   background: #e8e0f1;
   color: #805f98;
-  font-size: 8px;
+  font-size: 12px;
   padding: 2px 5px;
   border-radius: 5px;
 }
@@ -4085,10 +4091,10 @@ textarea {
   line-height: 1.5;
 }
 .privacy-banner b {
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .privacy-banner p {
-  font-size: 8px;
+  font-size: 12px;
   opacity: 0.87;
   line-height: 1.6;
 }
@@ -4128,11 +4134,11 @@ textarea {
   transform: rotate(-4deg);
 }
 .chat-welcome h3 {
-  font-size: 13px;
+  font-size: 14.5px;
 }
 .chat-welcome p {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
   max-width: 235px;
   line-height: 1.75;
 }
@@ -4155,7 +4161,7 @@ textarea {
   color: white;
   border-radius: 12px 12px 3px 12px;
   padding: 8px 11px;
-  font-size: 10px;
+  font-size: 13px;
   max-width: 88%;
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -4184,11 +4190,11 @@ textarea {
 .chat-answer small {
   display: block;
   color: var(--muted);
-  font-size: 7px;
+  font-size: 11.5px;
   margin-bottom: 3px;
 }
 .chat-answer p {
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.85;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -4198,10 +4204,10 @@ textarea {
   align-items: center;
   gap: 5px;
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .thinking-line.small {
-  font-size: 8px;
+  font-size: 12px;
   margin-top: 5px;
   color: var(--muted);
 }
@@ -4226,21 +4232,24 @@ textarea {
   border-radius: 1px;
 }
 .preset-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 0 8px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  padding: 7px 0 9px;
   border-top: 1px solid var(--line);
 }
 .preset-chips button {
   border: 1px solid var(--line);
   background: var(--card);
   border-radius: 8px;
-  padding: 4px 7px;
+  padding: 5px 6px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  font-size: 9px;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 12.5px;
   color: var(--ink-soft);
   transition: all 0.15s;
 }
@@ -4256,7 +4265,7 @@ textarea {
   font-weight: 600;
 }
 .preset-chips button span {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .chat-composer {
   border: 1px solid #d9d9ce;
@@ -4275,7 +4284,7 @@ textarea {
   box-shadow: none !important;
   padding: 3px 5px !important;
   min-height: 50px;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.65;
   resize: none;
 }
@@ -4288,13 +4297,13 @@ textarea {
 }
 .composer-foot small {
   color: var(--muted);
-  font-size: 7px;
+  font-size: 11.5px;
 }
 .send-btn {
   min-height: 34px;
   padding: 0 11px;
   border-radius: 9px;
-  font-size: 9px;
+  font-size: 12.5px;
   flex: 0 0 auto;
 }
 .local-ai-switch {
@@ -4305,7 +4314,7 @@ textarea {
   justify-content: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   padding: 9px 0 0;
 }
 .local-ai-switch span {
@@ -4353,14 +4362,14 @@ textarea {
   flex: 0 0 auto;
 }
 .map-title b {
-  font-size: 11px;
+  font-size: 13.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .map-title small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4379,7 +4388,7 @@ textarea {
   padding: 3px 5px;
   background: #f3f2ec;
   color: var(--ink-soft);
-  font-size: 8px;
+  font-size: 12px;
 }
 .map-stage {
   height: 322px;
@@ -4423,10 +4432,10 @@ textarea {
   margin-bottom: 3px;
 }
 .map-empty h3 {
-  font-size: 13px;
+  font-size: 14.5px;
 }
 .map-empty p {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--muted);
   max-width: 250px;
   line-height: 1.7;
@@ -4453,22 +4462,7 @@ textarea {
   padding: 3px 6px;
   border-radius: 5px;
   color: #828579;
-  font-size: 7px;
-  z-index: 15;
-  pointer-events: none;
-}
-.map-route-note {
-  position: absolute;
-  left: 9px;
-  bottom: 8px;
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  background: rgba(255, 253, 248, 0.92);
-  color: #51665a;
-  font-size: 8px;
-  padding: 4px 7px;
-  border-radius: 7px;
+  font-size: 11.5px;
   z-index: 15;
   pointer-events: none;
 }
@@ -4489,7 +4483,7 @@ textarea {
   display: grid;
   place-items: center;
   color: white;
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 700;
   font-style: normal;
   border: 2px solid #fffaf1;
@@ -4507,7 +4501,7 @@ textarea {
   min-width: 0;
 }
 .schema-marker b {
-  font-size: 7px;
+  font-size: 11.5px;
   max-width: 80px;
   white-space: nowrap;
   overflow: hidden;
@@ -4515,7 +4509,7 @@ textarea {
 }
 .schema-marker small {
   color: var(--muted);
-  font-size: 6px;
+  font-size: 11px;
   max-width: 88px;
   white-space: nowrap;
   overflow: hidden;
@@ -4524,7 +4518,7 @@ textarea {
 .schema-marker em {
   font-style: normal;
   font-weight: 700;
-  font-size: 7px;
+  font-size: 11.5px;
   color: var(--route-color, var(--coral-dark));
 }
 .schema-marker.dimmed {
@@ -4544,7 +4538,7 @@ textarea {
   height: 29px;
   background: var(--coral);
   border-radius: 10px;
-  font-size: 12px;
+  font-size: 14px;
   transform: rotate(-7deg);
   box-shadow: 0 6px 12px rgba(160, 74, 46, 0.25);
 }
@@ -4553,11 +4547,11 @@ textarea {
   border-radius: 7px;
 }
 .schema-destination b {
-  font-size: 8px;
+  font-size: 12px;
   max-width: 120px;
 }
 .schema-destination small {
-  font-size: 7px;
+  font-size: 11.5px;
   color: var(--coral-dark);
   max-width: none;
 }
@@ -4570,7 +4564,7 @@ textarea {
   border-radius: 15px;
   padding: 2px 8px 2px 2px;
   box-shadow: 0 3px 9px rgba(19, 44, 31, 0.19);
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--forest);
 }
@@ -4589,6 +4583,52 @@ textarea {
 .amap-person.dimmed {
   opacity: 0.25;
 }
+.amap-person.offscreen {
+  visibility: hidden;
+  pointer-events: none;
+}
+.amap-person.compact {
+  gap: 3px;
+  padding: 2px 7px 2px 2px;
+  font-size: 12px;
+}
+.amap-person.compact .avatar {
+  width: 20px;
+  height: 20px;
+}
+.amap-person.compact span {
+  max-width: 82px;
+}
+.amap-person.mini {
+  gap: 2px;
+  padding: 1.5px 6px 1.5px 1.5px;
+  font-size: 11px;
+  box-shadow: 0 2px 6px rgba(19, 44, 31, 0.18);
+}
+.amap-person.mini .avatar {
+  width: 16px;
+  height: 16px;
+  border-width: 1.5px;
+  box-shadow: 0 0 0 1.5px var(--route-color, var(--coral));
+}
+.amap-person.mini span {
+  max-width: 68px;
+}
+.amap-person.tiny {
+  gap: 2px;
+  padding: 1px 5px 1px 1px;
+  font-size: 10.5px;
+  box-shadow: 0 1px 4px rgba(19, 44, 31, 0.16);
+}
+.amap-person.tiny .avatar {
+  width: 13px;
+  height: 13px;
+  border-width: 1px;
+  box-shadow: 0 0 0 1.5px var(--route-color, var(--coral));
+}
+.amap-person.tiny span {
+  max-width: 54px;
+}
 .amap-destination {
   display: flex;
   align-items: center;
@@ -4606,7 +4646,7 @@ textarea {
   border-radius: 8px;
   background: var(--coral);
   color: white;
-  font-size: 13px;
+  font-size: 14.5px;
 }
 .amap-destination > div {
   display: flex;
@@ -4614,31 +4654,87 @@ textarea {
   line-height: 1.35;
 }
 .amap-destination b {
-  font-size: 9px;
+  font-size: 12.5px;
   max-width: 115px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .amap-destination small {
-  font-size: 7px;
+  font-size: 11.5px;
   color: var(--coral-dark);
 }
+.amap-destination.compact {
+  gap: 3px;
+  padding: 2.5px 5px;
+  border-radius: 8px;
+}
+.amap-destination.compact > span {
+  width: 23px;
+  height: 23px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.amap-destination.compact b {
+  font-size: 12px;
+  max-width: 104px;
+}
+.amap-destination.compact small {
+  font-size: 11px;
+}
+.amap-destination.mini {
+  gap: 3px;
+  padding: 2px 5px 2px 2px;
+  border-radius: 8px;
+  box-shadow: 0 4px 10px rgba(23, 45, 33, 0.2);
+}
+.amap-destination.mini > span {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.amap-destination.mini b {
+  font-size: 11.5px;
+  max-width: 100px;
+}
+.amap-destination.mini small {
+  font-size: 10.5px;
+}
+.amap-destination.tiny {
+  gap: 2px;
+  padding: 1.5px 4px 1.5px 1.5px;
+  border-radius: 7px;
+  box-shadow: 0 3px 8px rgba(23, 45, 33, 0.18);
+}
+.amap-destination.tiny > span {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  font-size: 11px;
+}
+.amap-destination.tiny b {
+  font-size: 11px;
+  max-width: 86px;
+}
+.amap-destination.tiny small {
+  font-size: 10px;
+}
 .map-legend {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 5px;
-  padding: 7px 4px 1px;
-  overflow-x: auto;
+  padding: 7px 4px 3px;
 }
 .map-legend > div {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   background: #f8f6ef;
   border-radius: 8px;
-  padding: 5px 7px;
+  padding: 6px 8px;
   min-width: 0;
-  flex: 1;
+  white-space: nowrap;
 }
 .map-legend .avatar {
   width: 22px;
@@ -4655,11 +4751,16 @@ textarea {
   line-height: 1.3;
 }
 .map-legend b {
-  font-size: 8px;
+  font-size: 12px;
+  max-width: 96px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .map-legend small {
   color: var(--muted);
-  font-size: 7px;
+  font-size: 11.5px;
+  max-width: 84px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4668,7 +4769,7 @@ textarea {
   font-style: normal;
   font-weight: 700;
   color: var(--ink-soft);
-  font-size: 8px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .map-legend > div.missing em {
@@ -4691,13 +4792,13 @@ textarea {
   margin-bottom: 15px;
 }
 .results-head h2 {
-  font-size: 20px;
+  font-size: 22px;
   letter-spacing: -0.025em;
   margin-top: 3px;
 }
 .results-head p {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
   margin-top: 4px;
 }
 .result-summary-pill {
@@ -4708,7 +4809,7 @@ textarea {
   color: #416f57;
   border-radius: 8px;
   padding: 5px 8px;
-  font-size: 8px;
+  font-size: 12px;
   white-space: nowrap;
   flex: 0 0 auto;
 }
@@ -4724,12 +4825,12 @@ textarea {
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #75897d;
 }
 .plan-switcher-label small {
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--muted);
 }
@@ -4761,13 +4862,13 @@ textarea {
 }
 .plan-tab b {
   max-width: 132px;
-  font-size: 10px;
+  font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .plan-tab small {
-  font-size: 7px;
+  font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -4807,11 +4908,11 @@ textarea {
   color: #75897d;
 }
 .strategy-title b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .strategy-title small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .sort-selector {
   display: grid;
@@ -4859,11 +4960,11 @@ textarea {
   line-height: 1.4;
 }
 .sort-selector b {
-  font-size: 10px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .sort-selector small {
-  font-size: 7px;
+  font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -4874,7 +4975,7 @@ textarea {
   align-items: flex-start;
   gap: 4px;
   color: #8b8c7f;
-  font-size: 8px;
+  font-size: 12px;
   line-height: 1.55;
   margin-top: 9px;
 }
@@ -4910,10 +5011,10 @@ textarea {
   flex: 0 0 auto;
 }
 .advanced-toggle b {
-  font-size: 10px;
+  font-size: 13px;
 }
 .advanced-toggle small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
 }
 .advanced-body {
@@ -4926,16 +5027,16 @@ textarea {
   gap: 8px;
 }
 .advanced-body .field-label {
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .advanced-body .field-label small {
-  font-size: 8px;
+  font-size: 12px;
 }
 .advanced-body input,
 .advanced-body select {
   padding: 7px 9px;
   min-height: 34px;
-  font-size: 10px;
+  font-size: 13px;
   border-radius: 8px;
 }
 .advanced-bottom {
@@ -4985,20 +5086,20 @@ textarea {
   line-height: 1.45;
 }
 .toggle-option b {
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .toggle-option small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .advanced-bottom .btn {
   min-height: 35px;
-  font-size: 10px;
+  font-size: 13px;
   padding: 0 13px;
 }
 .advanced-hint {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   margin-top: 7px;
   display: block;
 }
@@ -5017,10 +5118,10 @@ textarea {
   flex: 1;
 }
 .result-error b {
-  font-size: 10px;
+  font-size: 13px;
 }
 .result-error p {
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.65;
   margin-top: 2px;
 }
@@ -5062,7 +5163,7 @@ textarea {
   position: absolute;
   inset: 48px 0 auto;
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 13px;
 }
 .candidate-list {
   display: flex;
@@ -5104,7 +5205,7 @@ textarea {
   place-items: center;
   background: #f0eee6;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
   flex: 0 0 auto;
   transform: rotate(-4deg);
@@ -5136,23 +5237,30 @@ textarea {
   border-radius: 5px;
   padding: 1px 4px;
   font-style: normal;
-  font-size: 7px;
+  font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
   flex: 0 0 auto;
 }
 .candidate-title-line b {
-  font-size: 13px;
+  font-size: 14.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .candidate-address {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+  min-width: 0;
+}
+.candidate-address svg {
+  flex: 0 0 auto;
+}
+.candidate-address span {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5171,7 +5279,7 @@ textarea {
   background: #f2f0e8;
   border-radius: 5px;
   padding: 2px 5px;
-  font-size: 8px;
+  font-size: 12px;
   color: var(--ink-soft);
 }
 .candidate-tags i:first-child:not(:only-child) {
@@ -5192,11 +5300,11 @@ textarea {
   line-height: 1.3;
 }
 .candidate-stats small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
 }
 .candidate-stats b {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.03em;
   color: var(--forest);
@@ -5204,7 +5312,7 @@ textarea {
 .candidate-stats b em {
   font-style: normal;
   font-weight: 400;
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
   letter-spacing: 0;
 }
@@ -5220,7 +5328,7 @@ textarea {
 }
 .candidate-stats .incomplete b {
   color: #ad604b;
-  font-size: 15px;
+  font-size: 16px;
 }
 .candidate-details {
   border-top: 1px solid var(--line);
@@ -5243,7 +5351,7 @@ textarea {
   color: #c49343;
 }
 .candidate-insight p {
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.65;
 }
 .route-list {
@@ -5289,11 +5397,11 @@ textarea {
   line-height: 1.35;
 }
 .route-person b {
-  font-size: 8px;
+  font-size: 12px;
 }
 .route-person small {
   color: var(--muted);
-  font-size: 7px;
+  font-size: 11.5px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -5309,22 +5417,22 @@ textarea {
   line-height: 1.35;
 }
 .route-time b {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--forest);
 }
 .route-time b small {
-  font-size: 7px;
+  font-size: 11.5px;
   font-weight: 400;
 }
 .route-time > small {
   color: var(--muted);
-  font-size: 7px;
+  font-size: 11.5px;
 }
 .route-missing {
   display: flex;
   align-items: center;
   gap: 2px;
-  font-size: 7px;
+  font-size: 11.5px;
   color: #aa5745;
   text-align: right;
 }
@@ -5338,7 +5446,7 @@ textarea {
   justify-content: space-between;
   gap: 4px 10px;
   color: #a09e93;
-  font-size: 7px;
+  font-size: 11.5px;
   padding-top: 8px;
 }
 .candidate-formula span {
@@ -5379,10 +5487,10 @@ textarea {
   display: none;
 }
 .results-empty h3 {
-  font-size: 17px;
+  font-size: 18px;
 }
 .results-empty > p {
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.85;
   color: var(--muted);
   margin-top: 5px;
@@ -5394,7 +5502,7 @@ textarea {
   color: #896b52;
   border-radius: 20px;
   padding: 7px 12px;
-  font-size: 9px;
+  font-size: 12.5px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -5415,7 +5523,7 @@ textarea {
   flex-wrap: wrap;
   gap: 6px 11px;
   color: #93958b;
-  font-size: 8px;
+  font-size: 12px;
   line-height: 1.7;
   margin-top: 13px;
   padding: 0 3px;
@@ -5437,7 +5545,7 @@ textarea {
   border-radius: 11px;
   padding: 10px 12px;
   color: #557767;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.7;
   margin-bottom: 13px;
 }
@@ -5477,11 +5585,11 @@ textarea {
   line-height: 1.45;
 }
 .guest-edit-person b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .guest-edit-person b em {
   font-style: normal;
-  font-size: 8px;
+  font-size: 12px;
   background: var(--coral-soft);
   color: var(--coral-dark);
   padding: 1px 4px;
@@ -5490,13 +5598,13 @@ textarea {
 }
 .guest-edit-person small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .editing-pill {
   background: var(--green-soft);
   color: #427259;
   border-radius: 6px;
-  font-size: 8px;
+  font-size: 12px;
   padding: 3px 6px;
 }
 .locked-pill {
@@ -5506,7 +5614,7 @@ textarea {
   color: var(--muted);
   background: #f0eee8;
   border-radius: 6px;
-  font-size: 8px;
+  font-size: 12px;
   padding: 3px 6px;
 }
 .guest-save-row {
@@ -5517,7 +5625,7 @@ textarea {
   margin-top: 9px;
 }
 .guest-save-row small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
 }
 .guest-save-row .btn {
@@ -5545,10 +5653,10 @@ textarea {
   line-height: 1.45;
 }
 .guest-locked-place b {
-  font-size: 10px;
+  font-size: 13px;
 }
 .guest-locked-place small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -5561,7 +5669,7 @@ textarea {
   background: var(--card);
   border-radius: 6px;
   padding: 3px 6px;
-  font-size: 8px;
+  font-size: 12px;
   color: var(--ink-soft);
   white-space: nowrap;
 }
@@ -5581,7 +5689,7 @@ textarea {
   background: #fffefb;
   border-radius: 7px;
   padding: 4px 7px;
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 .mode-choice-row button.active {
@@ -5607,11 +5715,11 @@ textarea {
   line-height: 1.5;
 }
 .add-guest-head b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .add-guest-head small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .add-guest-list {
   display: grid;
@@ -5641,11 +5749,11 @@ textarea {
   line-height: 1.45;
 }
 .add-guest-list b {
-  font-size: 10px;
+  font-size: 13px;
 }
 .add-guest-list small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5663,8 +5771,9 @@ textarea {
   color: #87652b;
   padding: 7px 11px;
   border-radius: 10px;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .admin-tabs {
   display: flex;
@@ -5682,7 +5791,7 @@ textarea {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13.5px;
   white-space: nowrap;
   margin-bottom: -1px;
 }
@@ -5696,7 +5805,7 @@ textarea {
   background: var(--paper-deep);
   padding: 1px 5px;
   border-radius: 5px;
-  font-size: 8px;
+  font-size: 12px;
 }
 .admin-card {
   background: var(--card);
@@ -5713,12 +5822,12 @@ textarea {
   margin-bottom: 17px;
 }
 .admin-card-head h2 {
-  font-size: 19px;
+  font-size: 21px;
   margin-top: 3px;
 }
 .admin-card-head p {
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.7;
   margin-top: 4px;
   max-width: 570px;
@@ -5730,7 +5839,7 @@ textarea {
 }
 .admin-head-actions .btn {
   min-height: 36px;
-  font-size: 10px;
+  font-size: 13px;
   border-radius: 10px;
   padding: 0 11px;
 }
@@ -5752,14 +5861,14 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10px;
+  font-size: 13px;
 }
 .admin-org-summary svg {
   color: #7f9486;
 }
 .admin-org-summary small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .user-table-wrap {
   overflow-x: auto;
@@ -5776,7 +5885,7 @@ textarea {
   background: #f5f3ed;
   padding: 10px 11px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -5784,7 +5893,7 @@ textarea {
   padding: 10px 11px;
   border-top: 1px solid var(--line);
   vertical-align: middle;
-  font-size: 10px;
+  font-size: 13px;
 }
 .user-table tbody tr:hover {
   background: #fffefa;
@@ -5801,14 +5910,14 @@ textarea {
   line-height: 1.5;
 }
 .user-cell b {
-  font-size: 11px;
+  font-size: 13.5px;
   display: flex;
   align-items: center;
   gap: 4px;
 }
 .user-cell b em {
   font-style: normal;
-  font-size: 7px;
+  font-size: 11.5px;
   background: var(--yellow-soft);
   color: #8c682b;
   font-weight: 500;
@@ -5816,13 +5925,13 @@ textarea {
   padding: 1px 4px;
 }
 .user-cell small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
 }
 .account-type {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .table-place {
   display: flex;
@@ -5831,14 +5940,14 @@ textarea {
   line-height: 1.45;
 }
 .table-place b {
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .table-place small {
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -5846,7 +5955,7 @@ textarea {
 }
 .muted {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .table-quota {
   min-width: 70px;
@@ -5855,12 +5964,12 @@ textarea {
   gap: 4px;
 }
 .table-quota span {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 .table-quota b {
   color: var(--forest);
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .table-quota > i {
   display: block;
@@ -5878,20 +5987,21 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
-  max-width: 155px;
+  max-width: 200px;
 }
 .org-tags span {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 8px;
+  font-size: 12px;
   background: var(--green-soft);
   color: #47735d;
   border-radius: 5px;
   padding: 2px 4px;
+  white-space: nowrap;
 }
 .org-tags small {
-  font-size: 7px;
+  font-size: 11.5px;
   opacity: 0.72;
 }
 .table-actions {
@@ -5906,7 +6016,7 @@ textarea {
   background: #fffefb;
   border-radius: 7px;
   padding: 4px 6px;
-  font-size: 9px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 .table-actions button:hover {
@@ -5917,11 +6027,11 @@ textarea {
   text-align: center;
   padding: 25px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .usage-total {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .usage-table {
@@ -5931,13 +6041,13 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 10px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .usage-time small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .usage-model {
   display: flex;
@@ -5952,7 +6062,7 @@ textarea {
 }
 .usage-model b {
   overflow: hidden;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5965,11 +6075,11 @@ textarea {
 }
 .usage-remaining > span {
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .usage-remaining b {
   color: var(--forest);
-  font-size: 12px;
+  font-size: 14px;
 }
 .usage-remaining > i {
   display: block;
@@ -5991,12 +6101,12 @@ textarea {
   gap: 12px;
   padding-top: 14px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .usage-footer .btn {
   min-height: 34px;
   border-radius: 10px;
-  font-size: 10px;
+  font-size: 13px;
 }
 .admin-ai-layout,
 .admin-prompts-layout {
@@ -6025,15 +6135,15 @@ textarea {
   line-height: 1.5;
 }
 .sync-row b {
-  font-size: 10px;
+  font-size: 13px;
 }
 .sync-row small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .sync-row .btn {
   min-height: 34px;
-  font-size: 10px;
+  font-size: 13px;
 }
 .model-open-list {
   display: flex;
@@ -6077,19 +6187,19 @@ textarea {
   min-width: 0;
 }
 .model-open-list b {
-  font-size: 10px;
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .model-open-list small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
   margin-left: 3px;
 }
 .model-open-list button > i {
   font-style: normal;
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
 }
 .model-open-list button.opened > i {
@@ -6108,7 +6218,7 @@ textarea {
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .admin-notes {
   display: flex;
@@ -6140,11 +6250,11 @@ textarea {
   color: #856397;
 }
 .note-card h3 {
-  font-size: 12px;
+  font-size: 14px;
 }
 .note-card p {
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.8;
   margin-top: 4px;
 }
@@ -6152,7 +6262,7 @@ textarea {
   background: #eeece4;
   border-radius: 4px;
   padding: 1px 3px;
-  font-size: 8px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .prompt-edit-grid {
@@ -6174,22 +6284,22 @@ textarea {
 }
 .prompt-number {
   color: #b9b4a6;
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 600;
 }
 .prompt-emoji {
-  font-size: 15px;
+  font-size: 16px;
 }
 .prompt-edit-card b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .prompt-edit-card small {
   margin-left: auto;
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .prompt-edit-card textarea {
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.7;
   background: #faf9f4;
   padding: 8px 9px;
@@ -6215,7 +6325,7 @@ textarea {
   width: 37px;
   height: 38px;
   color: var(--ink-soft);
-  font-size: 17px;
+  font-size: 18px;
 }
 .number-input input {
   width: 78px !important;
@@ -6233,11 +6343,11 @@ textarea {
   flex-direction: column;
 }
 .quota-cap-head b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .quota-cap-head small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .quota-cap-row {
   display: flex;
@@ -6256,12 +6366,12 @@ textarea {
   min-width: 0;
 }
 .quota-cap-row b {
-  font-size: 10px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .quota-cap-row small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .quota-cap-row > div {
   display: flex;
@@ -6273,13 +6383,13 @@ textarea {
   width: 64px !important;
   padding: 5px !important;
   min-height: 30px;
-  font-size: 10px;
+  font-size: 13px;
   text-align: center;
   border-radius: 7px;
 }
 .quota-cap-row i {
   font-style: normal;
-  font-size: 8px;
+  font-size: 12px;
   color: var(--muted);
 }
 .quota-explain {
@@ -6290,7 +6400,7 @@ textarea {
   color: #8a713e;
   border-radius: 10px;
   padding: 9px 10px;
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.7;
 }
 .quota-explain svg {
@@ -6304,11 +6414,11 @@ textarea {
   margin: 16px 0 8px;
 }
 .admin-places-title b {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 .admin-places-title small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 
 /* Responsive layout */
@@ -6318,7 +6428,7 @@ textarea {
     padding-right: 55px;
   }
   body {
-    font-size: 15px;
+    font-size: 16px;
   }
   .home-layout {
     grid-template-columns: minmax(0, 1fr) 310px;
@@ -6342,7 +6452,10 @@ textarea {
   }
   .home-side {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .home-side .quota-card {
+    grid-column: 1 / -1;
   }
   .side-card {
     min-width: 0;
@@ -6474,7 +6587,7 @@ textarea {
     color: var(--coral-dark);
     border-radius: 9px;
     padding: 5px 8px;
-    font-size: 10px;
+    font-size: 13px;
     font-weight: 600;
   }
   .mobile-nav {
@@ -6503,7 +6616,7 @@ textarea {
     justify-content: center;
     gap: 3px;
     color: #8c928c;
-    font-size: 9px;
+    font-size: 12.5px;
     height: 48px;
   }
   .mobile-nav > button.active {
@@ -6566,7 +6679,7 @@ textarea {
   .profile-card h2 {
     align-self: end;
     margin-top: 0;
-    font-size: 25px;
+    font-size: 27px;
   }
   .profile-username {
     grid-column: 2;
@@ -6620,6 +6733,11 @@ textarea {
   .page-wrap {
     padding: 22px 16px 29px;
   }
+  .org-page .page-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
   .page-title-row {
     align-items: flex-start;
     margin-bottom: 21px;
@@ -6628,13 +6746,13 @@ textarea {
     font-size: 35px;
   }
   .page-title-row p {
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.7;
   }
   .page-title-row > .btn {
     min-height: 38px;
     padding: 0 12px;
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .home-greeting {
     align-items: flex-start;
@@ -6644,14 +6762,14 @@ textarea {
     font-size: 34px;
   }
   .home-greeting p {
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.7;
   }
   .home-new-btn {
     display: none;
   }
   .hero-card {
-    min-height: 475px;
+    min-height: 505px;
     flex-direction: column;
     border-radius: 23px;
   }
@@ -6664,7 +6782,7 @@ textarea {
     margin-top: 11px;
   }
   .hero-copy > p {
-    font-size: 12px;
+    font-size: 14px;
     margin-top: 10px;
   }
   .hero-actions {
@@ -6714,7 +6832,7 @@ textarea {
     margin-bottom: 11px;
   }
   .section-heading h2 {
-    font-size: 18px;
+    font-size: 20px;
   }
   .section-note {
     display: none;
@@ -6730,11 +6848,11 @@ textarea {
     display: none;
   }
   .preset-card {
-    min-width: 136px;
-    padding: 13px 11px;
+    min-width: 148px;
+    padding: 12px 10px;
   }
   .preset-card b {
-    font-size: 12px;
+    font-size: 13.5px;
   }
   .recent-section {
     margin-top: 8px;
@@ -6754,15 +6872,15 @@ textarea {
     display: none;
   }
   .event-count {
-    font-size: 9px;
+    font-size: 12.5px;
   }
   .event-mini-main small {
     white-space: normal;
     line-height: 1.4;
-    font-size: 9px;
+    font-size: 12.5px;
   }
   .event-mini-main b {
-    font-size: 12px;
+    font-size: 14px;
     margin-top: 2px;
   }
   .org-cover {
@@ -6773,7 +6891,7 @@ textarea {
   }
   .org-cover > .btn {
     padding: 0 11px;
-    font-size: 10px;
+    font-size: 13px;
     min-height: 37px;
     border-radius: 10px;
   }
@@ -6796,21 +6914,21 @@ textarea {
     height: 39px;
   }
   .privacy-note {
-    font-size: 8px;
+    font-size: 12px;
   }
   .members-head {
     align-items: flex-end;
   }
   .title-actions .btn {
     padding: 0 10px;
-    font-size: 10px;
+    font-size: 13px;
   }
   .profile-tabs {
     gap: 1px;
   }
   .profile-tabs button {
     padding: 10px 9px 12px;
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .settings-card {
     padding: 17px 14px;
@@ -6821,10 +6939,10 @@ textarea {
     margin-bottom: 16px;
   }
   .settings-head h2 {
-    font-size: 18px;
+    font-size: 20px;
   }
   .settings-head p {
-    font-size: 10px;
+    font-size: 13px;
   }
   .settings-icon {
     width: 35px;
@@ -6835,7 +6953,7 @@ textarea {
     gap: 6px;
   }
   .places-save-state {
-    font-size: 9px;
+    font-size: 12.5px;
   }
   .profile-basic-grid {
     grid-template-columns: 1fr;
@@ -6853,27 +6971,27 @@ textarea {
   }
   .mode-select-row button {
     padding: 5px 8px;
-    font-size: 10px;
+    font-size: 13px;
   }
   .fold-btn {
-    font-size: 10px;
+    font-size: 13px;
     padding-top: 10px;
   }
   .picked-place {
     padding: 9px;
   }
   .picked-place b {
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .saved-place-chip {
     padding: 5px 10px;
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .search-input {
     min-height: 43px;
   }
   .search-input input {
-    font-size: 12px !important;
+    font-size: 14px !important;
   }
   .ai-mode-cards {
     grid-template-columns: 1fr;
@@ -6882,7 +7000,7 @@ textarea {
     grid-template-columns: 1fr;
   }
   .local-privacy {
-    font-size: 10px;
+    font-size: 13px;
   }
   .form-grid-two {
     grid-template-columns: 1fr;
@@ -6918,7 +7036,7 @@ textarea {
     gap: 8px;
   }
   .activity-head-meta > * {
-    font-size: 10px;
+    font-size: 13px;
   }
   .planner-card {
     border-radius: 19px;
@@ -6931,46 +7049,46 @@ textarea {
     min-height: 190px;
   }
   .chat-welcome h3 {
-    font-size: 14px;
+    font-size: 15px;
   }
   .chat-welcome p {
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .chat-question p {
-    font-size: 12px;
+    font-size: 14px;
     padding: 9px 12px;
   }
   .chat-answer p {
-    font-size: 12px;
+    font-size: 14px;
   }
   .chat-answer small {
-    font-size: 8px;
+    font-size: 12px;
   }
   .thinking-line {
-    font-size: 10px;
+    font-size: 13px;
   }
   .preset-chips button {
     padding: 5px 8px;
-    font-size: 10px;
+    font-size: 13px;
   }
   .chat-composer textarea {
-    font-size: 12px;
+    font-size: 14px;
     min-height: 61px;
   }
   .composer-foot {
     align-items: flex-end;
   }
   .composer-foot small {
-    font-size: 8px;
+    font-size: 12px;
     max-width: 120px;
   }
   .send-btn {
     min-height: 38px;
-    font-size: 10px;
+    font-size: 13px;
     padding: 0 12px;
   }
   .local-ai-switch {
-    font-size: 9px;
+    font-size: 12.5px;
     padding-top: 12px;
   }
   .map-panel {
@@ -6984,7 +7102,7 @@ textarea {
     padding: 7px 8px 9px;
   }
   .map-title b {
-    font-size: 12px;
+    font-size: 14px;
   }
   .map-title small {
     max-width: 170px;
@@ -6992,15 +7110,12 @@ textarea {
   .map-legend {
     padding: 7px 3px 2px;
   }
-  .map-legend > div {
-    flex: 0 0 auto;
-  }
   .results-panel {
     padding: 17px 12px;
     border-radius: 19px;
   }
   .results-head h2 {
-    font-size: 19px;
+    font-size: 21px;
   }
   .strategy-card {
     padding: 11px;
@@ -7018,10 +7133,10 @@ textarea {
     padding: 9px 7px;
   }
   .sort-selector b {
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .sort-selector small {
-    font-size: 8px;
+    font-size: 12px;
   }
   .advanced-toggle {
     padding: 11px 10px;
@@ -7031,10 +7146,10 @@ textarea {
     gap: 2px;
   }
   .advanced-toggle b {
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .advanced-toggle small {
-    font-size: 8px;
+    font-size: 12px;
   }
   .advanced-grid {
     grid-template-columns: 1fr 1fr;
@@ -7049,7 +7164,7 @@ textarea {
   .advanced-bottom .btn {
     width: 100%;
     min-height: 40px;
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .candidate-summary {
     padding: 12px 10px;
@@ -7064,11 +7179,19 @@ textarea {
     height: 26px;
   }
   .candidate-title-line b {
-    font-size: 14px;
+    font-size: 15px;
   }
   .candidate-address {
-    font-size: 9px;
-    max-width: 245px;
+    font-size: 12.5px;
+    max-width: none;
+    align-items: flex-start;
+  }
+  .candidate-address svg {
+    margin-top: 2px;
+  }
+  .candidate-address span {
+    white-space: normal;
+    line-height: 1.5;
   }
   .candidate-stats {
     width: 100%;
@@ -7083,10 +7206,10 @@ textarea {
     margin-left: auto;
   }
   .candidate-stats b {
-    font-size: 18px;
+    font-size: 20px;
   }
   .candidate-stats small {
-    font-size: 9px;
+    font-size: 12.5px;
   }
   .candidate-details {
     padding: 11px 10px 12px;
@@ -7103,39 +7226,39 @@ textarea {
     height: 28px;
   }
   .route-person b {
-    font-size: 10px;
+    font-size: 13px;
   }
   .route-person small {
-    font-size: 8px;
+    font-size: 12px;
   }
   .route-time b {
-    font-size: 14px;
+    font-size: 15px;
   }
   .route-time > small {
-    font-size: 8px;
+    font-size: 12px;
   }
   .candidate-insight p {
-    font-size: 10px;
+    font-size: 13px;
   }
   .candidate-formula {
-    font-size: 8px;
+    font-size: 12px;
   }
   .results-empty {
     padding: 31px 10px 20px;
   }
   .results-empty h3 {
-    font-size: 18px;
+    font-size: 20px;
   }
   .results-empty > p {
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .example-question {
-    font-size: 9px;
+    font-size: 12.5px;
     max-width: 100%;
     line-height: 1.6;
   }
   .activity-footnote {
-    font-size: 8px;
+    font-size: 12px;
     align-items: flex-start;
   }
   .activity-footnote span:last-child {
@@ -7173,7 +7296,7 @@ textarea {
     width: 100%;
   }
   .prompt-edit-card textarea {
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .quota-cap-row {
     align-items: flex-start;
@@ -7198,7 +7321,7 @@ textarea {
     padding: 20px 19px 0;
   }
   .modal-head h2 {
-    font-size: 21px;
+    font-size: 23px;
   }
   .modal-body {
     padding: 19px 19px calc(23px + env(safe-area-inset-bottom));
@@ -7215,7 +7338,7 @@ textarea {
     grid-template-columns: 1fr;
   }
   .invite-link-box input {
-    font-size: 9px !important;
+    font-size: 12.5px !important;
   }
   .guest-edit-card {
     padding: 11px;
@@ -7240,10 +7363,10 @@ textarea {
     margin-top: 38px;
   }
   .auth-heading h1 {
-    font-size: 27px;
+    font-size: 29px;
   }
   .auth-tabs button {
-    font-size: 11px;
+    font-size: 13.5px;
   }
   .member-grid {
     grid-template-columns: 1fr;
@@ -7266,7 +7389,7 @@ textarea {
   }
   .profile-tabs button {
     padding: 10px 7px 12px;
-    font-size: 10px;
+    font-size: 13px;
     gap: 3px;
   }
   .profile-tabs button svg {
@@ -7340,7 +7463,7 @@ textarea {
   border-radius: 999px;
   background: #fff8f3;
   color: var(--coral-dark);
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
   transition: all 0.15s;
 }
@@ -7355,13 +7478,13 @@ textarea {
 }
 .avatar-studio-lead {
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 13.5px;
   line-height: 1.7;
 }
 .avatar-studio-credit {
   margin-top: -9px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.5;
 }
 .avatar-studio-credit a {
@@ -7398,11 +7521,11 @@ textarea {
   min-width: 0;
 }
 .avatar-studio-current b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .avatar-studio-current small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .avatar-studio-generate {
   display: flex;
@@ -7414,7 +7537,7 @@ textarea {
 .avatar-studio-generate small {
   max-width: 300px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
   line-height: 1.55;
 }
 .avatar-studio-gallery-head {
@@ -7430,11 +7553,11 @@ textarea {
   gap: 2px;
 }
 .avatar-studio-gallery-head b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .avatar-studio-gallery-head small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .avatar-studio-count {
   flex: 0 0 auto;
@@ -7442,7 +7565,7 @@ textarea {
   border-radius: 999px;
   background: var(--green-soft);
   color: #416e58;
-  font-size: 9px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 .avatar-studio-empty {
@@ -7469,12 +7592,12 @@ textarea {
   color: var(--coral-dark);
 }
 .avatar-studio-empty b {
-  font-size: 12px;
+  font-size: 14px;
 }
 .avatar-studio-empty p {
   max-width: 330px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.65;
 }
 .avatar-studio-grid {
@@ -7535,7 +7658,7 @@ textarea {
   min-height: 18px;
 }
 .avatar-option-meta small {
-  font-size: 9px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 .avatar-option-meta em {
@@ -7543,7 +7666,7 @@ textarea {
   border-radius: 5px;
   background: var(--green-soft);
   color: #416e58;
-  font-size: 8px;
+  font-size: 12px;
   font-style: normal;
   font-weight: 600;
 }
@@ -7583,7 +7706,7 @@ textarea {
   border-radius: 11px;
   background: #f5f4ee;
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 12.5px;
 }
 .avatar-studio-preview-note em {
   display: inline-flex;

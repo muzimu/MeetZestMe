@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { LocateFixed, Map as MapIcon, Navigation, Route } from 'lucide-react'
+import { LocateFixed, Map as MapIcon, Navigation } from 'lucide-react'
 import { session } from './api.js'
 import { Avatar, ModeIcon, avatarSrc, transportLabel } from './ui.jsx'
 
@@ -19,61 +19,131 @@ function parsePath(value) {
 }
 
 const markerAnchor = 14
+const destinationAnchor = 18
+const markerGap = 4
+const edgeRevealMargin = 32
 
-function rectsOverlap(first, second) {
-  return (
-    first.left < second.right &&
-    first.right > second.left &&
-    first.top < second.bottom &&
-    first.bottom > second.top
-  )
+function overlapArea(first, second) {
+  const width = Math.min(first.right, second.right) - Math.max(first.left, second.left)
+  const height = Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top)
+  return width > 0 && height > 0 ? width * height : 0
 }
 
-function layoutPersonMarkers(AMap, mapInstance, entries, container) {
+function isBetterRank(rank, current) {
+  if (rank[0] !== current[0]) return rank[0] < current[0]
+  if (rank[1] !== current[1]) return rank[1] < current[1]
+  if (Math.abs(rank[2] - current[2]) > 0.5) return rank[2] < current[2]
+  return rank[3] < current[3] - 0.5
+}
+
+function markerSizeClass(zoom) {
+  if (zoom < 9.5) return 'tiny'
+  if (zoom < 11.5) return 'mini'
+  if (zoom < 13.5) return 'compact'
+  return ''
+}
+
+function layoutPersonMarkers(AMap, mapInstance, entries, destination, container) {
   if (!entries.length) return
+  const zoom = typeof mapInstance.getZoom === 'function' ? mapInstance.getZoom() : 14
+  const sizeClass = markerSizeClass(zoom)
+  for (const entry of entries) {
+    entry.content.classList.remove('compact', 'mini', 'tiny')
+    if (sizeClass) entry.content.classList.add(sizeClass)
+  }
+  if (destination) {
+    destination.content.classList.remove('compact', 'mini', 'tiny')
+    if (sizeClass) destination.content.classList.add(sizeClass)
+  }
   const placed = []
+  const pointOf = (position) => {
+    const point = mapInstance.lngLatToContainer(position)
+    if (!point) return null
+    return {
+      x: typeof point.getX === 'function' ? point.getX() : point.x,
+      y: typeof point.getY === 'function' ? point.getY() : point.y,
+    }
+  }
+  if (destination) {
+    const point = pointOf(destination.position)
+    if (point) {
+      const width = destination.content.offsetWidth || 150
+      const height = destination.content.offsetHeight || 42
+      const anchor = Math.max(10, Math.round(height / 2))
+      destination.marker.setOffset(new AMap.Pixel(-anchor, -anchor))
+      placed.push({
+        left: point.x - anchor - markerGap,
+        top: point.y - anchor - markerGap,
+        right: point.x - anchor + width + markerGap,
+        bottom: point.y - anchor + height + markerGap,
+      })
+    }
+  }
   const mapWidth = container?.clientWidth || 0
   const mapHeight = container?.clientHeight || 0
   for (const entry of entries) {
-    const point = mapInstance.lngLatToContainer(entry.position)
+    const point = pointOf(entry.position)
     if (!point) continue
-    const anchorX = typeof point.getX === 'function' ? point.getX() : point.x
-    const anchorY = typeof point.getY === 'function' ? point.getY() : point.y
     const width = entry.content.offsetWidth || 56
     const height = entry.content.offsetHeight || 28
-    const stepY = height + 4
-    const stepX = width + 4
-    const candidates = [{ deltaX: 0, deltaY: 0 }]
-    for (let ring = 1; ring <= entries.length; ring += 1) {
-      candidates.push({ deltaX: 0, deltaY: ring * stepY })
-      candidates.push({ deltaX: 0, deltaY: -ring * stepY })
+    const anchor = Math.max(8, Math.round(height / 2))
+    const overflowX = mapWidth ? Math.max(0, -point.x, point.x - mapWidth) : 0
+    const overflowY = mapHeight ? Math.max(0, -point.y, point.y - mapHeight) : 0
+    const offscreen = Math.hypot(overflowX, overflowY) > edgeRevealMargin
+    entry.content.classList.toggle('offscreen', offscreen)
+    if (offscreen) {
+      entry.marker.setOffset(new AMap.Pixel(-anchor, -anchor))
+      continue
     }
-    for (let ring = 1; ring <= 2; ring += 1) {
-      candidates.push({ deltaX: ring * stepX, deltaY: 0 })
-      candidates.push({ deltaX: -ring * stepX, deltaY: 0 })
-    }
-    const buildRect = (candidate) => ({
-      left: anchorX - markerAnchor + candidate.deltaX,
-      top: anchorY - markerAnchor + candidate.deltaY,
-      right: anchorX - markerAnchor + candidate.deltaX + width,
-      bottom: anchorY - markerAnchor + candidate.deltaY + height,
+    const stepX = width + markerGap
+    const stepY = height + markerGap
+    const originX = point.x - anchor
+    const originY = point.y - anchor
+    const buildRect = (deltaX, deltaY) => ({
+      left: originX + deltaX,
+      top: originY + deltaY,
+      right: originX + deltaX + width,
+      bottom: originY + deltaY + height,
     })
     const fitsInside = (rect) =>
       !mapWidth ||
       !mapHeight ||
-      (rect.left >= 4 && rect.top >= 4 && rect.right <= mapWidth - 4 && rect.bottom <= mapHeight - 4)
-    const isFree = (rect) => !placed.some((other) => rectsOverlap(rect, other))
-    const chosen =
-      candidates.find((candidate) => {
-        const rect = buildRect(candidate)
-        return fitsInside(rect) && isFree(rect)
-      }) ||
-      candidates.find((candidate) => isFree(buildRect(candidate))) ||
-      candidates[candidates.length - 1]
-    placed.push(buildRect(chosen))
-    entry.marker.setOffset(
-      new AMap.Pixel(-markerAnchor + chosen.deltaX, -markerAnchor + chosen.deltaY),
-    )
+      (rect.left >= markerGap &&
+        rect.top >= markerGap &&
+        rect.right <= mapWidth - markerGap &&
+        rect.bottom <= mapHeight - markerGap)
+    const candidates = []
+    for (let dy = -entries.length; dy <= entries.length; dy += 1) {
+      for (let dx = -3; dx <= 3; dx += 1) {
+        candidates.push({ deltaX: dx * stepX, deltaY: dy * stepY })
+      }
+    }
+    for (const other of placed) {
+      candidates.push({ deltaX: other.left - markerGap - (originX + width), deltaY: 0 })
+      candidates.push({ deltaX: other.right + markerGap - originX, deltaY: 0 })
+      candidates.push({ deltaX: 0, deltaY: other.top - markerGap - (originY + height) })
+      candidates.push({ deltaX: 0, deltaY: other.bottom + markerGap - originY })
+    }
+    if (mapWidth && mapHeight) {
+      candidates.push({ deltaX: mapWidth - markerGap - (originX + width), deltaY: 0 })
+      candidates.push({ deltaX: markerGap - originX, deltaY: 0 })
+      candidates.push({ deltaX: 0, deltaY: mapHeight - markerGap - (originY + height) })
+      candidates.push({ deltaX: 0, deltaY: markerGap - originY })
+    }
+    let best = null
+    for (const candidate of candidates) {
+      const rect = buildRect(candidate.deltaX, candidate.deltaY)
+      let overlap = 0
+      for (const other of placed) overlap += overlapArea(rect, other)
+      const distance = Math.hypot(candidate.deltaX, candidate.deltaY)
+      const rank = [overlap > 0.5 ? 1 : 0, fitsInside(rect) ? 0 : 1, overlap, distance]
+      if (!best || isBetterRank(rank, best.rank)) {
+        best = { ...candidate, rect, rank }
+      }
+    }
+    if (!best) continue
+    placed.push(best.rect)
+    entry.marker.setOffset(new AMap.Pixel(-anchor + best.deltaX, -anchor + best.deltaY))
   }
 }
 
@@ -279,6 +349,7 @@ export default function MapView({ event, candidate, selectedGuest }) {
     mapInstance.clearMap()
     const overlays = []
     const people = []
+    let destinationOverlay = null
     for (const [index, guest] of (event.Guests || []).entries()) {
       const position = parseLocation(guest.Place?.Location)
       if (!position) continue
@@ -321,9 +392,14 @@ export default function MapView({ event, candidate, selectedGuest }) {
         dest.querySelector('small').textContent = candidate.Missing
           ? '部分路线缺失'
           : `平均 ${candidate.Mean.toFixed(1)} 分钟`
-        overlays.push(
-          new AMap.Marker({ position: destination, content: dest, offset: new AMap.Pixel(-18, -18), zIndex: 120 }),
-        )
+        const destMarker = new AMap.Marker({
+          position: destination,
+          content: dest,
+          offset: new AMap.Pixel(-destinationAnchor, -destinationAnchor),
+          zIndex: 120,
+        })
+        overlays.push(destMarker)
+        destinationOverlay = { marker: destMarker, content: dest, position: destination }
       }
     }
     mapInstance.add(overlays)
@@ -335,13 +411,22 @@ export default function MapView({ event, candidate, selectedGuest }) {
       else mapInstance.setZoom(11)
     }
     if (!people.length) return
-    const layoutMarkers = () => layoutPersonMarkers(AMap, mapInstance, people, container.current)
+    const layoutMarkers = () =>
+      layoutPersonMarkers(AMap, mapInstance, people, destinationOverlay, container.current)
+    let frame = 0
+    const scheduleLayout = () => {
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        layoutMarkers()
+      })
+    }
     layoutMarkers()
-    mapInstance.on('zoomend', layoutMarkers)
-    mapInstance.on('resize', layoutMarkers)
+    const layoutEvents = ['mapmove', 'moveend', 'zoomend', 'resize']
+    for (const name of layoutEvents) mapInstance.on(name, scheduleLayout)
     return () => {
-      mapInstance.off('zoomend', layoutMarkers)
-      mapInstance.off('resize', layoutMarkers)
+      if (frame) window.cancelAnimationFrame(frame)
+      for (const name of layoutEvents) mapInstance.off(name, scheduleLayout)
     }
   }, [ready, event.Guests, event.Result, candidate?.Place?.ID, selectedGuest])
   const modes = useMemo(
@@ -376,14 +461,6 @@ export default function MapView({ event, candidate, selectedGuest }) {
         {ready && hasMapLocations && (
           <div className="amap-overlay-credit">
             <MapIcon size={13} /> 高德地图 · 路线由高德导航 API 计算
-          </div>
-        )}
-        {ready && event.Result?.Options && (
-          <div className="map-route-note">
-            <Route size={15} />
-            <span>
-              {event.Result.Options.traffic ? '交通中点' : '地理中点'} · {event.Guests.length} 位参与者
-            </span>
           </div>
         )}
       </div>

@@ -232,8 +232,9 @@ function inferOptions(question, previous = {}, hasResult = false) {
     ['KTV', /ktv|唱歌|k歌|麦霸/i],
     ['羽毛球', /羽毛球|打球/],
     ['汤泉', /汤泉|泡汤|洗浴/],
-    ['牛New寿喜烧', /牛\s*new|寿喜烧/i],
+    ['自助餐', /自助餐|自助/],
     ['江西菜', /江西菜|赣菜/],
+    ['电影院', /电影院|电影|观影|影院/],
     ['咖啡馆', /咖啡/],
   ])
     if (pattern.test(text)) {

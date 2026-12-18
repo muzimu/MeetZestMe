@@ -77,10 +77,9 @@ function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, link
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="邀请新成员" eyebrow="INVITE A MEMBER" size="medium">
+    <Modal open={open} onClose={onClose} title="邀请新成员" size="medium">
       <div className="invite-member-modal">
         <div className="invite-direct-head">
-          <span className="eyebrow">SEARCH BY USERNAME</span>
           <h3>模糊搜索用户</h3>
           <p>输入用户名中的任意关键字，选择要邀请的用户加入「{org?.name}」。</p>
         </div>
@@ -278,7 +277,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
     <div className="page-wrap org-page">
       <header className="page-title-row">
         <div>
-          <span className="eyebrow">CIRCLES & CREW</span>
           <h1>组织与伙伴</h1>
           <p>和熟悉的人，在同一个圈子里商量下一场见面。</p>
         </div>
@@ -347,7 +345,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                 <div className="pending-icon">
                   <Clock3 size={30} />
                 </div>
-                <span className="eyebrow">WAITING FOR APPROVAL</span>
                 <h2>{org.name}</h2>
                 <p>你的加入申请已送到组织管理员那里。通过后，就能看到组织成员并参加活动。</p>
                 <Button
@@ -363,7 +360,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                 <div className="pending-icon invite">
                   <UserPlus size={30} />
                 </div>
-                <span className="eyebrow">INVITATION FOR YOU</span>
                 <h2>{org.name}</h2>
                 <p>组织管理员邀请你加入「{org.name}」。你的隐私设置要求手动确认，接受后才会成为正式成员并查看组织内容。</p>
                 <div className="invite-decision-actions">
@@ -379,7 +375,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
               <section className="org-detail">
                 <div className="org-cover">
                   <div>
-                    <span className="eyebrow">OUR LITTLE CIRCLE</span>
                     <h2>{org.name}</h2>
                     <div className="org-cover-meta">
                       <AvatarStack users={active} max={5} />
@@ -397,7 +392,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                     <div className="pending-box">
                       <div className="pending-head">
                         <div>
-                          <span className="eyebrow">JOIN REQUESTS</span>
                           <h3>
                             加入申请 <i>{pending.length}</i>
                           </h3>
@@ -433,7 +427,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                     <div className="pending-box outgoing-invites">
                       <div className="pending-head">
                         <div>
-                          <span className="eyebrow">OUTGOING INVITES</span>
                           <h3>
                             已发出邀请 <i>{invited.length}</i>
                           </h3>
@@ -465,7 +458,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                   )}
                   <div className="members-head">
                     <div>
-                      <span className="eyebrow">MEMBERS</span>
                       <h3>组织成员</h3>
                     </div>
                     <span className="privacy-note">
@@ -547,7 +539,6 @@ export default function Organizations({ state, refresh, notify, initialId }) {
         <section className="public-places-panel">
           <div className="section-heading">
             <div>
-              <span className="eyebrow">OPEN STARTING POINTS</span>
               <h2>公开出发地</h2>
             </div>
             <span className="section-note">{publicPlaces.length} 位用户选择公开默认位置</span>
@@ -584,7 +575,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
           linkBusy={busy}
         />
       )}
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="创建你的组织" eyebrow="NEW CIRCLE">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="创建你的组织">
         <form className="form-stack" onSubmit={create}>
           <div className="modal-illustration">
             <span>
@@ -611,7 +602,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
           </div>
         </form>
       </Modal>
-      <Modal open={joinOpen} onClose={() => setJoinOpen(false)} title="加入一个组织" eyebrow="FIND YOUR CIRCLE">
+      <Modal open={joinOpen} onClose={() => setJoinOpen(false)} title="加入一个组织">
         <form className="form-stack" onSubmit={apply}>
           <div className="modal-illustration">
             <span>
@@ -647,7 +638,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
         onConfirm={() => action('remove', removeTarget)}
         onClose={() => !busy && setRemoveTarget(null)}
       />
-      <Modal open={!!invite} onClose={() => setInvite(null)} title="邀请链接已生成" eyebrow="ONE LINK, ONE MORE FRIEND">
+      <Modal open={!!invite} onClose={() => setInvite(null)} title="邀请链接已生成">
         <div className="invite-modal">
           <div className="invite-art">
             <Link2 size={26} />

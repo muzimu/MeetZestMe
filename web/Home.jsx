@@ -6,11 +6,11 @@ import {
   Building2,
   CalendarDays,
   ChevronRight,
+  Clapperboard,
   Clock3,
   Coffee,
   Compass,
   Dumbbell,
-  Flame,
   MapPin,
   MicVocal,
   Plus,
@@ -19,6 +19,7 @@ import {
   Soup,
   TrainFront,
   Users,
+  Utensils,
   UtensilsCrossed,
   Waves,
 } from 'lucide-react'
@@ -29,8 +30,9 @@ const presets = [
   { keyword: 'KTV', title: 'KTV', subtitle: '麦霸集合', className: 'preset-coral', icon: MicVocal },
   { keyword: '羽毛球', title: '羽毛球', subtitle: '挥拍出汗', className: 'preset-green', icon: Dumbbell },
   { keyword: '汤泉', title: '汤泉', subtitle: '放空一下', className: 'preset-blue', icon: Waves },
-  { keyword: '牛New寿喜烧', title: '牛New寿喜烧', subtitle: '大口吃肉', className: 'preset-yellow', icon: Flame },
+  { keyword: '自助餐', title: '自助餐', subtitle: '大快朵颐', className: 'preset-yellow', icon: Utensils },
   { keyword: '江西菜', title: '江西菜', subtitle: '无辣不欢', className: 'preset-red', icon: UtensilsCrossed },
+  { keyword: '电影院', title: '电影院', subtitle: '看场好片', className: 'preset-purple', icon: Clapperboard },
 ]
 
 function HeroMap() {
@@ -137,7 +139,6 @@ function QuotaCard({ user, ai }) {
     <section className="side-card quota-card">
       <div className="side-card-head">
         <div>
-          <span className="eyebrow">DAILY QUOTA</span>
           <h3>今日 AI 灵感</h3>
         </div>
         <Sparkles size={18} />
@@ -270,10 +271,8 @@ export default function Home({ state, navigate, onCreate }) {
           <section className="preset-section">
             <div className="section-heading">
               <div>
-                <span className="eyebrow">PICK A VIBE</span>
                 <h2>今天想做点什么？</h2>
               </div>
-              <span className="section-note">选一个灵感，邀请朋友碰个面</span>
             </div>
             <div className="preset-row">
               {presets.map((item, index) => (
@@ -299,7 +298,6 @@ export default function Home({ state, navigate, onCreate }) {
           <section className="recent-section">
             <div className="section-heading">
               <div>
-                <span className="eyebrow">RECENT GATHERINGS</span>
                 <h2>最近要碰的面</h2>
               </div>
               <button className="text-link" onClick={() => navigate('events')}>
@@ -347,7 +345,6 @@ export default function Home({ state, navigate, onCreate }) {
           <section className="side-card next-card">
             <div className="side-card-head">
               <div>
-                <span className="eyebrow">UP NEXT</span>
                 <h3>下一场见面</h3>
               </div>
               <CalendarDays size={18} />
@@ -381,7 +378,6 @@ export default function Home({ state, navigate, onCreate }) {
           <section className="side-card circle-card">
             <div className="side-card-head">
               <div>
-                <span className="eyebrow">MY CIRCLES</span>
                 <h3>我的圈子</h3>
               </div>
               <Building2 size={18} />

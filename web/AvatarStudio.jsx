@@ -128,7 +128,7 @@ export default function AvatarStudio({ open, onClose, me, refresh, notify }) {
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="头像工坊" eyebrow="AVATAR STUDIO" size="large">
+    <Modal open={open} onClose={onClose} title="头像工坊" size="large">
       <div className="avatar-studio">
         <p className="avatar-studio-lead">
           沿用系统预设的 {AVATAR_STYLE_NAME} 画风，根据昵称「{me.name}」生成 SVG 头像方案。方案先保存在本机浏览器里预览，只有点击「使用此头像」并确认后才会更新到账号。
@@ -144,7 +144,6 @@ export default function AvatarStudio({ open, onClose, me, refresh, notify }) {
           <div className="avatar-studio-current">
             <Avatar name={me.name} id={me.id} avatar={currentAvatar} className="avatar-studio-current-avatar" />
             <div>
-              <span className="eyebrow">CURRENT</span>
               <b>当前头像</b>
               <small>{currentAvatar ? '你正在使用的自定义 SVG 头像' : '当前为系统预设头像'}</small>
             </div>

@@ -96,7 +96,6 @@ function EditPlaces({ user, onClose, refresh, notify }) {
       open
       onClose={onClose}
       title={`编辑 ${user.name} 的资料`}
-      eyebrow="PLATFORM ADMIN · USER PROFILE"
       size="large"
     >
       <div className="admin-edit-note">
@@ -186,7 +185,7 @@ function QuotaEditor({ user, aiModels, onClose, refresh, notify }) {
     }
   }
   return (
-    <Modal open onClose={onClose} title={`${user.name} 的 AI 额度`} eyebrow="DAILY USAGE LIMITS">
+    <Modal open onClose={onClose} title={`${user.name} 的 AI 额度`}>
       <div className="quota-editor">
         <Field label="每日总额度" hint="所有平台模型共享">
           <div className="number-input">
@@ -397,12 +396,11 @@ export default function Admin({ state, refresh, notify }) {
     setTab('usage')
     if (!usageLoaded && !usageLoading) loadUsage()
   }
-  const presetNames = ['KTV', '羽毛球', '汤泉', '牛New寿喜烧', '江西菜']
+  const presetNames = ['KTV', '羽毛球', '汤泉', '自助餐', '江西菜', '电影院']
   return (
     <div className="page-wrap admin-page">
       <header className="page-title-row">
         <div>
-          <span className="eyebrow">PLATFORM ADMINISTRATION</span>
           <h1>平台管理</h1>
           <p>管理成员、模型接入、每日额度与使用记录。仅默认管理员 muzimu 可以访问这里。</p>
         </div>
@@ -428,7 +426,6 @@ export default function Admin({ state, refresh, notify }) {
         <section className="admin-card">
           <div className="admin-card-head">
             <div>
-              <span className="eyebrow">ALL ACCOUNTS</span>
               <h2>组织与用户</h2>
               <p>查看所有用户信息、默认位置、今日用量，并调整每位用户的额度。</p>
             </div>
@@ -564,7 +561,6 @@ export default function Admin({ state, refresh, notify }) {
         <section className="admin-card">
           <div className="admin-card-head">
             <div>
-              <span className="eyebrow">PLATFORM AI AUDIT</span>
               <h2>AI 使用记录</h2>
               <p>
                 记录每次成功使用平台 AI 的时间、用户、模型，以及扣减后的当日剩余额度。按北京时间展示，最新记录在前；个人
@@ -658,7 +654,6 @@ export default function Admin({ state, refresh, notify }) {
           <section className="admin-card">
             <div className="admin-card-head">
               <div>
-                <span className="eyebrow">MODEL GATEWAY</span>
                 <h2>平台 AI 接入</h2>
                 <p>可以直接连接 Magpie 等兼容 OpenAI 的服务。服务器密钥只保存在服务端配置/数据库，不会在页面回显。</p>
               </div>
@@ -786,7 +781,6 @@ export default function Admin({ state, refresh, notify }) {
           <section className="admin-card">
             <div className="admin-card-head">
               <div>
-                <span className="eyebrow">CURATED PROMPTS</span>
                 <h2>聚会灵感提示词</h2>
                 <p>普通用户在活动页点选这些灵感。可以为不同品类写出更具体的偏好，鼓励 AI 结合高德真实路线进行推荐。</p>
               </div>
@@ -799,7 +793,7 @@ export default function Admin({ state, refresh, notify }) {
                 <label className="prompt-edit-card" key={name}>
                   <div>
                     <span className="prompt-number">{String(index + 1).padStart(2, '0')}</span>
-                    <span className="prompt-emoji">{['🎤', '🏸', '♨️', '🥩', '🌶️'][index]}</span>
+                    <span className="prompt-emoji">{['🎤', '🏸', '♨️', '🍱', '🌶️', '🎬'][index]}</span>
                     <b>{name}</b>
                     <small>{settings.Prompts?.[name]?.length || 0} / 600 字</small>
                   </div>
@@ -865,7 +859,6 @@ export default function Admin({ state, refresh, notify }) {
         open={newUserOpen}
         onClose={() => setNewUserOpen(false)}
         title="新建一个无邮箱账号"
-        eyebrow="ADMIN CREATED USER"
       >
         <form className="form-stack" onSubmit={createUser}>
           <div className="admin-edit-note">
