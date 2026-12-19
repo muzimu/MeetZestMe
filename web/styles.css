@@ -5393,7 +5393,7 @@ textarea {
 }
 .route-list {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
 }
 .route-row {
@@ -5440,11 +5440,18 @@ textarea {
   color: var(--muted);
   font-size: 11.5px;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  align-items: flex-start;
+  gap: 3px;
+  line-height: 1.45;
+}
+.route-person small svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.route-person small span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .route-time {
   display: flex;
@@ -6534,7 +6541,7 @@ textarea {
     max-height: 290px;
   }
   .route-list {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .admin-ai-layout,
   .admin-prompts-layout {

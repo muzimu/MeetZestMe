@@ -400,7 +400,7 @@ function RouteRow({ guest, route, index, active, onSelect }) {
         <b>{guest.Name}</b>
         <small>
           <ModeIcon mode={route?.Mode || guest.Place.Mode} size={12} />
-          {route?.Summary || transportName(route?.Mode || guest.Place.Mode)}
+          <span>{route?.Summary || transportName(route?.Mode || guest.Place.Mode)}</span>
         </small>
       </span>
       {route?.Error ? (
