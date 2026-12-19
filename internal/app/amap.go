@@ -360,6 +360,17 @@ type Route struct {
 	Seconds              int
 	Meters               int
 	Summary, Path, Error string
+	legs                 []routeLeg
+	stops                []transitStop
+}
+
+type routeLeg struct {
+	path, road, instruction string
+}
+
+type transitStop struct {
+	ID, Name, Location string
+	Rail               bool
 }
 
 func line(p gjson.Result) string {
@@ -434,6 +445,13 @@ func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure s
 		for _, step := range steps.Array() {
 			if s := line(step); s != "" {
 				paths = append(paths, s)
+				if mode == "driving" {
+					r.legs = append(r.legs, routeLeg{
+						path:        s,
+						road:        step.Get("road_name").String(),
+						instruction: step.Get("instruction").String(),
+					})
+				}
 			}
 		}
 	}
@@ -450,6 +468,23 @@ func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure s
 			if s := line(bus); s != "" {
 				paths = append(paths, s)
 			}
+			rail := railTransitLine(bus.Get("type").String(), bus.Get("name").String())
+			addStop := func(stop gjson.Result) {
+				location := stop.Get("location").String()
+				if _, _, ok := coordinates(location); ok {
+					r.stops = append(r.stops, transitStop{
+						ID:       stop.Get("id").String(),
+						Name:     stop.Get("name").String(),
+						Location: location,
+						Rail:     rail,
+					})
+				}
+			}
+			addStop(bus.Get("departure_stop"))
+			for _, stop := range bus.Get("via_stops").Array() {
+				addStop(stop)
+			}
+			addStop(bus.Get("arrival_stop"))
 		}
 	}
 	r.Summary = strings.Join(names, " → ")

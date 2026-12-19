@@ -17,19 +17,25 @@ import (
 )
 
 type Options struct {
-	Keyword   string  `json:"keyword"`
-	Count     int     `json:"count,omitempty"`
-	Sort      string  `json:"sort,omitempty"`
-	MinRating float64 `json:"minRating,omitempty"`
-	Traffic   bool    `json:"traffic,omitempty"`
-	Departure string  `json:"departure,omitempty"`
-	Reuse     bool    `json:"reuse,omitempty"`
+	Keyword            string  `json:"keyword"`
+	Count              int     `json:"count,omitempty"`
+	Sort               string  `json:"sort,omitempty"`
+	MinRating          float64 `json:"minRating,omitempty"`
+	MinRatingExclusive bool    `json:"minRatingExclusive,omitempty"`
+	MinCost            float64 `json:"minCost,omitempty"`
+	MinCostExclusive   bool    `json:"minCostExclusive,omitempty"`
+	MaxCost            float64 `json:"maxCost,omitempty"`
+	MaxCostExclusive   bool    `json:"maxCostExclusive,omitempty"`
+	Traffic            bool    `json:"traffic,omitempty"`
+	Departure          string  `json:"departure,omitempty"`
+	Reuse              bool    `json:"reuse,omitempty"`
 }
 type Candidate struct {
-	Place                 Place
-	Routes                []Route
-	Missing               int
-	Mean, Variance, Score float64
+	Place       Place
+	Routes      []Route
+	Missing     int
+	Mean, Worst float64
+	Variance    float64
 }
 type Result struct {
 	Options    Options
@@ -39,13 +45,17 @@ type Result struct {
 }
 
 const (
-	maxSearchRadius = 50000
-	maxEventPlans   = 12
+	maxSearchRadius    = 50000
+	maxEventPlans      = 12
+	minAnchorSpacing   = 1500.0
+	maxExtraAnchors    = 6
+	maxTransitStations = 6
+	anchorSearchRadius = 3000
 )
 
 func (c *Candidate) measure() {
 	// Population variance over all participants, in minutes squared. Never prefer missing routes.
-	var sum, squared float64
+	var sum, squared, worst float64
 	c.Missing = 0
 	for _, r := range c.Routes {
 		if r.Error != "" {
@@ -55,14 +65,15 @@ func (c *Candidate) measure() {
 		minutes := float64(r.Seconds) / 60
 		sum += minutes
 		squared += minutes * minutes
+		worst = max(worst, minutes)
 	}
 	if c.Missing != 0 || len(c.Routes) == 0 {
 		return
 	}
 	count := float64(len(c.Routes))
 	c.Mean = sum / count
+	c.Worst = worst
 	c.Variance = max(0, squared/count-c.Mean*c.Mean)
-	c.Score = c.Mean + math.Sqrt(c.Variance) - 2*c.Place.Rating
 }
 
 func orderCandidates(candidates []Candidate, strategy string) {
@@ -89,10 +100,25 @@ func orderCandidates(candidates []Candidate, strategy string) {
 		case "rating":
 			result = cmp.Compare(b.Place.Rating, a.Place.Rating)
 		default:
-			result = cmp.Compare(a.Score, b.Score)
+			result = cmp.Compare(a.Worst, b.Worst)
+			if result == 0 {
+				result = cmp.Compare(a.Mean, b.Mean)
+			}
+			if result == 0 {
+				result = cmp.Compare(b.Place.Rating, a.Place.Rating)
+			}
+			if result == 0 {
+				result = cmp.Compare(a.Variance, b.Variance)
+			}
 		}
 		if result == 0 {
 			result = cmp.Compare(a.Mean, b.Mean)
+		}
+		if result == 0 {
+			result = cmp.Compare(b.Place.Rating, a.Place.Rating)
+		}
+		if result == 0 {
+			result = cmp.Compare(a.Place.Name, b.Place.Name)
 		}
 		return result
 	})
@@ -126,7 +152,29 @@ func relatedKeywords(venues []Place, original string) []string {
 	return out
 }
 
-func mergeVenues(current, incoming []Place, minRating float64, limit int) ([]Place, int) {
+func placeAllowed(p Place, opts Options) bool {
+	if opts.MinRating > 0 && (p.Rating <= 0 || !meetsMinimum(p.Rating, opts.MinRating, opts.MinRatingExclusive)) {
+		return false
+	}
+	if opts.MinCost <= 0 && opts.MaxCost <= 0 {
+		return true
+	}
+	if p.Cost <= 0 {
+		return false
+	}
+	return (opts.MinCost <= 0 || meetsMinimum(p.Cost, opts.MinCost, opts.MinCostExclusive)) &&
+		(opts.MaxCost <= 0 || meetsMaximum(p.Cost, opts.MaxCost, opts.MaxCostExclusive))
+}
+
+func meetsMinimum(value, limit float64, exclusive bool) bool {
+	return value > limit || !exclusive && value == limit
+}
+
+func meetsMaximum(value, limit float64, exclusive bool) bool {
+	return value < limit || !exclusive && value == limit
+}
+
+func mergeVenues(current, incoming []Place, opts Options, limit int) ([]Place, int) {
 	out := slices.Clone(current)
 	seen := make(map[string]bool, len(out)+len(incoming))
 	for _, venue := range out {
@@ -138,7 +186,7 @@ func mergeVenues(current, incoming []Place, minRating float64, limit int) ([]Pla
 			break
 		}
 		key := placeKey(venue)
-		if seen[key] || venue.Rating < minRating {
+		if seen[key] || !placeAllowed(venue, opts) {
 			continue
 		}
 		seen[key] = true
@@ -148,6 +196,52 @@ func mergeVenues(current, incoming []Place, minRating float64, limit int) ([]Pla
 	return out, added
 }
 
+func candidatePoolLimit(count int) int {
+	extra := min(5, max(2, (count+1)/2))
+	return min(25, count+extra)
+}
+
+func regionalPool(regions [][]Place, opts Options) []Place {
+	queues := slices.Clone(regions)
+	seen := make(map[string]bool)
+	limit := candidatePoolLimit(opts.Count)
+	pool := make([]Place, 0, limit)
+	for len(pool) < limit {
+		var round []Place
+		for index, queue := range queues {
+			for len(queue) > 0 {
+				venue := queue[0]
+				queue = queue[1:]
+				key := placeKey(venue)
+				if seen[key] || !placeAllowed(venue, opts) {
+					continue
+				}
+				seen[key] = true
+				round = append(round, venue)
+				break
+			}
+			queues[index] = queue
+		}
+		if len(round) == 0 {
+			break
+		}
+		if len(pool) == 0 {
+			limit = max(limit, len(round))
+		}
+		if remaining := limit - len(pool); len(round) > remaining {
+			slices.SortFunc(round, func(left, right Place) int {
+				if result := cmp.Compare(right.Rating, left.Rating); result != 0 {
+					return result
+				}
+				return cmp.Compare(placeKey(left), placeKey(right))
+			})
+			round = round[:remaining]
+		}
+		pool = append(pool, round...)
+	}
+	return pool
+}
+
 func validateOptions(opts *Options, e Event) error {
 	if opts.Count == 0 {
 		opts.Count = 5
@@ -155,8 +249,14 @@ func validateOptions(opts *Options, e Event) error {
 	if opts.Sort == "" {
 		opts.Sort = "balanced"
 	}
-	if opts.Count < 1 || opts.Count > 20 || opts.MinRating < 0 || opts.MinRating > 5 || !slices.Contains([]string{"balanced", "mean", "variance", "rating"}, opts.Sort) {
-		return bad("请检查候选数、评分或排序方式")
+	if opts.Count < 1 || opts.Count > 20 || opts.MinRating < 0 || opts.MinRating > 5 ||
+		opts.MinRatingExclusive && opts.MinRating <= 0 || opts.MinRatingExclusive && opts.MinRating >= 5 ||
+		opts.MinCost < 0 || opts.MaxCost < 0 || opts.MinCost > 100000 || opts.MaxCost > 100000 ||
+		opts.MinCostExclusive && opts.MinCost <= 0 || opts.MaxCostExclusive && opts.MaxCost <= 0 ||
+		opts.MaxCost > 0 && opts.MinCost > opts.MaxCost ||
+		opts.MinCost > 0 && opts.MinCost == opts.MaxCost && (opts.MinCostExclusive || opts.MaxCostExclusive) ||
+		!slices.Contains([]string{"balanced", "mean", "variance", "rating"}, opts.Sort) {
+		return bad("请检查候选数、评分、人均预算或排序方式")
 	}
 	if opts.Departure != "" {
 		if _, err := time.Parse("15:04", opts.Departure); err != nil {
@@ -174,7 +274,410 @@ func validateOptions(opts *Options, e Event) error {
 	return nil
 }
 
-func (m *mapClient) midpoint(ctx context.Context, e Event, opts Options) (string, int, error) {
+type routeCorridor struct {
+	mode, path string
+	stops      []transitStop
+}
+
+func modeConstraint(mode string) int {
+	switch mode {
+	case "walking":
+		return 0
+	case "transit":
+		return 1
+	case "bicycling":
+		return 2
+	case "auto":
+		return 3
+	default:
+		return 4
+	}
+}
+
+func addAnchor(points []string, point string) []string {
+	x, y, ok := coordinates(point)
+	if !ok {
+		return points
+	}
+	for _, existing := range points {
+		ex, ey, _ := coordinates(existing)
+		if distance(x, y, ex, ey) < minAnchorSpacing {
+			return points
+		}
+	}
+	return append(points, fmt.Sprintf("%.6f,%.6f", x, y))
+}
+
+func samplePath(path string, fractions ...float64) []string {
+	type pathPoint struct {
+		x, y, distance float64
+	}
+	var points []pathPoint
+	for _, raw := range strings.Split(path, ";") {
+		x, y, ok := coordinates(strings.TrimSpace(raw))
+		if !ok {
+			continue
+		}
+		point := pathPoint{x: x, y: y}
+		if len(points) > 0 {
+			last := points[len(points)-1]
+			point.distance = last.distance + distance(last.x, last.y, x, y)
+		}
+		points = append(points, point)
+	}
+	if len(points) < 2 || points[len(points)-1].distance <= 0 {
+		return nil
+	}
+	total := points[len(points)-1].distance
+	var out []string
+	for _, fraction := range fractions {
+		target := min(1, max(0, fraction)) * total
+		index := 1
+		for index < len(points)-1 && points[index].distance < target {
+			index++
+		}
+		start, end := points[index-1], points[index]
+		span := end.distance - start.distance
+		ratio := 0.0
+		if span > 0 {
+			ratio = (target - start.distance) / span
+		}
+		x := start.x + (end.x-start.x)*ratio
+		y := start.y + (end.y-start.y)*ratio
+		out = append(out, fmt.Sprintf("%.6f,%.6f", x, y))
+	}
+	return out
+}
+
+func appendCorridorSamples(chosen []string, corridors []routeCorridor, fractions []float64) []string {
+	for _, fraction := range fractions {
+		for _, corridor := range corridors {
+			if len(chosen)-1 >= maxExtraAnchors {
+				return chosen
+			}
+			for _, point := range samplePath(corridor.path, fraction) {
+				chosen = addAnchor(chosen, point)
+			}
+		}
+	}
+	return chosen
+}
+
+func middlePoint(path string) string {
+	if path == "" {
+		return ""
+	}
+	if points := samplePath(path, 0.5); len(points) == 1 {
+		return points[0]
+	}
+	return halfPath(path)
+}
+
+func locationDistance(left, right string) float64 {
+	ax, ay, ok := coordinates(left)
+	if !ok {
+		return -1
+	}
+	bx, by, ok := coordinates(right)
+	if !ok {
+		return -1
+	}
+	return distance(ax, ay, bx, by)
+}
+
+func railTransitLine(lineType, name string) bool {
+	text := strings.TrimSpace(lineType)
+	if text == "" {
+		text = name
+	}
+	for _, word := range []string{"地铁", "轨道", "轻轨", "磁浮"} {
+		if strings.Contains(text, word) {
+			return true
+		}
+	}
+	return false
+}
+
+func rankedTransitStops(stops []transitStop, reference string) []transitStop {
+	type scoredStop struct {
+		stop  transitStop
+		score float64
+	}
+	seen := map[string]bool{}
+	var ranked []scoredStop
+	for _, stop := range stops {
+		key := stop.Name + "@" + stop.Location
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		meters := locationDistance(stop.Location, reference)
+		if meters < 0 {
+			continue
+		}
+		score := meters
+		if stop.Rail {
+			score *= 0.6
+		}
+		ranked = append(ranked, scoredStop{stop: stop, score: score})
+	}
+	slices.SortStableFunc(ranked, func(a, b scoredStop) int {
+		if result := cmp.Compare(a.score, b.score); result != 0 {
+			return result
+		}
+		if a.stop.Rail != b.stop.Rail {
+			if a.stop.Rail {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.stop.Name, b.stop.Name)
+	})
+	out := make([]transitStop, len(ranked))
+	for i, item := range ranked {
+		out[i] = item.stop
+	}
+	return out
+}
+
+func appendTransitStopAnchors(chosen []string, corridors []routeCorridor, reference string) []string {
+	for _, corridor := range corridors {
+		if corridor.mode != "transit" || len(corridor.stops) == 0 {
+			continue
+		}
+		if len(chosen)-1 >= maxExtraAnchors {
+			break
+		}
+		if stops := rankedTransitStops(corridor.stops, reference); len(stops) > 0 {
+			chosen = addAnchor(chosen, stops[0].Location)
+		}
+	}
+	return chosen
+}
+
+type transitStationChoice struct {
+	stop               transitStop
+	secondsA, secondsB int
+	score              float64
+}
+
+func transitCandidates(directions [][]transitStop) []transitStop {
+	var candidates []transitStop
+	for len(candidates) < maxTransitStations {
+		before := len(candidates)
+		for index, stops := range directions {
+			for len(stops) > 0 && len(candidates) < maxTransitStations {
+				stop := stops[0]
+				stops = stops[1:]
+				if slices.ContainsFunc(candidates, func(other transitStop) bool {
+					if stop.Location == other.Location || stop.ID != "" && stop.ID == other.ID {
+						return true
+					}
+					return stop.Name != "" && stop.Name == other.Name && stop.Rail == other.Rail && locationDistance(stop.Location, other.Location) < 100
+				}) {
+					continue
+				}
+				candidates = append(candidates, stop)
+				break
+			}
+			directions[index] = stops
+		}
+		if len(candidates) == before {
+			break
+		}
+	}
+	return candidates
+}
+
+func (m *mapClient) balancedTransitStops(ctx context.Context, first, second Place, candidates []transitStop, departure string) []string {
+	city := first.City
+	if city == "" {
+		city = second.City
+	}
+	var choices []transitStationChoice
+	for _, stop := range candidates {
+		if ctx.Err() != nil {
+			break
+		}
+		to := Place{ID: stop.ID, Name: stop.Name, Location: stop.Location, City: city}
+		fromA := m.route(ctx, first, to, "transit", departure)
+		fromB := m.route(ctx, second, to, "transit", departure)
+		if fromA.Error != "" || fromB.Error != "" {
+			continue
+		}
+		mean := float64(fromA.Seconds+fromB.Seconds) / 2
+		score := mean + math.Abs(float64(fromA.Seconds-fromB.Seconds))
+		choices = append(choices, transitStationChoice{
+			stop: stop, secondsA: fromA.Seconds, secondsB: fromB.Seconds, score: score,
+		})
+	}
+	if len(choices) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(choices, func(left, right transitStationChoice) int {
+		if result := cmp.Compare(left.score, right.score); result != 0 {
+			return result
+		}
+		if result := cmp.Compare(max(left.secondsA, left.secondsB), max(right.secondsA, right.secondsB)); result != 0 {
+			return result
+		}
+		if left.stop.Rail != right.stop.Rail {
+			if left.stop.Rail {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(left.stop.Name, right.stop.Name)
+	})
+	out := []string{choices[0].stop.Location}
+	if len(choices) > 1 {
+		out = append(out, choices[1].stop.Location)
+	}
+	return out
+}
+
+func (m *mapClient) transitAreas(ctx context.Context, first, second Place, center, departure string) (string, []string) {
+	var directions [][]transitStop
+	var corridors []routeCorridor
+	var middles []string
+	for _, pair := range [][2]Place{{first, second}, {second, first}} {
+		route := m.route(ctx, pair[0], pair[1], "transit", departure)
+		if route.Error != "" {
+			continue
+		}
+		reference := middlePoint(route.Path)
+		if reference == "" {
+			reference = center
+		} else {
+			middles = append(middles, reference)
+			corridors = append(corridors, routeCorridor{mode: "transit", path: route.Path})
+		}
+		directions = append(directions, rankedTransitStops(route.stops, reference))
+	}
+	stations := m.balancedTransitStops(ctx, first, second, transitCandidates(directions), departure)
+	var chosen []string
+	for _, point := range append(stations, middles...) {
+		chosen = addAnchor(chosen, point)
+	}
+	if len(chosen) == 0 {
+		return "", nil
+	}
+	chosen = appendCorridorSamples(chosen, corridors, []float64{0.25, 0.75})
+	return chosen[0], extraAnchors(chosen)
+}
+
+func pathLength(path string) float64 {
+	var total, lastX, lastY float64
+	have := false
+	for _, raw := range strings.Split(path, ";") {
+		x, y, ok := coordinates(strings.TrimSpace(raw))
+		if !ok {
+			continue
+		}
+		if have {
+			total += distance(lastX, lastY, x, y)
+		}
+		lastX, lastY, have = x, y, true
+	}
+	return total
+}
+
+func isHighwayRoad(road, instruction string) bool {
+	if strings.Contains(road, "辅路") {
+		return false
+	}
+	text := road + " " + instruction
+	for _, word := range []string{"高速", "高架", "快速路", "立交", "匝道", "隧道", "大桥", "收费站"} {
+		if strings.Contains(text, word) {
+			return true
+		}
+	}
+	return false
+}
+
+func legIsHighway(legs []routeLeg, index int) bool {
+	leg := legs[index]
+	if isHighwayRoad(leg.road, leg.instruction) {
+		return true
+	}
+	if strings.TrimSpace(leg.road) != "" || strings.Contains(leg.instruction, "路") {
+		return false
+	}
+	for _, offset := range []int{-1, 1} {
+		neighbor := index + offset
+		if neighbor >= 0 && neighbor < len(legs) && isHighwayRoad(legs[neighbor].road, legs[neighbor].instruction) {
+			return true
+		}
+	}
+	return false
+}
+
+func drivingAnchor(route Route, middle string) (string, bool) {
+	if len(route.legs) == 0 || middle == "" {
+		return middle, false
+	}
+	lengths := make([]float64, len(route.legs))
+	total := 0.0
+	for i, leg := range route.legs {
+		lengths[i] = pathLength(leg.path)
+		total += lengths[i]
+	}
+	if total <= 0 {
+		return middle, false
+	}
+	target := total / 2
+	cumulative := 0.0
+	halfIndex := -1
+	for i, length := range lengths {
+		if length <= 0 {
+			continue
+		}
+		if target <= cumulative+length {
+			halfIndex = i
+			break
+		}
+		cumulative += length
+	}
+	if halfIndex < 0 || !legIsHighway(route.legs, halfIndex) {
+		return middle, false
+	}
+	bestIndex, bestGap, bestStart := -1, 0.0, 0.0
+	start := 0.0
+	for i, leg := range route.legs {
+		length := lengths[i]
+		if length > 0 && strings.TrimSpace(leg.road) != "" && !legIsHighway(route.legs, i) {
+			end := start + length
+			gap := 0.0
+			switch {
+			case target < start:
+				gap = start - target
+			case target > end:
+				gap = target - end
+			}
+			if bestIndex < 0 || gap < bestGap {
+				bestIndex, bestGap, bestStart = i, gap, start
+			}
+		}
+		start += length
+	}
+	if bestIndex < 0 {
+		return middle, false
+	}
+	local := min(1, max(0, (target-bestStart)/lengths[bestIndex]))
+	if points := samplePath(route.legs[bestIndex].path, local); len(points) == 1 {
+		return points[0], true
+	}
+	return middle, false
+}
+
+func extraAnchors(chosen []string) []string {
+	if len(chosen) <= 1 {
+		return nil
+	}
+	return slices.Clone(chosen[1:])
+}
+
+func (m *mapClient) searchAreas(ctx context.Context, e Event, opts Options) (string, int, []string, error) {
 	var lng, lat float64
 	for _, g := range e.Guests {
 		x, y, _ := coordinates(g.Place.Location)
@@ -192,22 +695,61 @@ func (m *mapClient) midpoint(ctx context.Context, e Event, opts Options) (string
 	}
 	meters := int(min(25000, max(2500, radius*.75)))
 	if !opts.Traffic || count == 1 {
-		return center, meters, nil
+		return center, meters, nil, nil
 	}
 	a, b := e.Guests[0].Place, e.Guests[1].Place
-	if count == 2 && a.Mode == b.Mode && (a.Mode == "transit" || a.Mode == "driving") {
-		path := m.route(ctx, a, b, a.Mode, opts.Departure).Path
-		if middle := halfPath(path); middle != "" {
-			return middle, meters, nil
+	if count == 2 {
+		if a.Mode == "transit" && b.Mode == "transit" {
+			if primary, anchors := m.transitAreas(ctx, a, b, center, opts.Departure); primary != "" {
+				return primary, meters, anchors, nil
+			}
+		} else if a.Mode == b.Mode {
+			route := m.route(ctx, a, b, a.Mode, opts.Departure)
+			if middle := middlePoint(route.Path); middle != "" {
+				corridor := routeCorridor{mode: a.Mode, path: route.Path, stops: route.stops}
+				primary := middle
+				if a.Mode == "driving" {
+					if anchor, adjusted := drivingAnchor(route, middle); anchor != "" && adjusted {
+						chosen := addAnchor(nil, anchor)
+						chosen = addAnchor(chosen, middle)
+						chosen = appendCorridorSamples(chosen, []routeCorridor{corridor}, []float64{0.25, 0.75})
+						return anchor, meters, extraAnchors(chosen), nil
+					}
+				}
+				chosen := addAnchor(nil, primary)
+				chosen = appendCorridorSamples(chosen, []routeCorridor{corridor}, []float64{0.25, 0.75})
+				return primary, meters, extraAnchors(chosen), nil
+			}
+		} else {
+			var corridors []routeCorridor
+			for i, guest := range e.Guests {
+				other := e.Guests[1-i].Place
+				if route := m.route(ctx, guest.Place, other, guest.Place.Mode, opts.Departure); route.Path != "" {
+					corridors = append(corridors, routeCorridor{mode: guest.Place.Mode, path: route.Path, stops: route.stops})
+				}
+			}
+			if len(corridors) > 0 {
+				slices.SortStableFunc(corridors, func(left, right routeCorridor) int {
+					return cmp.Compare(modeConstraint(left.mode), modeConstraint(right.mode))
+				})
+				chosen := addAnchor(nil, center)
+				chosen = appendCorridorSamples(chosen, corridors, []float64{0.5, 0.25, 0.75})
+				chosen = appendTransitStopAnchors(chosen, corridors, center)
+				return center, meters, extraAnchors(chosen), nil
+			}
 		}
 	}
-	// For mixed modes or groups, shift the center toward members with longer trips.
+
 	var weightedX, weightedY, total float64
+	var corridors []routeCorridor
 	for _, g := range e.Guests {
 		to := Place{Location: center, City: a.City}
 		route := m.route(ctx, g.Place, to, g.Place.Mode, opts.Departure)
 		if route.Error != "" {
-			return "", 0, bad("无法计算交通中点，请改用地理中点")
+			continue
+		}
+		if route.Path != "" {
+			corridors = append(corridors, routeCorridor{mode: g.Place.Mode, path: route.Path, stops: route.stops})
 		}
 		x, y, _ := coordinates(g.Place.Location)
 		weight := float64(max(60, route.Seconds))
@@ -215,10 +757,26 @@ func (m *mapClient) midpoint(ctx context.Context, e Event, opts Options) (string
 		weightedY += weight * y
 		total += weight
 	}
-	return fmt.Sprintf("%.6f,%.6f", weightedX/total, weightedY/total), meters, nil
+	primary := center
+	if total > 0 {
+		primary = fmt.Sprintf("%.6f,%.6f", weightedX/total, weightedY/total)
+	}
+	slices.SortStableFunc(corridors, func(left, right routeCorridor) int {
+		return cmp.Compare(modeConstraint(left.mode), modeConstraint(right.mode))
+	})
+	chosen := addAnchor(nil, primary)
+	chosen = addAnchor(chosen, center)
+	chosen = appendCorridorSamples(chosen, corridors, []float64{0.65, 0.8, 0.5})
+	chosen = appendTransitStopAnchors(chosen, corridors, center)
+	return primary, meters, extraAnchors(chosen), nil
 }
 
-func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius int, minRating float64, count int) ([]Place, bool, error) {
+func (m *mapClient) midpoint(ctx context.Context, e Event, opts Options) (string, int, error) {
+	center, radius, _, err := m.searchAreas(ctx, e, opts)
+	return center, radius, err
+}
+
+func (m *mapClient) nearbyFiltered(ctx context.Context, keyword, center string, radius int, opts Options, count int) ([]Place, bool, error) {
 	var picked []Place
 	seen := map[string]bool{}
 	found := false
@@ -240,7 +798,7 @@ func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius i
 			}
 			seen[key] = true
 			found = true
-			if p.Rating < minRating {
+			if !placeAllowed(p, opts) {
 				continue
 			}
 			picked = append(picked, p)
@@ -253,6 +811,10 @@ func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius i
 		}
 		radius = min(maxSearchRadius, radius*4)
 	}
+}
+
+func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius int, minRating float64, count int) ([]Place, bool, error) {
+	return m.nearbyFiltered(ctx, keyword, center, radius, Options{MinRating: minRating}, count)
 }
 
 func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result, error) {
@@ -331,6 +893,10 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 	if opts.Reuse && e.Result != nil && len(e.Result.Candidates) > 0 &&
 		len(e.Result.Candidates) >= opts.Count &&
 		opts.Count == e.Result.Options.Count && opts.MinRating == e.Result.Options.MinRating &&
+		opts.MinRatingExclusive == e.Result.Options.MinRatingExclusive &&
+		opts.MinCost == e.Result.Options.MinCost && opts.MaxCost == e.Result.Options.MaxCost &&
+		opts.MinCostExclusive == e.Result.Options.MinCostExclusive &&
+		opts.MaxCostExclusive == e.Result.Options.MaxCostExclusive &&
 		opts.Departure == e.Result.Options.Departure && opts.Traffic == e.Result.Options.Traffic &&
 		opts.Keyword == e.Result.Options.Keyword {
 		result.Center = e.Result.Center
@@ -373,41 +939,66 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 	}
 	if opts.Reuse && e.Result != nil &&
 		opts.Keyword == e.Result.Options.Keyword && opts.MinRating == e.Result.Options.MinRating &&
+		opts.MinRatingExclusive == e.Result.Options.MinRatingExclusive &&
+		opts.MinCost == e.Result.Options.MinCost && opts.MaxCost == e.Result.Options.MaxCost &&
+		opts.MinCostExclusive == e.Result.Options.MinCostExclusive &&
+		opts.MaxCostExclusive == e.Result.Options.MaxCostExclusive &&
 		opts.Traffic == e.Result.Options.Traffic && len(e.Result.Venues) >= opts.Count {
 		result.Center = e.Result.Center
 		result.Venues = slices.Clone(e.Result.Venues[:opts.Count])
 	} else {
-		center, radius, err := a.maps.midpoint(ctx, e, opts)
+		center, radius, anchors, err := a.maps.searchAreas(ctx, e, opts)
 		if err != nil {
 			return nil, err
 		}
 		result.Center = center
-		venues, found, err := a.maps.nearby(ctx, opts.Keyword, center, radius, opts.MinRating, opts.Count)
+		venues, found, err := a.maps.nearbyFiltered(ctx, opts.Keyword, center, radius, opts, opts.Count)
 		if err != nil {
 			return nil, err
 		}
 		result.Venues = venues
-		if len(result.Venues) == 0 {
-			if !found {
-				return nil, bad(fmt.Sprintf("50 公里内没有找到「%s」，试试其他关键词", opts.Keyword))
-			}
-			return nil, bad("50 公里内没有符合条件的地点，试试其他关键词或降低评分要求")
-		}
-		log.Printf("plan event=%d keyword=%q requested=%d primary=%d", e.ID, opts.Keyword, opts.Count, len(result.Venues))
-		if len(result.Venues) < opts.Count {
+		log.Printf("plan event=%d keyword=%q requested=%d primary=%d anchors=%d", e.ID, opts.Keyword, opts.Count, len(result.Venues), len(anchors))
+		areaKeyword := opts.Keyword
+		if len(result.Venues) > 0 && len(result.Venues) < opts.Count {
 			for _, keyword := range relatedKeywords(result.Venues, opts.Keyword) {
 				if len(result.Venues) >= opts.Count {
 					break
 				}
-				related, _, err := a.maps.nearby(ctx, keyword, center, radius, opts.MinRating, min(25, opts.Count+len(result.Venues)))
+				related, _, err := a.maps.nearbyFiltered(ctx, keyword, center, radius, opts, min(25, opts.Count+len(result.Venues)))
 				if err != nil {
 					log.Printf("plan expansion event=%d keyword=%q failed: %v", e.ID, keyword, err)
 					continue
 				}
+				areaKeyword = keyword
 				var added int
-				result.Venues, added = mergeVenues(result.Venues, related, opts.MinRating, opts.Count)
+				result.Venues, added = mergeVenues(result.Venues, related, opts, opts.Count)
 				log.Printf("plan expansion event=%d keyword=%q via=%q added=%d total=%d", e.ID, opts.Keyword, keyword, added, len(result.Venues))
 			}
+		}
+		if opts.Traffic && len(anchors) > 0 {
+			regions := [][]Place{result.Venues}
+			for _, anchor := range anchors {
+				venues, err := a.maps.places(ctx, areaKeyword, anchor, anchorSearchRadius)
+				if err != nil {
+					log.Printf("plan anchor search event=%d keyword=%q failed: %v", e.ID, areaKeyword, err)
+					continue
+				}
+				if len(venues) > 0 {
+					found = true
+					regions = append(regions, venues)
+				}
+			}
+			result.Venues = regionalPool(regions, opts)
+			log.Printf("plan regional search event=%d regions=%d pool=%d", e.ID, len(regions), len(result.Venues))
+		}
+		if len(result.Venues) == 0 {
+			if !found {
+				return nil, bad(fmt.Sprintf("50 公里内没有找到「%s」，试试其他关键词", opts.Keyword))
+			}
+			if opts.MinCost > 0 || opts.MaxCost > 0 {
+				return nil, bad("50 公里内没有符合预算和评分条件的地点，试试调整人均预算或评分要求")
+			}
+			return nil, bad("50 公里内没有符合条件的地点，试试其他关键词或降低评分要求")
 		}
 	}
 	if len(result.Venues) == 0 {
@@ -442,6 +1033,13 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		result.Candidates[i].measure()
 	}
 	orderCandidates(result.Candidates, result.Options.Sort)
+	if len(result.Candidates) > opts.Count {
+		result.Candidates = result.Candidates[:opts.Count]
+	}
+	result.Venues = make([]Place, len(result.Candidates))
+	for i := range result.Candidates {
+		result.Venues[i] = result.Candidates[i].Place
+	}
 	return save()
 }
 

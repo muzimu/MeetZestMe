@@ -1,0 +1,473 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func intentPointer[T any](value T) *T {
+	return &value
+}
+
+func intentTestEvent(result *Result) Event {
+	return Event{
+		ID: 1, Title: "测试活动", Starts: "2026-12-19 19:00",
+		Guests: []Guest{{ID: 1, Name: "小明", Place: Place{
+			ID: "home", Name: "出发地", Location: "116.400000,40.000000", City: "110101",
+		}}},
+		Result: result,
+	}
+}
+
+func TestDecodeIntentStrictSchema(t *testing.T) {
+	content := `{
+		"keyword":"美食",
+		"sort":"mean",
+		"reuse":true,
+		"traffic":false,
+		"departure":"18:20",
+		"constraints":{
+			"minRating":{"value":4.5},
+			"minCost":{"value":60,"exclusive":true},
+			"maxCost":{"clear":true}
+		},
+		"inferred":{"minRating":4.0}
+	}`
+	patch, err := decodeIntent([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patch.Keyword == nil || *patch.Keyword != "美食" || patch.Sort == nil || *patch.Sort != "mean" {
+		t.Fatalf("unexpected keyword/sort: %+v", patch)
+	}
+	if patch.Reuse == nil || !*patch.Reuse || patch.Traffic == nil || *patch.Traffic {
+		t.Fatalf("unexpected boolean fields: %+v", patch)
+	}
+	if patch.Departure == nil || *patch.Departure != "18:20" {
+		t.Fatalf("unexpected departure: %+v", patch.Departure)
+	}
+	if patch.Constraints.MinRating == nil || patch.Constraints.MinRating.Value != 4.5 || patch.Constraints.MinRating.Exclusive {
+		t.Fatalf("unexpected rating constraint: %+v", patch.Constraints.MinRating)
+	}
+	if patch.Constraints.MinCost == nil || patch.Constraints.MinCost.Value != 60 || !patch.Constraints.MinCost.Exclusive {
+		t.Fatalf("unexpected min cost: %+v", patch.Constraints.MinCost)
+	}
+	if patch.Constraints.MaxCost == nil || !patch.Constraints.MaxCost.Clear {
+		t.Fatalf("unexpected max cost: %+v", patch.Constraints.MaxCost)
+	}
+	if patch.Inferred.MinRating == nil || *patch.Inferred.MinRating != 4.0 {
+		t.Fatalf("unexpected inferred filters: %+v", patch.Inferred)
+	}
+
+	invalid := []string{
+		``,
+		"```json\n{}\n```",
+		`{} trailing`,
+		`[]`,
+		`null`,
+		`{"unknown":true}`,
+		`{"minCost":60}`,
+		`{"keyword":"A","keyword":"B"}`,
+		`{"constraints":{"minRating":{"value":5.1}}}`,
+		`{"constraints":{"minRating":{"value":0}}}`,
+		`{"constraints":{"minRating":{"value":4.5,"clear":true}}}`,
+		`{"constraints":{"minRating":{"clear":false}}}`,
+		`{"constraints":{"maxCost":{"value":120,"exclusive":"yes"}}}`,
+		`{"constraints":{"maxCost":null}}`,
+		`{"constraints":{"unknown":{"value":1}}}`,
+		`{"inferred":{"minRating":0}}`,
+		`{"sort":"fastest"}`,
+		`{"departure":"25:00"}`,
+		`{"reuse":"true"}`,
+	}
+	for _, raw := range invalid {
+		if _, err := decodeIntent([]byte(raw)); err == nil {
+			t.Fatalf("decodeIntent(%q) succeeded, want error", raw)
+		}
+	}
+}
+
+func TestResolveIntentAppliesStructuredPriority(t *testing.T) {
+	t.Run("explicit overrides manual and existing", func(t *testing.T) {
+		existing := &Result{Options: Options{
+			Keyword: "美食", Count: 5, Sort: "balanced", MinRating: 4.2,
+			MinCost: 40, MaxCost: 150, Traffic: true,
+		}}
+		in := chatInput{
+			Question: "人均60-120、评分4.5以上",
+			Options: Options{
+				Keyword: "美食", Count: 5, Sort: "balanced", MinRating: 4.8,
+				MinCost: 80, MaxCost: 120, Traffic: true,
+			},
+			Manual: &manualOptions{MinRating: true, MinCost: true, MaxCost: true},
+		}
+		patch := intentPatch{
+			Reuse: intentPointer(true),
+			Constraints: constraintPatch{
+				MinRating: &numberPatch{Value: 4.5},
+				MinCost:   &numberPatch{Value: 60},
+				MaxCost:   &numberPatch{Value: 120},
+			},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.MinRating != 4.5 || opts.MinCost != 60 || opts.MaxCost != 120 {
+			t.Fatalf("filters = %+v, want 4.5 and 60-120", opts)
+		}
+		if opts.Reuse {
+			t.Fatal("changed filters must not reuse old candidates")
+		}
+	})
+
+	t.Run("manual survives omitted model values and inferred cannot override", func(t *testing.T) {
+		existing := &Result{Options: Options{
+			Keyword: "美食", Count: 5, Sort: "balanced", MinRating: 4.2,
+			MinCost: 70, MaxCost: 150, Traffic: true,
+		}}
+		in := chatInput{
+			Question: "找个地方坐坐",
+			Options: Options{
+				Keyword: "美食", Count: 5, Sort: "balanced", MinRating: 4.2,
+				MinCost: 80, MaxCost: 120, Traffic: true,
+			},
+			Manual: &manualOptions{MinCost: true, MaxCost: true},
+		}
+		patch := intentPatch{Inferred: inferredFilters{
+			MinRating: intentPointer(4.0),
+			MinCost:   intentPointer(50.0),
+			MaxCost:   intentPointer(100.0),
+		}}
+		opts, err := resolveIntent(intentTestEvent(existing), in, patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.MinCost != 80 || opts.MaxCost != 120 || opts.MinRating != 4.2 {
+			t.Fatalf("filters = %+v, want manual 80-120 and existing rating 4.2", opts)
+		}
+	})
+
+	t.Run("inferred applies only when unfiltered", func(t *testing.T) {
+		existing := &Result{Options: Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true}}
+		in := chatInput{
+			Question: "评分高一点",
+			Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true},
+			Manual:   &manualOptions{},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, intentPatch{
+			Inferred: inferredFilters{MinRating: intentPointer(4.0)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.MinRating != 4.0 || opts.MinRatingExclusive {
+			t.Fatalf("rating = %+v, want inferred inclusive 4.0", opts)
+		}
+	})
+
+	t.Run("manual zero blocks inference", func(t *testing.T) {
+		existing := &Result{Options: Options{
+			Keyword: "美食", Count: 5, Sort: "balanced", MinCost: 70, Traffic: true,
+		}}
+		in := chatInput{
+			Question: "随便吃点",
+			Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true},
+			Manual:   &manualOptions{MinCost: true},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, intentPatch{
+			Inferred: inferredFilters{MinCost: intentPointer(50.0)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.MinCost != 0 {
+			t.Fatalf("minCost = %.0f, want manual clear to stay zero", opts.MinCost)
+		}
+	})
+
+	t.Run("explicit clear overrides manual and inferred", func(t *testing.T) {
+		existing := &Result{Options: Options{
+			Keyword: "美食", Count: 5, Sort: "balanced", MinRating: 4.6,
+			MinCost: 40, MaxCost: 150, Traffic: true,
+		}}
+		in := chatInput{
+			Question: "预算不限，评分4.5以上",
+			Options: Options{
+				Keyword: "美食", Count: 5, Sort: "balanced", MinRating: 4.8,
+				MinCost: 60, MaxCost: 100, Traffic: true,
+			},
+			Manual: &manualOptions{MinRating: true, MinCost: true, MaxCost: true},
+		}
+		patch := intentPatch{
+			Constraints: constraintPatch{
+				MinCost:   &numberPatch{Clear: true},
+				MaxCost:   &numberPatch{Clear: true},
+				MinRating: &numberPatch{Value: 4.5},
+			},
+			Inferred: inferredFilters{MinRating: intentPointer(4.0), MinCost: intentPointer(30.0)},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, patch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.MinCost != 0 || opts.MaxCost != 0 || opts.MinRating != 4.5 {
+			t.Fatalf("options = %+v, want only rating >= 4.5", opts)
+		}
+	})
+
+	t.Run("omitted lower bound keeps existing upper bound", func(t *testing.T) {
+		existing := &Result{Options: Options{
+			Keyword: "美食", Count: 5, Sort: "balanced", MaxCost: 150, Traffic: true,
+		}}
+		in := chatInput{
+			Question: "人均不低于60",
+			Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", MaxCost: 150, Traffic: true},
+			Manual:   &manualOptions{},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, intentPatch{
+			Constraints: constraintPatch{MinCost: &numberPatch{Value: 60}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.MinCost != 60 || opts.MaxCost != 150 {
+			t.Fatalf("budget = %.0f-%.0f, want 60-150", opts.MinCost, opts.MaxCost)
+		}
+	})
+
+	t.Run("strict upper bound is exclusive", func(t *testing.T) {
+		existing := &Result{Options: Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true}}
+		in := chatInput{
+			Question: "人均低于120",
+			Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true},
+			Manual:   &manualOptions{},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, intentPatch{
+			Constraints: constraintPatch{MaxCost: &numberPatch{Value: 120, Exclusive: true}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.MaxCost != 120 || !opts.MaxCostExclusive {
+			t.Fatalf("max cost = %+v, want strict <120", opts)
+		}
+		if placeAllowed(Place{Cost: 120}, opts) || !placeAllowed(Place{Cost: 119.5}, opts) {
+			t.Fatal("strict budget boundary was not enforced")
+		}
+	})
+
+	t.Run("reuse stays enabled for sort-only follow-up", func(t *testing.T) {
+		existing := &Result{Options: Options{
+			Keyword: "美食", Count: 5, Sort: "balanced", MinCost: 60, MaxCost: 120, Traffic: true,
+		}}
+		in := chatInput{
+			Question: "改按平均最快排序",
+			Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", MinCost: 60, MaxCost: 120, Traffic: true},
+			Manual:   &manualOptions{},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, intentPatch{
+			Reuse: intentPointer(true), Sort: intentPointer("mean"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !opts.Reuse || opts.Sort != "mean" || opts.MinCost != 60 || opts.MaxCost != 120 {
+			t.Fatalf("options = %+v, want sort-only reuse", opts)
+		}
+	})
+
+	t.Run("reuse cannot bypass manual filter change", func(t *testing.T) {
+		existing := &Result{Options: Options{
+			Keyword: "美食", Count: 5, Sort: "balanced", MinCost: 60, MaxCost: 120, Traffic: true,
+		}}
+		in := chatInput{
+			Question: "刚才这些呢",
+			Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", MinCost: 60, MaxCost: 80, Traffic: true},
+			Manual:   &manualOptions{MaxCost: true},
+		}
+		opts, err := resolveIntent(intentTestEvent(existing), in, intentPatch{Reuse: intentPointer(true)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.Reuse || opts.MaxCost != 80 {
+			t.Fatalf("options = %+v, want new maxCost and reuse disabled", opts)
+		}
+	})
+}
+
+func TestInterpretUsesJSONModeAndFallsBack(t *testing.T) {
+	var requests []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		requests = append(requests, payload)
+		if _, ok := payload["response_format"]; ok {
+			http.Error(w, `{"error":"response_format unsupported"}`, http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message": map[string]any{"content": `{
+					"keyword":"美食",
+					"reuse":true,
+					"constraints":{
+						"minRating":{"value":4.5},
+						"minCost":{"value":60},
+						"maxCost":{"value":120}
+					}
+				}`},
+			}},
+		})
+	}))
+	defer server.Close()
+
+	existing := &Result{Options: Options{
+		Keyword: "KTV", Count: 5, Sort: "balanced", MinCost: 80, MaxCost: 150, MinRating: 4.0, Traffic: true,
+	}}
+	in := chatInput{
+		Question: "人均60-120、评分4.5以上的好吃的",
+		Options:  Options{Keyword: "KTV", Count: 5, Sort: "balanced", MinCost: 80, MaxCost: 150, MinRating: 4.0, Traffic: true},
+		Manual:   &manualOptions{},
+	}
+	opts, err := (settings{URL: server.URL, Key: "test-key", Model: "deepseek-flash"}).
+		interpret(context.Background(), intentTestEvent(existing), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Keyword != "美食" || opts.MinRating != 4.5 || opts.MinCost != 60 || opts.MaxCost != 120 {
+		t.Fatalf("options = %+v", opts)
+	}
+	if opts.Reuse {
+		t.Fatal("reuse should be disabled after explicit filter changes")
+	}
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want JSON-mode request and one compatibility retry", len(requests))
+	}
+	if format, ok := requests[0]["response_format"].(map[string]any); !ok || format["type"] != "json_object" {
+		t.Fatalf("first request response_format = %#v", requests[0]["response_format"])
+	}
+	if _, exists := requests[1]["response_format"]; exists {
+		t.Fatal("fallback request must omit response_format")
+	}
+	msgs, ok := requests[0]["messages"].([]any)
+	if !ok || len(msgs) != 2 {
+		t.Fatalf("messages = %#v", requests[0]["messages"])
+	}
+	userContent, _ := msgs[1].(map[string]any)["content"].(string)
+	var userData map[string]any
+	if err := json.Unmarshal([]byte(userContent), &userData); err != nil {
+		t.Fatal(err)
+	}
+	filters, _ := userData["当前筛选"].(map[string]any)
+	if _, ok := filters["minRatingExclusive"]; !ok {
+		t.Fatalf("current filters missing exclusive fields: %#v", filters)
+	}
+}
+
+func TestInterpretRejectsInvalidOrIncompleteModelOutput(t *testing.T) {
+	tests := []struct {
+		name         string
+		status       int
+		finishReason string
+		content      string
+		wantRequests int
+	}{
+		{"empty content", 200, "stop", "", 1},
+		{"markdown fenced JSON", 200, "stop", "```json\n{\"keyword\":\"美食\"}\n```", 1},
+		{"truncated by tokens", 200, "length", `{"keyword":"美食"`, 1},
+		{"unknown field", 200, "stop", `{"keyword":"美食","minCost":60}`, 1},
+		{"out of range rating", 200, "stop", `{"constraints":{"minRating":{"value":5.2}}}`, 1},
+		{"invalid response envelope", 200, "stop", "", 1},
+		{"gateway failure does not retry", 500, "stop", `{"keyword":"美食"}`, 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if test.status != 200 {
+					http.Error(w, "upstream error", test.status)
+					return
+				}
+				if test.name == "invalid response envelope" {
+					_, _ = w.Write([]byte("{not json"))
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{{
+						"finish_reason": test.finishReason,
+						"message":       map[string]any{"content": test.content},
+					}},
+				})
+			}))
+			defer server.Close()
+			existing := &Result{Options: Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true}}
+			in := chatInput{
+				Question: "人均60-120",
+				Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true},
+				Manual:   &manualOptions{},
+			}
+			_, err := (settings{URL: server.URL, Key: "test-key", Model: "deepseek-flash"}).
+				interpret(context.Background(), intentTestEvent(existing), in)
+			if err == nil {
+				t.Fatal("expected interpretation error")
+			}
+			var issue problem
+			if !errors.As(err, &issue) || issue.status != 400 {
+				t.Fatalf("error = %#v, want user-facing 400 problem", err)
+			}
+			if requests != test.wantRequests {
+				t.Fatalf("requests = %d, want %d", requests, test.wantRequests)
+			}
+		})
+	}
+}
+
+func TestValidateOptionsExclusiveBounds(t *testing.T) {
+	e := intentTestEvent(nil)
+	invalid := []Options{
+		{Keyword: "美食", MinRating: 0, MinRatingExclusive: true},
+		{Keyword: "美食", MinRating: 5, MinRatingExclusive: true},
+		{Keyword: "美食", MinCost: 0, MinCostExclusive: true},
+		{Keyword: "美食", MaxCost: 0, MaxCostExclusive: true},
+		{Keyword: "美食", MinCost: 100, MaxCost: 100, MinCostExclusive: true},
+	}
+	for _, opts := range invalid {
+		if err := validateOptions(&opts, e); err == nil {
+			t.Fatalf("validateOptions(%+v) succeeded, want error", opts)
+		}
+	}
+	valid := Options{Keyword: "美食", MinRating: 4.5, MinRatingExclusive: true, MinCost: 60, MinCostExclusive: true, MaxCost: 120, MaxCostExclusive: true}
+	if err := validateOptions(&valid, e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolveIntentRequiresKeywordForFreshSearch(t *testing.T) {
+	in := chatInput{Question: "帮我看看", Options: Options{Count: 5, Sort: "balanced", Traffic: true}}
+	if _, err := resolveIntent(intentTestEvent(nil), in, intentPatch{}); err == nil || !strings.Contains(err.Error(), "想去的地点类型") {
+		t.Fatalf("error = %v, want missing-keyword error", err)
+	}
+}
+
+func TestChatInputDecodesManualFlags(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/api/event/1/chat", strings.NewReader(
+		`{"Question":"找好吃的","Options":{"keyword":"美食","minCost":80},"Manual":{"minCost":true}}`,
+	))
+	var input chatInput
+	if err := decode(request, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.Manual == nil || !input.Manual.MinCost || input.Manual.MaxCost {
+		t.Fatalf("manual flags = %+v, want only minCost", input.Manual)
+	}
+}

@@ -1,0 +1,499 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"strings"
+	"time"
+)
+
+const maxIntentMoney = 100000
+
+type numberPatch struct {
+	Clear     bool
+	Value     float64
+	Exclusive bool
+}
+
+type constraintPatch struct {
+	MinRating *numberPatch
+	MinCost   *numberPatch
+	MaxCost   *numberPatch
+}
+
+type inferredFilters struct {
+	MinRating *float64
+	MinCost   *float64
+	MaxCost   *float64
+}
+
+type intentPatch struct {
+	Reject      bool
+	Keyword     *string
+	Sort        *string
+	Reuse       *bool
+	Traffic     *bool
+	Departure   *string
+	Constraints constraintPatch
+	Inferred    inferredFilters
+}
+
+type manualOptions struct {
+	Keyword   bool `json:"keyword"`
+	Count     bool `json:"count"`
+	Sort      bool `json:"sort"`
+	MinRating bool `json:"minRating"`
+	MinCost   bool `json:"minCost"`
+	MaxCost   bool `json:"maxCost"`
+	Traffic   bool `json:"traffic"`
+	Departure bool `json:"departure"`
+}
+
+func decodeObjectFields(raw []byte, allowed func(string) bool) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil, errors.New("expected JSON object")
+	}
+	fields := map[string]json.RawMessage{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return nil, errors.New("expected object key")
+		}
+		if _, exists := fields[key]; exists {
+			return nil, fmt.Errorf("duplicate field %q", key)
+		}
+		if !allowed(key) {
+			return nil, fmt.Errorf("unknown field %q", key)
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[key] = value
+	}
+	token, err = decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '}' {
+		return nil, errors.New("expected end of JSON object")
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected trailing JSON")
+	}
+	return fields, nil
+}
+
+func rawIsNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func decodeJSONBool(raw json.RawMessage) (bool, error) {
+	if rawIsNull(raw) {
+		return false, errors.New("expected boolean")
+	}
+	var value bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false, errors.New("expected boolean")
+	}
+	return value, nil
+}
+
+func decodeJSONString(raw json.RawMessage) (string, error) {
+	if rawIsNull(raw) {
+		return "", errors.New("expected string")
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", errors.New("expected string")
+	}
+	return value, nil
+}
+
+func decodeJSONNumber(raw json.RawMessage) (float64, error) {
+	if rawIsNull(raw) {
+		return 0, errors.New("expected number")
+	}
+	var value float64
+	if err := json.Unmarshal(raw, &value); err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, errors.New("expected finite number")
+	}
+	return value, nil
+}
+
+func decodeNumberPatch(raw json.RawMessage, maximum float64) (numberPatch, error) {
+	fields, err := decodeObjectFields(raw, func(key string) bool {
+		return key == "value" || key == "clear" || key == "exclusive"
+	})
+	if err != nil {
+		return numberPatch{}, err
+	}
+	clearRaw, hasClear := fields["clear"]
+	valueRaw, hasValue := fields["value"]
+	exclusiveRaw, hasExclusive := fields["exclusive"]
+	if hasClear {
+		if hasValue || hasExclusive {
+			return numberPatch{}, errors.New("clear cannot be combined with value or exclusive")
+		}
+		clear, err := decodeJSONBool(clearRaw)
+		if err != nil || !clear {
+			return numberPatch{}, errors.New("clear must be true")
+		}
+		return numberPatch{Clear: true}, nil
+	}
+	if !hasValue {
+		return numberPatch{}, errors.New("missing constraint value")
+	}
+	value, err := decodeJSONNumber(valueRaw)
+	if err != nil || value <= 0 || value > maximum {
+		return numberPatch{}, errors.New("constraint value out of range")
+	}
+	patch := numberPatch{Value: value}
+	if hasExclusive {
+		patch.Exclusive, err = decodeJSONBool(exclusiveRaw)
+		if err != nil {
+			return numberPatch{}, err
+		}
+	}
+	return patch, nil
+}
+
+func decodeConstraints(raw json.RawMessage) (constraintPatch, error) {
+	fields, err := decodeObjectFields(raw, func(key string) bool {
+		return key == "minRating" || key == "minCost" || key == "maxCost"
+	})
+	if err != nil {
+		return constraintPatch{}, err
+	}
+	var patch constraintPatch
+	if value, ok := fields["minRating"]; ok {
+		item, err := decodeNumberPatch(value, 5)
+		if err != nil {
+			return constraintPatch{}, err
+		}
+		patch.MinRating = &item
+	}
+	if value, ok := fields["minCost"]; ok {
+		item, err := decodeNumberPatch(value, maxIntentMoney)
+		if err != nil {
+			return constraintPatch{}, err
+		}
+		patch.MinCost = &item
+	}
+	if value, ok := fields["maxCost"]; ok {
+		item, err := decodeNumberPatch(value, maxIntentMoney)
+		if err != nil {
+			return constraintPatch{}, err
+		}
+		patch.MaxCost = &item
+	}
+	return patch, nil
+}
+
+func decodeInferred(raw json.RawMessage) (inferredFilters, error) {
+	fields, err := decodeObjectFields(raw, func(key string) bool {
+		return key == "minRating" || key == "minCost" || key == "maxCost"
+	})
+	if err != nil {
+		return inferredFilters{}, err
+	}
+	var patch inferredFilters
+	decode := func(key string, maximum float64) (*float64, error) {
+		value, ok := fields[key]
+		if !ok {
+			return nil, nil
+		}
+		number, err := decodeJSONNumber(value)
+		if err != nil || number <= 0 || number > maximum {
+			return nil, errors.New("inferred value out of range")
+		}
+		return &number, nil
+	}
+	if patch.MinRating, err = decode("minRating", 5); err != nil {
+		return inferredFilters{}, err
+	}
+	if patch.MinCost, err = decode("minCost", maxIntentMoney); err != nil {
+		return inferredFilters{}, err
+	}
+	if patch.MaxCost, err = decode("maxCost", maxIntentMoney); err != nil {
+		return inferredFilters{}, err
+	}
+	return patch, nil
+}
+
+func decodeIntent(content []byte) (intentPatch, error) {
+	fields, err := decodeObjectFields(content, func(key string) bool {
+		switch key {
+		case "reject", "keyword", "sort", "reuse", "traffic", "departure", "constraints", "inferred":
+			return true
+		default:
+			return false
+		}
+	})
+	if err != nil {
+		return intentPatch{}, err
+	}
+	var patch intentPatch
+	if value, ok := fields["reject"]; ok {
+		if patch.Reject, err = decodeJSONBool(value); err != nil {
+			return intentPatch{}, err
+		}
+	}
+	if value, ok := fields["keyword"]; ok {
+		keyword, err := decodeJSONString(value)
+		if err != nil {
+			return intentPatch{}, err
+		}
+		keyword = strings.TrimSpace(keyword)
+		if len([]rune(keyword)) > 160 {
+			return intentPatch{}, errors.New("keyword is too long")
+		}
+		if keyword != "" {
+			patch.Keyword = &keyword
+		}
+	}
+	if value, ok := fields["sort"]; ok {
+		sort, err := decodeJSONString(value)
+		if err != nil {
+			return intentPatch{}, err
+		}
+		if sort != "mean" && sort != "variance" && sort != "balanced" && sort != "rating" {
+			return intentPatch{}, errors.New("invalid sort")
+		}
+		patch.Sort = &sort
+	}
+	if value, ok := fields["reuse"]; ok {
+		reuse, err := decodeJSONBool(value)
+		if err != nil {
+			return intentPatch{}, err
+		}
+		patch.Reuse = &reuse
+	}
+	if value, ok := fields["traffic"]; ok {
+		traffic, err := decodeJSONBool(value)
+		if err != nil {
+			return intentPatch{}, err
+		}
+		patch.Traffic = &traffic
+	}
+	if value, ok := fields["departure"]; ok {
+		departure, err := decodeJSONString(value)
+		if err != nil {
+			return intentPatch{}, err
+		}
+		departure = strings.TrimSpace(departure)
+		if departure != "" {
+			if len(departure) != 5 {
+				return intentPatch{}, errors.New("invalid departure")
+			}
+			if _, err := time.Parse("15:04", departure); err != nil {
+				return intentPatch{}, errors.New("invalid departure")
+			}
+		}
+		patch.Departure = &departure
+	}
+	if value, ok := fields["constraints"]; ok {
+		if patch.Constraints, err = decodeConstraints(value); err != nil {
+			return intentPatch{}, err
+		}
+	}
+	if value, ok := fields["inferred"]; ok {
+		if patch.Inferred, err = decodeInferred(value); err != nil {
+			return intentPatch{}, err
+		}
+	}
+	return patch, nil
+}
+
+func parseIntentContent(content string) (intentPatch, error) {
+	if strings.TrimSpace(content) == "" {
+		return intentPatch{}, bad("模型未返回需求解析结果，请重试")
+	}
+	patch, err := decodeIntent([]byte(content))
+	if err != nil {
+		log.Printf("intent JSON rejected: %v", err)
+		return intentPatch{}, bad("模型返回的需求格式有误，请重试")
+	}
+	return patch, nil
+}
+
+func baseIntentOptions(e Event, in chatInput) (Options, map[string]bool) {
+	manual := map[string]bool{}
+	if e.Result == nil {
+		opts := in.Options
+		opts.Reuse = false
+		if in.Manual != nil {
+			for name, set := range map[string]bool{
+				"minRating": in.Manual.MinRating,
+				"minCost":   in.Manual.MinCost,
+				"maxCost":   in.Manual.MaxCost,
+			} {
+				if set {
+					manual[name] = true
+				}
+			}
+		}
+		return opts, manual
+	}
+	old := e.Result.Options
+	opts := old
+	opts.Reuse = false
+	if in.Manual != nil {
+		flags := in.Manual
+		if flags.Keyword {
+			opts.Keyword = in.Options.Keyword
+		}
+		if flags.Count {
+			opts.Count = in.Options.Count
+		}
+		if flags.Sort {
+			opts.Sort = in.Options.Sort
+		}
+		if flags.MinRating {
+			opts.MinRating, opts.MinRatingExclusive = in.Options.MinRating, in.Options.MinRatingExclusive
+			manual["minRating"] = true
+		}
+		if flags.MinCost {
+			opts.MinCost, opts.MinCostExclusive = in.Options.MinCost, in.Options.MinCostExclusive
+			manual["minCost"] = true
+		}
+		if flags.MaxCost {
+			opts.MaxCost, opts.MaxCostExclusive = in.Options.MaxCost, in.Options.MaxCostExclusive
+			manual["maxCost"] = true
+		}
+		if flags.Traffic {
+			opts.Traffic = in.Options.Traffic
+		}
+		if flags.Departure {
+			opts.Departure = in.Options.Departure
+		}
+		return opts, manual
+	}
+	incoming := in.Options
+	if incoming.Keyword != old.Keyword {
+		opts.Keyword = incoming.Keyword
+	}
+	if incoming.Count > 0 && incoming.Count != old.Count {
+		opts.Count = incoming.Count
+	}
+	if incoming.Sort != "" && incoming.Sort != old.Sort {
+		opts.Sort = incoming.Sort
+	}
+	if incoming.MinRating != old.MinRating || incoming.MinRatingExclusive != old.MinRatingExclusive {
+		opts.MinRating, opts.MinRatingExclusive = incoming.MinRating, incoming.MinRatingExclusive
+		manual["minRating"] = true
+	}
+	if incoming.MinCost != old.MinCost || incoming.MinCostExclusive != old.MinCostExclusive {
+		opts.MinCost, opts.MinCostExclusive = incoming.MinCost, incoming.MinCostExclusive
+		manual["minCost"] = true
+	}
+	if incoming.MaxCost != old.MaxCost || incoming.MaxCostExclusive != old.MaxCostExclusive {
+		opts.MaxCost, opts.MaxCostExclusive = incoming.MaxCost, incoming.MaxCostExclusive
+		manual["maxCost"] = true
+	}
+	if incoming.Traffic != old.Traffic {
+		opts.Traffic = incoming.Traffic
+	}
+	if incoming.Departure != old.Departure {
+		opts.Departure = incoming.Departure
+	}
+	return opts, manual
+}
+
+func applyConstraintPatch(opts *Options, patch constraintPatch) {
+	if patch.MinRating != nil {
+		if patch.MinRating.Clear {
+			opts.MinRating, opts.MinRatingExclusive = 0, false
+		} else {
+			opts.MinRating, opts.MinRatingExclusive = patch.MinRating.Value, patch.MinRating.Exclusive
+		}
+	}
+	if patch.MinCost != nil {
+		if patch.MinCost.Clear {
+			opts.MinCost, opts.MinCostExclusive = 0, false
+		} else {
+			opts.MinCost, opts.MinCostExclusive = patch.MinCost.Value, patch.MinCost.Exclusive
+		}
+	}
+	if patch.MaxCost != nil {
+		if patch.MaxCost.Clear {
+			opts.MaxCost, opts.MaxCostExclusive = 0, false
+		} else {
+			opts.MaxCost, opts.MaxCostExclusive = patch.MaxCost.Value, patch.MaxCost.Exclusive
+		}
+	}
+}
+
+func applyInferredFilters(opts *Options, patch constraintPatch, inferred inferredFilters, manual map[string]bool) {
+	if patch.MinRating == nil && !manual["minRating"] && opts.MinRating == 0 && inferred.MinRating != nil {
+		opts.MinRating, opts.MinRatingExclusive = *inferred.MinRating, false
+	}
+	if patch.MinCost == nil && !manual["minCost"] && opts.MinCost == 0 && inferred.MinCost != nil {
+		if opts.MaxCost <= 0 || meetsMaximum(*inferred.MinCost, opts.MaxCost, opts.MaxCostExclusive) {
+			opts.MinCost, opts.MinCostExclusive = *inferred.MinCost, false
+		}
+	}
+	if patch.MaxCost == nil && !manual["maxCost"] && opts.MaxCost == 0 && inferred.MaxCost != nil {
+		if opts.MinCost <= 0 || meetsMinimum(*inferred.MaxCost, opts.MinCost, opts.MinCostExclusive) {
+			opts.MaxCost, opts.MaxCostExclusive = *inferred.MaxCost, false
+		}
+	}
+}
+
+func sameReuseOptions(opts, existing Options) bool {
+	return opts.Keyword == existing.Keyword &&
+		opts.Count == existing.Count &&
+		opts.MinRating == existing.MinRating &&
+		opts.MinRatingExclusive == existing.MinRatingExclusive &&
+		opts.MinCost == existing.MinCost &&
+		opts.MinCostExclusive == existing.MinCostExclusive &&
+		opts.MaxCost == existing.MaxCost &&
+		opts.MaxCostExclusive == existing.MaxCostExclusive &&
+		opts.Traffic == existing.Traffic &&
+		opts.Departure == existing.Departure
+}
+
+func resolveIntent(e Event, in chatInput, patch intentPatch) (Options, error) {
+	if patch.Reject {
+		return Options{}, bad("我只能帮助选择聚会地点和安排出行")
+	}
+	opts, manual := baseIntentOptions(e, in)
+	if patch.Keyword != nil {
+		opts.Keyword = repairContextKeyword(in.Question, *patch.Keyword, e)
+	}
+	if patch.Sort != nil {
+		opts.Sort = *patch.Sort
+	}
+	if patch.Traffic != nil {
+		opts.Traffic = *patch.Traffic
+	}
+	if patch.Departure != nil {
+		opts.Departure = *patch.Departure
+	}
+	applyConstraintPatch(&opts, patch.Constraints)
+	applyInferredFilters(&opts, patch.Constraints, patch.Inferred, manual)
+	if patch.Reuse != nil && *patch.Reuse && e.Result != nil && !e.Stale && sameReuseOptions(opts, e.Result.Options) {
+		opts.Reuse = true
+	}
+	if !opts.Reuse && strings.TrimSpace(opts.Keyword) == "" {
+		return Options{}, bad("请简要说明想去的地点类型")
+	}
+	if err := validateOptions(&opts, e); err != nil {
+		return Options{}, err
+	}
+	return opts, nil
+}

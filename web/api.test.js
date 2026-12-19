@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+
+Object.defineProperty(globalThis, 'localStorage', { value: null, writable: true, configurable: true })
+const { ApiError, parseIntentContent, session, streamLocalChat } = await import('./api.js')
+
+const originalFetch = globalThis.fetch
+
+afterEach(() => {
+  globalThis.fetch = originalFetch
+})
+
+function installBrowser(handler) {
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null
+    },
+    setItem(key, value) {
+      store.set(key, String(value))
+    },
+    removeItem(key) {
+      store.delete(key)
+    },
+  }
+  session.token = 'server-login-token'
+  session.localAI = {
+    enabled: true,
+    url: 'https://model.example/v1',
+    key: 'personal-secret-key',
+    model: 'test-model',
+  }
+  globalThis.fetch = handler
+}
+
+function providerJSON(content, finishReason = 'stop') {
+  return new Response(
+    JSON.stringify({
+      choices: [{ finish_reason: finishReason, message: { role: 'assistant', content } }],
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )
+}
+
+function mcpOutput() {
+  return new Response(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { structuredContent: { venues: [{ 地点: '测试地点' }], sort: 'balanced' } },
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )
+}
+
+function sseAnswer(answer) {
+  const packet = JSON.stringify({ choices: [{ delta: { content: answer } }] })
+  return new Response(`data: ${packet}\n\ndata: [DONE]\n\n`, {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  })
+}
+
+function mockChat({ intents, fallbackOnResponseFormat = false, answer = '推荐测试地点' }) {
+  const state = {
+    provider: [],
+    mcp: [],
+    intents: [...intents],
+  }
+  installBrowser(async (url, init = {}) => {
+    const target = String(url)
+    const headers = init.headers || {}
+    const body = init.body ? JSON.parse(init.body) : null
+    if (target.includes('/chat/completions')) {
+      state.provider.push({ url: target, headers, body })
+      if (body.stream) return sseAnswer(answer)
+      if (fallbackOnResponseFormat && body.response_format && state.provider.length === 1) {
+        return new Response(JSON.stringify({ error: { message: 'response_format unsupported' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return providerJSON(state.intents.shift() ?? '{}')
+    }
+    if (target.includes('/mcp/')) {
+      state.mcp.push({ url: target, headers, body })
+      if (body.method === 'tools/call') return mcpOutput()
+      return new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    throw new Error(`unexpected fetch: ${target}`)
+  })
+  return state
+}
+
+function testEvent(options = {}) {
+  return {
+    ID: 42,
+    Title: '测试聚会',
+    Guests: [{ Place: { Location: '116.400000,40.000000' } }],
+    Chats: [],
+    Result: {
+      Options: {
+        keyword: '美食',
+        count: 5,
+        sort: 'balanced',
+        minRating: 0,
+        minCost: 0,
+        maxCost: 0,
+        traffic: true,
+        departure: '',
+        ...options,
+      },
+      Candidates: [{ Place: { Name: '旧候选店' } }],
+    },
+  }
+}
+
+function baseOptions(overrides = {}) {
+  return {
+    keyword: '美食',
+    count: 5,
+    sort: 'balanced',
+    minRating: 0,
+    minRatingExclusive: false,
+    minCost: 0,
+    minCostExclusive: false,
+    maxCost: 0,
+    maxCostExclusive: false,
+    traffic: true,
+    departure: '',
+    ...overrides,
+  }
+}
+
+function toolCall(state) {
+  return state.mcp.find((request) => request.body.method === 'tools/call')?.body.params
+}
+
+test('parseIntentContent strictly validates the structured schema', () => {
+  const patch = parseIntentContent(
+    JSON.stringify({
+      keyword: '美食',
+      sort: 'mean',
+      reuse: true,
+      constraints: {
+        minRating: { value: 4.5 },
+        minCost: { value: 60, exclusive: true },
+        maxCost: { clear: true },
+      },
+      inferred: { minRating: 4 },
+    }),
+  )
+  assert.equal(patch.keyword, '美食')
+  assert.equal(patch.constraints.minCost.exclusive, true)
+  assert.equal(patch.constraints.maxCost.clear, true)
+  assert.equal(patch.inferred.minRating, 4)
+
+  const invalid = [
+    '',
+    '```json\n{}\n```',
+    '{} trailing',
+    '[]',
+    '{"unknown":true}',
+    '{"minCost":60}',
+    '{"constraints":{"minRating":{"value":5.1}}}',
+    '{"constraints":{"minRating":{"value":0}}}',
+    '{"constraints":{"minRating":{"value":4.5,"clear":true}}}',
+    '{"constraints":{"minRating":{"clear":false}}}',
+    '{"constraints":{"maxCost":{"value":120,"exclusive":"yes"}}}',
+    '{"inferred":{"minRating":0}}',
+    '{"sort":"fastest"}',
+    '{"departure":"25:00"}',
+    '{"reuse":"true"}',
+  ]
+  for (const raw of invalid) {
+    assert.throws(() => parseIntentContent(raw), ApiError, raw)
+  }
+})
+
+test('local model sends JSON mode and cannot current_venues around new filters', async () => {
+  const state = mockChat({
+    intents: [
+      JSON.stringify({
+        reuse: true,
+        constraints: {
+          minCost: { value: 60 },
+          maxCost: { value: 120 },
+          minRating: { value: 4.5 },
+        },
+      }),
+    ],
+  })
+  await streamLocalChat(
+    testEvent(),
+    '刚才这些只要人均60-120、评分4.5以上',
+    baseOptions(),
+    () => {},
+    {},
+  )
+  const planner = state.provider[0]
+  assert.deepEqual(planner.body.response_format, { type: 'json_object' })
+  assert.equal('tools' in planner.body, false)
+  assert.equal(planner.headers.Authorization, 'Bearer personal-secret-key')
+
+  const call = toolCall(state)
+  assert.equal(call.name, 'find_venues')
+  assert.equal(call.arguments.minCost, 60)
+  assert.equal(call.arguments.maxCost, 120)
+  assert.equal(call.arguments.minRating, 4.5)
+  assert.equal(call.arguments.reuse, false)
+
+  const serializedMCP = JSON.stringify(state.mcp)
+  assert.equal(serializedMCP.includes('personal-secret-key'), false)
+  assert(state.mcp.every((request) => request.headers.Authorization === 'Bearer server-login-token'))
+})
+
+test('local model preserves manual settings over model inference', async () => {
+  const state = mockChat({
+    intents: [
+      JSON.stringify({
+        reuse: true,
+        inferred: { minCost: 50, maxCost: 100 },
+      }),
+    ],
+  })
+  await streamLocalChat(
+    testEvent({ minCost: 70, maxCost: 150 }),
+    '找个地方坐坐',
+    baseOptions({ minCost: 80, maxCost: 120 }),
+    () => {},
+    { minCost: true, maxCost: true },
+  )
+  let call = toolCall(state)
+  assert.equal(call.name, 'find_venues')
+  assert.equal(call.arguments.minCost, 80)
+  assert.equal(call.arguments.maxCost, 120)
+  assert.equal(call.arguments.reuse, false)
+})
+
+test('explicit clear overrides manual budget and strict bound is forwarded', async () => {
+  const state = mockChat({
+    intents: [
+      JSON.stringify({
+        reuse: true,
+        constraints: {
+          minCost: { clear: true },
+          maxCost: { value: 120, exclusive: true },
+        },
+      }),
+    ],
+  })
+  await streamLocalChat(
+    testEvent({ minCost: 70, maxCost: 150 }),
+    '人均低于120，最低不限',
+    baseOptions({ minCost: 80, maxCost: 150 }),
+    () => {},
+    { minCost: true, maxCost: true },
+  )
+  const call = toolCall(state)
+  assert.equal(call.name, 'find_venues')
+  assert.equal(call.arguments.minCost, 0)
+  assert.equal(call.arguments.minCostExclusive, false)
+  assert.equal(call.arguments.maxCost, 120)
+  assert.equal(call.arguments.maxCostExclusive, true)
+})
+
+test('unchanged results may use current_venues without filtering bypass', async () => {
+  const state = mockChat({
+    intents: [JSON.stringify({ reuse: true })],
+  })
+  await streamLocalChat(testEvent({ maxCost: 120 }), '刚才这些哪个好？', baseOptions({ maxCost: 120 }), () => {}, {})
+  const call = toolCall(state)
+  assert.equal(call.name, 'current_venues')
+  assert.deepEqual(call.arguments, {})
+})
+
+test('local JSON mode falls back once when response_format is rejected', async () => {
+  const state = mockChat({
+    intents: [JSON.stringify({ keyword: '美食', constraints: { minCost: { value: 60 } } })],
+    fallbackOnResponseFormat: true,
+  })
+  const calls = []
+  await streamLocalChat(testEvent(), '人均60以上', baseOptions(), (packet) => {
+    if (packet.text) calls.push(packet.text)
+  })
+  const planners = state.provider.filter((request) => !request.body.stream)
+  assert.equal(planners.length, 2)
+  assert.equal('response_format' in planners[0].body, true)
+  assert.equal('response_format' in planners[1].body, false)
+  assert.equal(toolCall(state).name, 'find_venues')
+  assert.equal(calls.join(''), '推荐测试地点')
+})
+
+test('invalid local model JSON does not call MCP', async () => {
+  const state = mockChat({
+    intents: ['```json\n{"keyword":"美食"}\n```'],
+  })
+  await assert.rejects(
+    streamLocalChat(testEvent(), '找好吃的', baseOptions(), () => {}, {}),
+    ApiError,
+  )
+  assert.equal(state.mcp.length, 0)
+})

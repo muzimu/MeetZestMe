@@ -52,12 +52,6 @@ import {
 } from './ui.jsx'
 
 const sortOptions = [
-  {
-    value: 'balanced',
-    title: '综合推荐',
-    subtitle: '用时、均衡与口碑',
-    tip: '平均用时 + 时间标准差 − 2 × 评分，越小越靠前',
-  },
   { value: 'mean', title: '平均最快', subtitle: '大家平均用时最少', tip: '按所有参与者的平均到达时间从短到长排序' },
   {
     value: 'variance',
@@ -66,12 +60,23 @@ const sortOptions = [
     tip: '按总体用时方差从小到大排序，方差单位是分钟²',
   },
   { value: 'rating', title: '口碑优先', subtitle: '高分地点更靠前', tip: '先比较评分，评分相同时比较平均用时' },
+  {
+    value: 'balanced',
+    title: '最远优先',
+    subtitle: '先照顾跑得最远的人',
+    tip: '先比较用时最远的成员，再比较平均用时、评分和方差；不把评分与分钟硬相加',
+  },
 ]
 const defaultOptions = {
   keyword: '',
   count: 5,
   sort: 'balanced',
   minRating: 0,
+  minRatingExclusive: false,
+  minCost: 0,
+  minCostExclusive: false,
+  maxCost: 0,
+  maxCostExclusive: false,
   traffic: true,
   departure: '',
   reuse: false,
@@ -95,10 +100,32 @@ function normalizeOptions(raw) {
     count: raw.count || 5,
     sort: raw.sort || 'balanced',
     minRating: raw.minRating || 0,
+    minRatingExclusive: !!raw.minRatingExclusive && Number(raw.minRating) > 0,
+    minCost: raw.minCost || 0,
+    minCostExclusive: !!raw.minCostExclusive && Number(raw.minCost) > 0,
+    maxCost: raw.maxCost || 0,
+    maxCostExclusive: !!raw.maxCostExclusive && Number(raw.maxCost) > 0,
     traffic: !!raw.traffic,
     departure: raw.departure || '',
     reuse: false,
   }
+}
+
+function ratingLabel(value, exclusive = false) {
+  if (!(Number(value) > 0)) return ''
+  return `评分 ${exclusive ? '>' : '≥'} ${value}`
+}
+
+function budgetLabel(minimum, maximum, minimumExclusive = false, maximumExclusive = false) {
+  const min = Number(minimum) || 0
+  const max = Number(maximum) || 0
+  if (min > 0 && max > 0) {
+    if (!minimumExclusive && !maximumExclusive) return `人均 ¥${min}–${max}`
+    return `人均 ${minimumExclusive ? '>' : '≥'} ¥${min}、${maximumExclusive ? '<' : '≤'} ¥${max}`
+  }
+  if (max > 0) return `人均 ${maximumExclusive ? '<' : '≤'} ¥${max}`
+  if (min > 0) return `人均 ${minimumExclusive ? '>' : '≥'} ¥${min}`
+  return ''
 }
 function transportName(mode) {
   return transportLabel(mode)
@@ -425,6 +452,9 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
   const [open, setOpen] = useState(rank === 0)
   const complete = candidate.Missing === 0
   const score = candidate.Place.Rating
+  const worst =
+    candidate.Worst ||
+    Math.max(0, ...(candidate.Routes || []).map((route) => (route.Error ? 0 : (route.Seconds || 0) / 60)))
   return (
     <article className={`candidate-card ${selected ? 'selected' : ''} ${rank === 0 ? 'top-pick' : ''}`}>
       <button
@@ -470,10 +500,10 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
                 </b>
               </span>
               <span>
-                <small>用时方差</small>
+                <small>最远成员</small>
                 <b>
-                  {candidate.Variance.toFixed(1)}
-                  <em> 分²</em>
+                  {worst.toFixed(1)}
+                  <em> 分钟</em>
                 </b>
               </span>
             </>
@@ -497,7 +527,7 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
                 <Lightbulb size={16} />
                 <p>
                   {rank === 0
-                    ? `综合分 ${candidate.Score.toFixed(1)}，兼顾大家的平均用时、时间差与地点口碑。`
+                    ? `当前排序最优先：最远成员 ${worst.toFixed(1)} 分钟，全员平均 ${candidate.Mean.toFixed(1)} 分钟。`
                     : candidate.Variance < 30
                       ? '大家的到达时间很接近，适合想让彼此少等待的聚会。'
                       : `最远与最近成员的用时可能相差较大，可结合个人路线判断。`}
@@ -532,6 +562,7 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
             <span>
               <Info size={13} /> 平均用时 = 每人分钟之和 ÷ {candidate.Routes.length}
             </span>
+            <span>最远成员 = 所有参与人中用时最长的一位</span>
             <span>方差 = 各人与平均值差值的平方的平均</span>
           </div>
         </div>
@@ -545,6 +576,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [options, setOptions] = useState({ ...defaultOptions })
+  const [manualOptions, setManualOptions] = useState({})
   const [question, setQuestion] = useState('')
   const [selectedCandidate, setSelectedCandidate] = useState('')
   const [highlightGuest, setHighlightGuest] = useState(null)
@@ -573,11 +605,19 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const selected =
     result?.Candidates?.find((candidate) => candidate.Place.ID === selectedCandidate) || result?.Candidates?.[0]
 
+  function editOption(field, value, extra = {}) {
+    setOptions((previous) => ({ ...previous, [field]: value, ...extra }))
+    setManualOptions((previous) => ({ ...previous, [field]: true }))
+  }
+
   async function fetchEvent(useResultOptions = false, resetLocal = false) {
     try {
       const data = await api(`/api/event/${eventId}`)
       setEvent(data)
-      if (useResultOptions && data.Result) setOptions(normalizeOptions(data.Result.Options))
+      if (useResultOptions && data.Result) {
+        setOptions(normalizeOptions(data.Result.Options))
+        setManualOptions({})
+      }
       if (resetLocal) {
         setLocalHistory([])
         setLive(null)
@@ -613,7 +653,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
 
   function pickPreset(key) {
     setActivePreset(key)
-    setOptions((previous) => ({ ...previous, keyword: key }))
+    editOption('keyword', key)
     setQuestion(prompts[key] || key)
   }
   async function runSearch(override = {}) {
@@ -627,8 +667,9 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       const data = await api(`/api/event/${eventId}/search`, { method: 'POST', body: payload })
       setEvent(data)
       setOptions(normalizeOptions(data.Result?.Options))
+      setManualOptions({})
       setSelectedCandidate(data.Result?.Candidates?.[0]?.Place.ID || '')
-      notify(`已按「${sortOptions.find((item) => item.value === data.Result?.Options?.sort)?.title || '综合推荐'}」完成比较`)
+      notify(`已按「${sortOptions.find((item) => item.value === data.Result?.Options?.sort)?.title || '最远优先'}」完成比较`)
     } catch (err) {
       setSearchError(err.message)
       notify(err.message, 'error')
@@ -645,6 +686,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       const data = await api(`/api/event/${eventId}/plan`, { method: 'POST', body: { Plan: planId } })
       setEvent(data)
       setOptions(normalizeOptions(data.Result?.Options))
+      setManualOptions({})
       setSelectedCandidate(data.Result?.Candidates?.[0]?.Place.ID || '')
     } catch (err) {
       notify(err.message, 'error')
@@ -674,6 +716,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       Question: content,
       Model: localAI.enabled ? localAI.model : selectedModel,
       Options: { ...options, count: Number(options.count), minRating: Number(options.minRating) },
+      Manual: manualOptions,
     }
     setChatting(true)
     setSearchError('')
@@ -687,14 +730,20 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     let streamError = ''
     try {
       if (localAI.enabled) {
-        const response = await streamLocalChat(event, content, payload.Options, (packet) => {
-          if (packet.status) setLive((previous) => ({ ...previous, status: packet.status }))
-          if (packet.text) setLive((previous) => ({ ...previous, answer: previous.answer + packet.text, status: '' }))
-          if (packet.error) {
-            streamError = packet.error
-            setLive((previous) => ({ ...previous, error: packet.error }))
-          }
-        })
+        const response = await streamLocalChat(
+          event,
+          content,
+          payload.Options,
+          (packet) => {
+            if (packet.status) setLive((previous) => ({ ...previous, status: packet.status }))
+            if (packet.text) setLive((previous) => ({ ...previous, answer: previous.answer + packet.text, status: '' }))
+            if (packet.error) {
+              streamError = packet.error
+              setLive((previous) => ({ ...previous, error: packet.error }))
+            }
+          },
+          manualOptions,
+        )
         if (streamError) throw new ApiError(streamError)
         setLocalHistory((previous) => [
           ...previous,
@@ -1034,8 +1083,11 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                   <Settings2 size={16} />
                   <b>搜索条件</b>
                   <small>
-                    关键词「{options.keyword || '由 AI 识别'}」· {options.traffic ? '交通中点' : '地理中点'} · 取前{' '}
-                    {options.count} 个{options.minRating > 0 ? ` · 评分 ≥ ${options.minRating}` : ''}
+                    关键词「{options.keyword || '由 AI 识别'}」· {options.traffic ? '路线锚点' : '地理中心'} · 取前{' '}
+                    {options.count} 个{options.minRating > 0 ? ` · ${ratingLabel(options.minRating, options.minRatingExclusive)}` : ''}
+                    {budgetLabel(options.minCost, options.maxCost, options.minCostExclusive, options.maxCostExclusive)
+                      ? ` · ${budgetLabel(options.minCost, options.maxCost, options.minCostExclusive, options.maxCostExclusive)}`
+                      : ''}
                   </small>
                 </span>
                 {advancedOpen ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
@@ -1047,7 +1099,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                       <input
                         value={options.keyword}
                         onChange={(event) => {
-                          setOptions((previous) => ({ ...previous, keyword: event.target.value }))
+                          editOption('keyword', event.target.value)
                           setActivePreset('')
                         }}
                         placeholder="如：KTV、羽毛球馆、江西菜"
@@ -1056,9 +1108,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                     <Field label="候选数量">
                       <Select
                         value={options.count}
-                        onChange={(event) =>
-                          setOptions((previous) => ({ ...previous, count: Number(event.target.value) }))
-                        }
+                        onChange={(event) => editOption('count', Number(event.target.value))}
                       >
                         {[3, 5, 8, 10, 15, 20].map((value) => (
                           <option value={value} key={value}>
@@ -1068,23 +1118,50 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                       </Select>
                     </Field>
                     <Field label="最低评分" hint="0 为不限">
-                      <Select
+                      <input
+                        type="number"
+                        min="0"
+                        max="5"
+                        step="0.1"
+                        inputMode="decimal"
                         value={options.minRating}
                         onChange={(event) =>
-                          setOptions((previous) => ({ ...previous, minRating: Number(event.target.value) }))
+                          editOption('minRating', Math.min(5, Math.max(0, Number(event.target.value) || 0)), {
+                            minRatingExclusive: false,
+                          })
                         }
-                      >
-                        <option value="0">不限评分</option>
-                        <option value="3.5">3.5 分以上</option>
-                        <option value="4">4.0 分以上</option>
-                        <option value="4.5">4.5 分以上</option>
-                      </Select>
+                        placeholder="如 4.5"
+                      />
+                    </Field>
+                    <Field label="最低人均" hint="0 为不限">
+                      <input
+                        type="number"
+                        min="0"
+                        inputMode="decimal"
+                        value={options.minCost}
+                        onChange={(event) =>
+                          editOption('minCost', Number(event.target.value) || 0, { minCostExclusive: false })
+                        }
+                        placeholder="如 60"
+                      />
+                    </Field>
+                    <Field label="最高人均" hint="高德未返回价格时不纳入">
+                      <input
+                        type="number"
+                        min="0"
+                        inputMode="decimal"
+                        value={options.maxCost}
+                        onChange={(event) =>
+                          editOption('maxCost', Number(event.target.value) || 0, { maxCostExclusive: false })
+                        }
+                        placeholder="如 120"
+                      />
                     </Field>
                     <Field label="预计出发时间" hint="公交路线用">
                       <input
                         type="time"
                         value={options.departure}
-                        onChange={(event) => setOptions((previous) => ({ ...previous, departure: event.target.value }))}
+                        onChange={(event) => editOption('departure', event.target.value)}
                       />
                     </Field>
                   </div>
@@ -1092,7 +1169,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                     <button
                       type="button"
                       className={`toggle-option ${options.traffic ? 'on' : ''}`}
-                      onClick={() => setOptions((previous) => ({ ...previous, traffic: !previous.traffic }))}
+                      onClick={() => editOption('traffic', !options.traffic)}
                       aria-pressed={options.traffic}
                     >
                       <i>
@@ -1101,7 +1178,9 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                       <span>
                         <b>考虑交通公平</b>
                         <small>
-                          {options.traffic ? '往路程更远的成员方向微调中点，再找地点' : '以所有人的地理中心为圆心搜索'}
+                          {options.traffic
+                            ? '沿大家的真实交通路线取样、扩大候选池，再用实际用时比较'
+                            : '以所有人的地理中心为圆心搜索'}
                         </small>
                       </span>
                     </button>
@@ -1175,7 +1254,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                   <p>
                     上面点一个「KTV」或「羽毛球」灵感，再让 AI 帮我选地方；
                     <br className="desktop-only" />
-                    也可以展开搜索条件，直接按平均用时或方差比较候选地点。
+                    也可以展开搜索条件，直接按最远成员、平均用时或方差比较候选地点。
                   </p>
                   <button
                     className="example-question"

@@ -296,3 +296,188 @@ func TestPlanReportsRatingFilterWithinFiftyKilometers(t *testing.T) {
 		t.Fatalf("radius sequence = %v, want %v", radii, want)
 	}
 }
+
+func TestPlanEnforcesPerCapitaBudgetAndExcludesUnknownCost(t *testing.T) {
+	a, e := newPlanTestApp(t, Guest{
+		ID: 1, Name: "muzimu",
+		Place: Place{ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号", Location: "116.310794,40.062454", City: "110114"},
+	})
+	venues := []map[string]any{
+		aroundPOI("above", "超预算", "116.311000,40.062000", 4.8, 125),
+		aroundPOI("upper", "预算上限内", "116.312000,40.062000", 4.5, 120),
+		aroundPOI("middle", "预算中间", "116.313000,40.062000", 4.4, 88),
+		aroundPOI("below", "低于预算", "116.314000,40.062000", 4.3, 59),
+		aroundPOI("unknown", "价格未知", "116.315000,40.062000", 4.9, 0),
+	}
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		if strings.HasSuffix(r.URL.Path, "/v5/place/around") {
+			return aroundBody(venues...)
+		}
+		if strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated") {
+			return transitRouteBody("116.310794,40.062454;116.312000,40.062000", 1200)
+		}
+		return map[string]any{"status": "0", "info": "unexpected path"}
+	})
+
+	result, err := a.plan(context.Background(), actor{ID: 1}, e, Options{Keyword: "美食", Count: 5, MinCost: 60, MaxCost: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Candidates) != 2 {
+		t.Fatalf("candidates = %d, want 2 in-budget venues", len(result.Candidates))
+	}
+	for _, candidate := range result.Candidates {
+		if candidate.Place.Cost < 60 || candidate.Place.Cost > 120 {
+			t.Fatalf("candidate %q cost %.0f is outside 60-120", candidate.Place.Name, candidate.Place.Cost)
+		}
+	}
+}
+
+func TestPlanEnforcesMinRatingAndExcludesUnknownRating(t *testing.T) {
+	a, e := newPlanTestApp(t, Guest{
+		ID: 1, Name: "muzimu",
+		Place: Place{ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号", Location: "116.310794,40.062454", City: "110114"},
+	})
+	venues := []map[string]any{
+		aroundPOI("top", "高分店", "116.311000,40.062000", 4.8, 100),
+		aroundPOI("edge", "刚好达标", "116.312000,40.062000", 4.5, 90),
+		aroundPOI("low", "评分不足", "116.313000,40.062000", 4.4, 80),
+		aroundPOI("unknown", "评分未知", "116.314000,40.062000", 0, 70),
+	}
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		if strings.HasSuffix(r.URL.Path, "/v5/place/around") {
+			return aroundBody(venues...)
+		}
+		if strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated") {
+			return transitRouteBody("116.310794,40.062454;116.312000,40.062000", 1200)
+		}
+		return map[string]any{"status": "0", "info": "unexpected path"}
+	})
+
+	result, err := a.plan(context.Background(), actor{ID: 1}, e, Options{Keyword: "美食", Count: 5, MinRating: 4.5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Candidates) != 2 {
+		t.Fatalf("candidates = %d, want 2 rating-qualified venues", len(result.Candidates))
+	}
+	for _, candidate := range result.Candidates {
+		if candidate.Place.Rating < 4.5 {
+			t.Fatalf("candidate %q rating %.1f is below 4.5", candidate.Place.Name, candidate.Place.Rating)
+		}
+	}
+}
+
+func TestReuseDoesNotBypassBudgetOrRating(t *testing.T) {
+	guests := []Guest{{ID: 1, Name: "muzimu", Place: Place{
+		ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号",
+		Location: "116.310794,40.062454", City: "110114",
+	}}}
+	a, event := newPlanTestApp(t, guests...)
+	overBudget := aroundPOI("over", "超预算高分店", "116.311000,40.062000", 4.8, 125)
+	lowRating := aroundPOI("low", "预算内低分店", "116.312000,40.062000", 4.2, 88)
+	qualified := aroundPOI("ok", "预算评分都达标", "116.313000,40.062000", 4.6, 90)
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		if strings.HasSuffix(r.URL.Path, "/v5/place/around") {
+			return aroundBody(overBudget, lowRating, qualified)
+		}
+		if strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated") {
+			return transitRouteBody("116.310794,40.062454;116.313000,40.062000", 1200)
+		}
+		return map[string]any{"status": "0", "info": "unexpected path"}
+	})
+	admin := actor{ID: 1, Admin: true}
+
+	if _, err := a.plan(context.Background(), admin, event, Options{Keyword: "美食", Count: 2}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := a.loadEvent(event.ID, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Guests = guests
+	if loaded.Result == nil || len(loaded.Result.Candidates) < 2 {
+		t.Fatalf("initial result = %+v, want at least 2 candidates", loaded.Result)
+	}
+	filtered, err := a.plan(context.Background(), admin, loaded, Options{
+		Keyword: "美食", Count: 2, Reuse: true, MinCost: 60, MaxCost: 120, MinRating: 4.5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Candidates) != 1 || filtered.Candidates[0].Place.ID != "ok" {
+		t.Fatalf("filtered reuse candidates = %+v, want only qualified venue", filtered.Candidates)
+	}
+	if filtered.Options.MinCost != 60 || filtered.Options.MaxCost != 120 || filtered.Options.MinRating != 4.5 {
+		t.Fatalf("filtered options = %+v", filtered.Options)
+	}
+
+	reloaded, err := a.loadEvent(event.ID, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded.Guests = guests
+	legacy := reloaded
+	legacy.Result = &Result{
+		Options: Options{Keyword: "美食", Count: 2, Sort: "balanced"},
+		Venues:  []Place{{ID: "over", Name: "超预算高分店", Rating: 4.8, Cost: 125}, {ID: "low", Name: "预算内低分店", Rating: 4.2, Cost: 88}},
+	}
+	legacyResult, err := a.plan(context.Background(), admin, legacy, Options{
+		Keyword: "美食", Count: 2, Reuse: true, MinCost: 60, MaxCost: 120, MinRating: 4.5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyResult.Candidates) != 1 || legacyResult.Candidates[0].Place.ID != "ok" {
+		t.Fatalf("legacy venues reuse candidates = %+v, want refreshed qualified venue", legacyResult.Candidates)
+	}
+}
+
+func TestPlanEnforcesExclusiveBoundsAndDoesNotReuseUnfilteredCandidates(t *testing.T) {
+	guests := []Guest{{ID: 1, Name: "muzimu", Place: Place{
+		ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号",
+		Location: "116.310794,40.062454", City: "110114",
+	}}}
+	a, event := newPlanTestApp(t, guests...)
+	venues := []map[string]any{
+		aroundPOI("edge-cost", "刚好120元", "116.311000,40.062000", 4.8, 120),
+		aroundPOI("edge-rating", "刚好4.5分", "116.312000,40.062000", 4.5, 110),
+		aroundPOI("inside", "严格范围内", "116.313000,40.062000", 4.6, 119),
+	}
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		if strings.HasSuffix(r.URL.Path, "/v5/place/around") {
+			return aroundBody(venues...)
+		}
+		if strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated") {
+			return transitRouteBody("116.310794,40.062454;116.313000,40.062000", 1200)
+		}
+		return map[string]any{"status": "0", "info": "unexpected path"}
+	})
+	admin := actor{ID: 1, Admin: true}
+	initial, err := a.plan(context.Background(), admin, event, Options{Keyword: "美食", Count: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(initial.Candidates) != 3 {
+		t.Fatalf("initial candidates = %d, want 3", len(initial.Candidates))
+	}
+	loaded, err := a.loadEvent(event.ID, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Guests = guests
+	filtered, err := a.plan(context.Background(), admin, loaded, Options{
+		Keyword: "美食", Count: 3, Reuse: true,
+		MinRating: 4.5, MinRatingExclusive: true,
+		MaxCost: 120, MaxCostExclusive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Candidates) != 1 || filtered.Candidates[0].Place.ID != "inside" {
+		t.Fatalf("filtered candidates = %+v, want only strictly in-range venue", filtered.Candidates)
+	}
+	if !filtered.Options.MinRatingExclusive || !filtered.Options.MaxCostExclusive {
+		t.Fatalf("stored options = %+v, want exclusive flags retained", filtered.Options)
+	}
+}
