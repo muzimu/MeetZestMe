@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Check, ChevronRight, Clock3, Copy, Link2, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react'
+import { Check, ChevronRight, Clock3, Copy, Link2, Pencil, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react'
 import { api } from './api.js'
 import {
   Avatar,
@@ -171,6 +171,8 @@ export default function Organizations({ state, refresh, notify, initialId }) {
   const [invite, setInvite] = useState(null)
   const [inviteOpen, setInviteOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState(null)
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [renameName, setRenameName] = useState('')
   useEffect(() => {
     if (initialId) setSelectedId(Number(initialId))
   }, [initialId])
@@ -230,6 +232,24 @@ export default function Organizations({ state, refresh, notify, initialId }) {
       const url = `${window.location.origin}/?invite=${result.invite}`
       setInviteOpen(false)
       setInvite({ url, org: org.name, expires: result.expires })
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function rename(event) {
+    event.preventDefault()
+    if (!org || !renameName.trim()) return
+    setBusy(true)
+    try {
+      await api('/api/org', {
+        method: 'POST',
+        body: { Action: 'rename', Org: org.id, Name: renameName.trim() },
+      })
+      await refresh()
+      setRenameOpen(false)
+      notify('组织名已更新')
     } catch (error) {
       notify(error.message, 'error')
     } finally {
@@ -382,9 +402,21 @@ export default function Organizations({ state, refresh, notify, initialId }) {
                     </div>
                   </div>
                   {canManage && (
-                    <Button variant="light" icon={UserPlus} onClick={() => setInviteOpen(true)}>
-                      邀请新成员
-                    </Button>
+                    <div className="org-cover-actions">
+                      <Button
+                        variant="light"
+                        icon={Pencil}
+                        onClick={() => {
+                          setRenameName(org.name)
+                          setRenameOpen(true)
+                        }}
+                      >
+                        修改组织名
+                      </Button>
+                      <Button variant="light" icon={UserPlus} onClick={() => setInviteOpen(true)}>
+                        邀请新成员
+                      </Button>
+                    </div>
                   )}
                 </div>
                 <div className="org-content">
@@ -624,6 +656,33 @@ export default function Organizations({ state, refresh, notify, initialId }) {
             </Button>
             <Button type="submit" loading={busy}>
               发送加入申请
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      <Modal open={renameOpen} onClose={() => !busy && setRenameOpen(false)} title="修改组织名">
+        <form className="form-stack" onSubmit={rename}>
+          <div className="modal-illustration">
+            <span>
+              <Pencil size={25} />
+            </span>
+            <p>组织管理员可以修改组织名。新名称最多 40 个字，且不能与其他组织重名。</p>
+          </div>
+          <Field label="组织名称">
+            <input
+              value={renameName}
+              onChange={(event) => setRenameName(event.target.value)}
+              maxLength={40}
+              placeholder="输入新的组织名"
+              autoFocus
+            />
+          </Field>
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setRenameOpen(false)} disabled={busy}>
+              取消
+            </Button>
+            <Button type="submit" loading={busy} disabled={!renameName.trim()} icon={Check}>
+              保存新名称
             </Button>
           </div>
         </form>

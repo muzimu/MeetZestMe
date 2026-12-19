@@ -229,15 +229,17 @@ func (a *app) login(r *http.Request, _ actor) (any, error) {
 				alias := "user_" + token()[:10]
 				email := account
 				user = User{
-					Username:        alias,
-					Email:           &email,
-					Name:            "朋友" + alias[5:10],
-					Password:        string(initialHash),
-					Places:          "[]",
-					PlaceVisibility: placeVisibilityActivity,
-					OrgInviteMode:   orgInviteDirect,
-					Caps:            "{}",
-					Quota:           3,
+					Username:           alias,
+					Email:              &email,
+					Name:               "朋友" + alias[5:10],
+					Password:           string(initialHash),
+					Places:             "[]",
+					PlaceVisibility:    placeVisibilityActivity,
+					OrgInviteMode:      orgInviteDirect,
+					FriendRequestMode:  friendRequestApproval,
+					FriendPlaceVisible: boolPointer(true),
+					Caps:               "{}",
+					Quota:              3,
 				}
 				err = tx.Create(&user).Error
 			} else if err == nil && in.Register {
@@ -367,14 +369,16 @@ func (a *app) createUser(r *http.Request, _ actor) (any, error) {
 		return nil, err
 	}
 	user := User{
-		Username:        in.Username,
-		Name:            in.Username,
-		Password:        string(hash),
-		Places:          "[]",
-		PlaceVisibility: placeVisibilityActivity,
-		OrgInviteMode:   orgInviteDirect,
-		Caps:            "{}",
-		Quota:           3,
+		Username:           in.Username,
+		Name:               in.Username,
+		Password:           string(hash),
+		Places:             "[]",
+		PlaceVisibility:    placeVisibilityActivity,
+		OrgInviteMode:      orgInviteDirect,
+		FriendRequestMode:  friendRequestApproval,
+		FriendPlaceVisible: boolPointer(true),
+		Caps:               "{}",
+		Quota:              3,
 	}
 	err = a.transaction(func(tx *gorm.DB) error {
 		var count int64
@@ -399,11 +403,13 @@ func (a *app) createUser(r *http.Request, _ actor) (any, error) {
 }
 func (a *app) profile(r *http.Request, u actor) (any, error) {
 	var in struct {
-		ID              int
-		Name            string
-		Places          []Place
-		PlaceVisibility *string
-		OrgInviteMode   *string
+		ID                 int
+		Name               string
+		Places             []Place
+		PlaceVisibility    *string
+		OrgInviteMode      *string
+		FriendRequestMode  *string
+		FriendPlaceVisible *bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -436,6 +442,16 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 			return nil, bad("无效的组织邀请模式")
 		}
 		updates["org_invite_mode"] = mode
+	}
+	if in.FriendRequestMode != nil {
+		mode, ok := parseFriendRequestMode(*in.FriendRequestMode)
+		if !ok {
+			return nil, bad("无效的好友申请策略")
+		}
+		updates["friend_request_mode"] = mode
+	}
+	if in.FriendPlaceVisible != nil {
+		updates["friend_place_visible"] = *in.FriendPlaceVisible
 	}
 	err := a.transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&User{}).Where("id = ?", in.ID).Updates(updates).Error; err != nil {

@@ -44,7 +44,7 @@ const visibilityOptions = [
   {
     value: 'activity',
     title: '仅活动内可见',
-    description: '只有同一场活动的参与者能看到你本次活动使用的位置，组织成员列表不显示默认位置。',
+    description: '组织成员列表不显示默认位置；同一场活动的参与者仍能看到你本次活动使用的位置。',
     icon: CalendarDays,
     tone: 'platform',
   },
@@ -63,6 +63,22 @@ const visibilityOptions = [
     tone: 'public',
   },
 ]
+const friendPlaceVisibilityOptions = [
+  {
+    value: true,
+    title: '对好友可见',
+    description: '好友页会展示你的默认出发地址与交通方式。',
+    icon: Eye,
+    tone: 'platform',
+  },
+  {
+    value: false,
+    title: '对好友隐藏',
+    description: '好友页不会展示你的默认出发地址与交通方式。',
+    icon: EyeOff,
+    tone: 'org',
+  },
+]
 const inviteModeOptions = [
   {
     value: 'direct',
@@ -77,6 +93,22 @@ const inviteModeOptions = [
     description: '邀请会先出现在「组织与伙伴」的待确认列表，接受后才会加入组织。',
     icon: ShieldCheck,
     tone: 'org',
+  },
+]
+const friendRequestModeOptions = [
+  {
+    value: 'approval',
+    title: '需要我确认',
+    description: '对方添加你后，申请会先出现在「好友」页，由你通过后才会成为好友。',
+    icon: ShieldCheck,
+    tone: 'org',
+  },
+  {
+    value: 'direct',
+    title: '直接成为好友',
+    description: '对方通过完整用户名添加你时，无需确认，双方会立即出现在彼此的好友列表。',
+    icon: UserPlus,
+    tone: 'platform',
   },
 ]
 
@@ -226,6 +258,8 @@ export default function Profile({ state, refresh, notify }) {
     places: [],
     place_visibility: 'activity',
     org_invite_mode: 'direct',
+    friend_request_mode: 'approval',
+    friend_place_visible: true,
     quota: 3,
     usage: {},
   }
@@ -235,6 +269,8 @@ export default function Profile({ state, refresh, notify }) {
   const [places, setPlaces] = useState((me.places || []).map(aq))
   const [placeVisibility, setPlaceVisibility] = useState(me.place_visibility || 'activity')
   const [orgInviteMode, setOrgInviteMode] = useState(me.org_invite_mode || 'direct')
+  const [friendRequestMode, setFriendRequestMode] = useState(me.friend_request_mode || 'approval')
+  const [friendPlaceVisible, setFriendPlaceVisible] = useState(me.friend_place_visible !== false)
   const [saving, setSaving] = useState(false)
   const [placesSave, setPlacesSave] = useState('idle')
   const placesRef = useRef(places)
@@ -275,6 +311,12 @@ export default function Profile({ state, refresh, notify }) {
   useEffect(() => {
     setOrgInviteMode(me.org_invite_mode || 'direct')
   }, [me.id, me.org_invite_mode])
+  useEffect(() => {
+    setFriendRequestMode(me.friend_request_mode || 'approval')
+  }, [me.id, me.friend_request_mode])
+  useEffect(() => {
+    setFriendPlaceVisible(me.friend_place_visible !== false)
+  }, [me.id, me.friend_place_visible])
   useEffect(() => {
     if (!countdown) return
     const timer = setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000)
@@ -344,6 +386,8 @@ export default function Profile({ state, refresh, notify }) {
           Places: validPlaces,
           PlaceVisibility: placeVisibility,
           OrgInviteMode: orgInviteMode,
+          FriendRequestMode: friendRequestMode,
+          FriendPlaceVisible: friendPlaceVisible,
         },
       })
       clearTimeout(autoSaveRef.current.timer)
@@ -567,7 +611,7 @@ export default function Profile({ state, refresh, notify }) {
                 <div className="places-footer-note">
                   <ShieldCheck size={15} />
                   <span>
-                    只有第一个<strong>默认位置</strong>会按下方隐私范围共享；其他常用地点始终只属于你。活动中临时修改的位置不会回写到个人资料。
+                    只有第一个<strong>默认位置</strong>会按下方范围和好友可见性设置共享；其他常用地点始终只属于你。活动中临时修改的位置不会回写到个人资料。
                   </span>
                 </div>
               </section>
@@ -575,7 +619,7 @@ export default function Profile({ state, refresh, notify }) {
                 <div className="settings-head">
                   <div>
                     <h2>个人隐私设置</h2>
-                    <p>设置默认位置对谁可见，以及组织管理员邀请你时是否需要手动确认。</p>
+                    <p>设置默认位置的可见范围、好友展示，以及组织邀请和好友申请的处理方式。</p>
                   </div>
                   <span className="settings-icon green">
                     <Eye size={20} />
@@ -610,7 +654,60 @@ export default function Profile({ state, refresh, notify }) {
                   <LockKeyhole size={15} />
                   <span>
                     当前选择：<strong>{visibilityOptions.find((item) => item.value === placeVisibility)?.title}</strong>
-                    。组织管理员不会越过你的范围查看默认位置；平台管理员仍可管理用户资料。
+                    。这里决定默认位置在组织和公开场景中的可见范围；是否在好友页展示由下方「默认位置对好友可见」单独控制。组织管理员不会越过你的范围查看默认位置，平台管理员仍可管理用户资料。
+                  </span>
+                </div>
+                <div className="privacy-divider" />
+                <div className="privacy-subhead">
+                  <div>
+                    <h3>默认位置对好友可见</h3>
+                    <p>控制「好友」页是否展示你的默认出发地址与交通方式，默认开启。</p>
+                  </div>
+                </div>
+                <div
+                  className="visibility-options invite-mode-options"
+                  role="radiogroup"
+                  aria-label="默认位置对好友可见"
+                >
+                  {friendPlaceVisibilityOptions.map((option) => {
+                    const Icon = option.icon
+                    const active = friendPlaceVisible === option.value
+                    return (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={active ? 'active' : ''}
+                        key={String(option.value)}
+                        onClick={() => setFriendPlaceVisible(option.value)}
+                      >
+                        <span className="mode-radio">{active && <Check size={13} />}</span>
+                        <span className={`mode-icon ${option.tone}`}>
+                          <Icon size={19} />
+                        </span>
+                        <span>
+                          <b>{option.title}</b>
+                          <small>{option.description}</small>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="places-footer-note">
+                  <LockKeyhole size={15} />
+                  <span>
+                    当前选择：
+                    <strong>
+                      {friendPlaceVisibilityOptions.find((item) => item.value === friendPlaceVisible)?.title}
+                    </strong>
+                    。
+                    {friendPlaceVisible
+                      ? '好友会在好友页看到你的默认地址与交通方式。'
+                      : '好友页不会展示你的默认地址与交通方式。'}
+                    {!friendPlaceVisible &&
+                      placeVisibility === 'public' &&
+                      ' 但上方范围仍设为“公开”，好友依然可以在公开出发地列表中看到。'}
+                    活动中的本次出发位置仍按参与人范围共享。
                   </span>
                 </div>
                 <div className="privacy-divider" />
@@ -657,8 +754,54 @@ export default function Profile({ state, refresh, notify }) {
                     。你主动使用组织邀请链接属于本人加入操作，会直接成为成员。
                   </span>
                 </div>
+                <div className="privacy-divider" />
+                <div className="privacy-subhead">
+                  <div>
+                    <h3>好友申请策略</h3>
+                    <p>决定其他用户按完整用户名添加你时，是先由你确认，还是直接成为好友。</p>
+                  </div>
+                </div>
+                <div
+                  className="visibility-options invite-mode-options"
+                  role="radiogroup"
+                  aria-label="好友申请策略"
+                >
+                  {friendRequestModeOptions.map((option) => {
+                    const Icon = option.icon
+                    const active = friendRequestMode === option.value
+                    return (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={active ? 'active' : ''}
+                        key={option.value}
+                        onClick={() => setFriendRequestMode(option.value)}
+                      >
+                        <span className="mode-radio">{active && <Check size={13} />}</span>
+                        <span className={`mode-icon ${option.tone}`}>
+                          <Icon size={19} />
+                        </span>
+                        <span>
+                          <b>{option.title}</b>
+                          <small>{option.description}</small>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="places-footer-note">
+                  <LockKeyhole size={15} />
+                  <span>
+                    当前选择：
+                    <strong>
+                      {friendRequestModeOptions.find((item) => item.value === friendRequestMode)?.title}
+                    </strong>
+                    。成为好友后，对方能否在好友页看到你的默认位置与交通方式，由上方「默认位置对好友可见」决定。
+                  </span>
+                </div>
                 <div className="settings-save-row">
-                  <small>位置范围与组织邀请模式会随个人信息一起保存</small>
+                  <small>位置范围、好友可见性、组织邀请模式与好友申请策略会随个人信息一起保存</small>
                   <Button icon={Save} loading={saving} onClick={saveProfile}>
                     保存个人设置
                   </Button>

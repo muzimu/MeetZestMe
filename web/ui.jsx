@@ -211,6 +211,7 @@ export const visibilityLabel = (value) =>
   ({ activity: '仅活动内可见', org: '组织内可见', public: '公开' })[value] || '仅活动内可见'
 export function memberPlaceLabel(member) {
   if (member?.place) return placeTitle(member.place)
+  if (member?.has_place && member?.friend_place_visible === false) return '默认位置对好友隐藏'
   if (member?.has_place && member?.place_visibility === 'activity') return '位置仅活动内可见'
   if (member?.has_place) return '默认位置暂不可见'
   return '尚未设置默认位置'

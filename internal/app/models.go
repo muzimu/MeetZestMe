@@ -25,6 +25,10 @@ const (
 	eventVisibilityPublic   = "public"
 	orgInviteDirect         = "direct"
 	orgInviteApproval       = "approval"
+	friendRequestDirect     = "direct"
+	friendRequestApproval   = "approval"
+	friendshipPending       = "pending"
+	friendshipAccepted      = "accepted"
 	membershipMember        = "member"
 	membershipAdmin         = "admin"
 	membershipPending       = "pending"
@@ -32,18 +36,20 @@ const (
 )
 
 type User struct {
-	ID                int     `gorm:"primaryKey"`
-	Username          string  `gorm:"size:64;not null;uniqueIndex"`
-	Email             *string `gorm:"size:128;uniqueIndex"`
-	Password          string  `gorm:"type:text;not null;default:''"`
-	PasswordSetupSeen bool    `gorm:"not null;default:false"`
-	Name              string  `gorm:"type:text;not null"`
-	Avatar            string  `gorm:"type:text;not null;default:''"`
-	Places            string  `gorm:"type:text;not null;default:'[]'"`
-	PlaceVisibility   string  `gorm:"size:16;not null;default:'activity'"`
-	OrgInviteMode     string  `gorm:"size:16;not null;default:'direct'"`
-	Quota             int     `gorm:"not null;default:3"`
-	Caps              string  `gorm:"type:text;not null;default:'{}'"`
+	ID                 int     `gorm:"primaryKey"`
+	Username           string  `gorm:"size:64;not null;uniqueIndex"`
+	Email              *string `gorm:"size:128;uniqueIndex"`
+	Password           string  `gorm:"type:text;not null;default:''"`
+	PasswordSetupSeen  bool    `gorm:"not null;default:false"`
+	Name               string  `gorm:"type:text;not null"`
+	Avatar             string  `gorm:"type:text;not null;default:''"`
+	Places             string  `gorm:"type:text;not null;default:'[]'"`
+	PlaceVisibility    string  `gorm:"size:16;not null;default:'activity'"`
+	OrgInviteMode      string  `gorm:"size:16;not null;default:'direct'"`
+	FriendRequestMode  string  `gorm:"size:16;not null;default:'approval'"`
+	FriendPlaceVisible *bool   `gorm:"not null;default:true"`
+	Quota              int     `gorm:"not null;default:3"`
+	Caps               string  `gorm:"type:text;not null;default:'{}'"`
 }
 
 func parsePlaceVisibility(value string) (string, bool) {
@@ -106,6 +112,44 @@ func activeMembershipRole(role string) bool {
 	return role == membershipMember || role == membershipAdmin
 }
 
+func parseFriendRequestMode(value string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case friendRequestApproval:
+		return friendRequestApproval, true
+	case friendRequestDirect:
+		return friendRequestDirect, true
+	default:
+		return "", false
+	}
+}
+
+func normalizeFriendRequestMode(value string) string {
+	if mode, ok := parseFriendRequestMode(value); ok {
+		return mode
+	}
+	return friendRequestApproval
+}
+
+func boolPointer(value bool) *bool {
+	return &value
+}
+
+func friendPlaceVisibleToFriends(user User) bool {
+	return user.FriendPlaceVisible == nil || *user.FriendPlaceVisible
+}
+
+type Friendship struct {
+	ID        int    `gorm:"primaryKey"`
+	UserA     int    `gorm:"not null;uniqueIndex:idx_friendships_pair"`
+	UserB     int    `gorm:"not null;uniqueIndex:idx_friendships_pair"`
+	Requester int    `gorm:"not null"`
+	Status    string `gorm:"size:16;not null;default:'pending';index"`
+	Created   int64  `gorm:"not null"`
+	Updated   int64  `gorm:"not null"`
+}
+
+func (Friendship) TableName() string { return "friendships" }
+
 type Session struct {
 	Token   string `gorm:"primaryKey;size:64"`
 	UID     int    `gorm:"not null;index"`
@@ -133,7 +177,7 @@ func (RateLimit) TableName() string { return "limits" }
 
 type Organization struct {
 	ID      int    `gorm:"primaryKey"`
-	Name    string `gorm:"size:64;not null;uniqueIndex"`
+	Name    string `gorm:"size:255;not null;uniqueIndex"`
 	Owner   int    `gorm:"not null;index"`
 	Invite  string `gorm:"size:64;index"`
 	Expires int64  `gorm:"not null;default:0"`
@@ -226,7 +270,7 @@ type Setting struct {
 
 func (Setting) TableName() string { return "settings" }
 
-var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Organization{}, &Membership{}, &EventRow{}, &EventPlan{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
+var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Friendship{}, &Organization{}, &Membership{}, &EventRow{}, &EventPlan{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
 
 func openDB(cfg config) (*gorm.DB, error) {
 	driver := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
@@ -301,6 +345,17 @@ func openDB(cfg config) (*gorm.DB, error) {
 	).Error; err != nil {
 		return nil, fmt.Errorf("backfill organization invite mode: %w", err)
 	}
+	if err := db.Exec(
+		"UPDATE users SET friend_request_mode = ? WHERE friend_request_mode IS NULL OR friend_request_mode NOT IN (?, ?)",
+		friendRequestApproval,
+		friendRequestApproval,
+		friendRequestDirect,
+	).Error; err != nil {
+		return nil, fmt.Errorf("backfill friend request mode: %w", err)
+	}
+	if err := db.Exec("UPDATE users SET friend_place_visible = TRUE WHERE friend_place_visible IS NULL").Error; err != nil {
+		return nil, fmt.Errorf("backfill friend place visibility: %w", err)
+	}
 	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username))").Error; err != nil {
 		return nil, fmt.Errorf("create case-insensitive username index: %w", err)
 	}
@@ -354,14 +409,16 @@ func seed(db *gorm.DB, cfg config) error {
 				return hashErr
 			}
 			admin = User{
-				Username:        "muzimu",
-				Name:            "muzimu",
-				Password:        string(hash),
-				Places:          "[]",
-				PlaceVisibility: placeVisibilityActivity,
-				OrgInviteMode:   orgInviteDirect,
-				Caps:            "{}",
-				Quota:           3,
+				Username:           "muzimu",
+				Name:               "muzimu",
+				Password:           string(hash),
+				Places:             "[]",
+				PlaceVisibility:    placeVisibilityActivity,
+				OrgInviteMode:      orgInviteDirect,
+				FriendRequestMode:  friendRequestApproval,
+				FriendPlaceVisible: boolPointer(true),
+				Caps:               "{}",
+				Quota:              3,
 			}
 			if err = tx.Create(&admin).Error; err != nil {
 				return err

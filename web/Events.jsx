@@ -9,6 +9,7 @@ import {
   MapPin,
   Plus,
   Sparkles,
+  UserPlus,
   Users,
 } from 'lucide-react'
 import { api } from './api.js'
@@ -137,8 +138,10 @@ function EventVisibilityFields({
   )
 }
 
-export function CreateEventModal({ open, onClose, state, onCreated, notify, preset = '' }) {
+export function CreateEventModal({ open, onClose, state, onCreated, notify, preset = '', friendPreset = [] }) {
   const orgs = state.orgs.filter((org) => isActiveRole(org.role))
+  const friends = state.friends || []
+  const friendPresetKey = friendPreset.join('|')
   const [orgId, setOrgId] = useState('')
   const [title, setTitle] = useState('')
   const [starts, setStarts] = useState('')
@@ -147,11 +150,14 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   const [location, setLocation] = useState('')
   const [contact, setContact] = useState('')
   const [guests, setGuests] = useState(new Set())
+  const [friendGuests, setFriendGuests] = useState(new Set())
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!open) return
     const first = orgs[0]
-    setOrgId(first ? String(first.id) : '')
+    const availableFriends = new Set(friends.map((friend) => friend.id))
+    const presetFriends = [...new Set(friendPreset)].filter((id) => availableFriends.has(id))
+    setOrgId(presetFriends.length ? 'friends' : first ? String(first.id) : friends.length ? 'friends' : '')
     setTitle(preset ? `${preset}小聚` : '')
     const tomorrow = new Date(Date.now() + 86400000)
     tomorrow.setHours(19, 0, 0, 0)
@@ -163,7 +169,10 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
     setLocation('')
     setContact(state.users.find((user) => user.id === state.uid)?.email || '')
     setGuests(new Set())
-  }, [open, preset])
+    setFriendGuests(new Set(presetFriends))
+  }, [open, preset, friendPresetKey])
+  const friendMode = orgId === 'friends'
+  const friendPair = friendMode && friendGuests.size === 1
   const org = orgs.find((item) => String(item.id) === orgId)
   const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
   const selfMember = members.some((member) => member.id === state.uid)
@@ -174,17 +183,27 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
       next.has(id) ? next.delete(id) : next.add(id)
       return next
     })
+  const toggleFriend = (id) =>
+    setFriendGuests((previous) => {
+      const next = new Set(previous)
+      next.has(id) ? next.delete(id) : next.add(id)
+      return next
+    })
   async function submit(event) {
     event.preventDefault()
     if (!orgId) {
-      notify('请先创建或加入一个组织', 'error')
+      notify('请先添加好友，或创建、加入一个组织', 'error')
       return
     }
     if (!title.trim()) {
       notify('给这次聚会起个名字吧', 'error')
       return
     }
-    if (!selfMember && guests.size === 0) {
+    if (friendMode && friendGuests.size === 0) {
+      notify('请至少选择一位好友', 'error')
+      return
+    }
+    if (!friendMode && !selfMember && guests.size === 0) {
       notify('请至少选择一位参与人', 'error')
       return
     }
@@ -204,18 +223,20 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
     }
     setBusy(true)
     try {
+      const body = {
+        Org: friendMode ? 0 : Number(orgId),
+        Title: title.trim(),
+        Starts: starts,
+        Visibility: visibility,
+        Details: details.trim(),
+        Location: location.trim(),
+        Contact: contact.trim(),
+        Guests: friendMode ? [] : [...guests],
+        Friends: friendMode ? [...friendGuests] : [],
+      }
       const id = await api('/api/event', {
         method: 'POST',
-        body: {
-          Org: Number(orgId),
-          Title: title.trim(),
-          Starts: starts,
-          Visibility: visibility,
-          Details: details.trim(),
-          Location: location.trim(),
-          Contact: contact.trim(),
-          Guests: [...guests],
-        },
+        body,
       })
       onCreated(id)
     } catch (error) {
@@ -226,19 +247,19 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   }
   return (
     <Modal open={open} onClose={onClose} title="发起一场新聚会" size="medium">
-      {orgs.length === 0 ? (
+      {orgs.length === 0 && friends.length === 0 ? (
         <EmptyState
-          icon={Users}
-          title="先找到你的圈子"
-          text="活动需要属于一个组织。创建组织或通过邀请加入后，就能邀请伙伴一起选址。"
+          icon={UserPlus}
+          title="先邀请几位伙伴"
+          text="添加好友后可以直接发起双人活动，也可以多选好友自动组建新组织；你仍然可以创建或加入一个组织。"
         >
           <Button
             onClick={() => {
               onClose()
-              window.location.hash = '#/organizations'
+              window.location.hash = '#/friends'
             }}
           >
-            去组织与成员
+            去添加好友
           </Button>
         </EmptyState>
       ) : (
@@ -258,9 +279,10 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
                 value={orgId}
                 onChange={(event) => {
                   setOrgId(event.target.value)
-                  setGuests(new Set())
+                  if (event.target.value !== 'friends') setGuests(new Set())
                 }}
               >
+                {friends.length > 0 && <option value="friends">我的好友</option>}
                 {orgs.map((item) => (
                   <option value={item.id} key={item.id}>
                     {item.name}
@@ -287,10 +309,19 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
           />
           <div className="field">
             <span className="field-label">
-              谁会来参加？<small>{selfMember ? '你已自动加入，可再添加组织伙伴' : '平台管理员请选择活动成员'}</small>
+              谁会来参加？
+              <small>
+                {friendMode
+                  ? friendPair
+                    ? '只选 1 位好友，创建不归属组织的双人活动'
+                    : '选择多位好友，将自动创建新组织'
+                  : selfMember
+                    ? '你已自动加入，可再添加组织伙伴'
+                    : '平台管理员请选择活动成员'}
+              </small>
             </span>
             <div className="member-select-grid">
-              {selfMember && (
+              {(friendMode || selfMember) && (
                 <div className="member-option checked disabled">
                   <Avatar name={selfUser?.name} id={state.uid} avatar={selfUser?.avatar} />
                   <span>
@@ -302,29 +333,59 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
                   </i>
                 </div>
               )}
-              {members
-                .filter((member) => member.id !== state.uid)
-                .map((member) => (
-                  <button
-                    type="button"
-                    key={member.id}
-                    className={`member-option ${guests.has(member.id) ? 'checked' : ''}`}
-                    onClick={() => toggle(member.id)}
-                    aria-pressed={guests.has(member.id)}
-                  >
-                    <Avatar name={member.name} id={member.id} avatar={member.avatar} />
-                    <span>
-                      <b>{member.name}</b>
-                      <small>{memberPlaceLabel(member)}</small>
-                    </span>
-                    <i>{guests.has(member.id) && <Check size={13} />}</i>
-                  </button>
-                ))}
-              {members.length === (selfMember ? 1 : 0) && (
+              {friendMode
+                ? friends.map((friend) => (
+                    <button
+                      type="button"
+                      key={friend.id}
+                      className={`member-option ${friendGuests.has(friend.id) ? 'checked' : ''}`}
+                      onClick={() => toggleFriend(friend.id)}
+                      aria-pressed={friendGuests.has(friend.id)}
+                    >
+                      <Avatar name={friend.name} id={friend.id} avatar={friend.avatar} />
+                      <span>
+                        <b>{friend.name}</b>
+                        <small>{memberPlaceLabel(friend)}</small>
+                      </span>
+                      <i>{friendGuests.has(friend.id) && <Check size={13} />}</i>
+                    </button>
+                  ))
+                : members
+                    .filter((member) => member.id !== state.uid)
+                    .map((member) => (
+                      <button
+                        type="button"
+                        key={member.id}
+                        className={`member-option ${guests.has(member.id) ? 'checked' : ''}`}
+                        onClick={() => toggle(member.id)}
+                        aria-pressed={guests.has(member.id)}
+                      >
+                        <Avatar name={member.name} id={member.id} avatar={member.avatar} />
+                        <span>
+                          <b>{member.name}</b>
+                          <small>{memberPlaceLabel(member)}</small>
+                        </span>
+                        <i>{guests.has(member.id) && <Check size={13} />}</i>
+                      </button>
+                    ))}
+              {!friendMode && members.length === (selfMember ? 1 : 0) && (
                 <div className="hint-box">组织里暂时还没有其他成员。分享邀请链接，邀请朋友加入后就能一起选址。</div>
               )}
             </div>
           </div>
+          {friendMode && (
+            <div className={`hint-box friend-event-rule ${friendPair ? 'pair' : ''}`}>
+              {friendGuests.size === 0 && '选 1 位好友：创建不归属组织的双人活动；选 2 位及以上：自动创建以大家用户名命名的组织。'}
+              {friendGuests.size === 1 && '这是双人活动：不创建组织，也不能再添加其他人；参与人与内部选址始终仅你和这位好友可见。'}
+              {friendGuests.size > 1 &&
+                `将自动创建新组织「${[
+                  selfUser?.username,
+                  ...[...friendGuests]
+                    .map((id) => friends.find((friend) => friend.id === id)?.username)
+                    .filter(Boolean),
+                ].join('、')}」，你将成为组织管理员并可以修改组织名。`}
+            </div>
+          )}
           <div className="modal-actions">
             <Button variant="ghost" onClick={onClose}>
               先不创建
@@ -370,7 +431,11 @@ export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) 
         },
       })
       await onSaved()
-      notify(visibility === 'public' ? '已公开到首页，陌生人现在可以查看详情' : '已改为未公开活动，公开页面不再展示')
+      notify(
+        visibility === 'public'
+          ? '已公开到首页，陌生人现在可以查看详情'
+          : '已改为未公开活动，公开页面不再展示',
+      )
       onClose()
     } catch (error) {
       notify(error.message, 'error')
@@ -379,7 +444,12 @@ export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) 
     }
   }
   return (
-    <Modal open={open && !!event} onClose={busy ? undefined : onClose} title="公开范围与活动详情" size="medium">
+    <Modal
+      open={open && !!event}
+      onClose={busy ? undefined : onClose}
+      title="公开范围与活动详情"
+      size="medium"
+    >
       {event && (
         <form className="form-stack" onSubmit={submit}>
           <EventVisibilityFields
@@ -420,7 +490,7 @@ export function EventCard({ event, state, onOpen, featured = false }) {
       <div className="event-card-main">
         <span className="event-card-labels">
           <span className="event-org">
-            <i /> {org?.name || '组织活动'}
+            <i /> {org?.name || (event.org === 0 ? '好友活动' : '组织活动')}
           </span>
           <EventVisibilityBadge visibility={event.visibility} />
         </span>

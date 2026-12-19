@@ -45,7 +45,7 @@ export function PublicEventCard({ event, onOpen }) {
           <i>
             <Globe2 size={12} /> 公开活动
           </i>
-          <small>{event.organization_name || '组织活动'}</small>
+          <small>{event.organization_name || '好友活动'}</small>
         </span>
         <strong>{event.title}</strong>
         <span className="public-event-summary">{event.details}</span>
@@ -243,7 +243,7 @@ export function PublicActivity({ eventId, navigate, onLogin, authenticated = fal
             <i>
               <Globe2 size={12} /> 公开活动
             </i>
-            <small>{event.organization_name || '组织活动'}</small>
+            <small>{event.organization_name || '好友活动'}</small>
           </span>
           <h1>{event.title}</h1>
           <p>

@@ -162,7 +162,7 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
     org?.members?.filter(
       (member) => isActiveRole(member.role) && !event.Guests.some((guest) => guest.ID === member.id),
     ) || []
-  const canAdd = state.admin || event.Owner === state.uid
+  const canAdd = event.Org > 0 && (state.admin || event.Owner === state.uid)
   useEffect(() => {
     if (open) {
       setChosen(Object.fromEntries(event.Guests.map((guest) => [guest.ID, { ...guest.Place }])))
@@ -232,12 +232,13 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
           <MapPin size={18} />
           <p>
             这里修改的只是<strong>本次活动</strong>
-            的出发位置，不会自动改动成员的个人默认位置，保存后可选择把本次位置设为你的默认位置。只有你自己和平台管理员可以修改你的本次位置。
+            的出发位置，不会自动改动成员的个人默认位置，保存后可选择把本次位置设为你的默认位置。
+            {event.Org === 0 ? '双人好友活动里，只有本人可以修改自己的本次位置。' : '只有你自己和平台管理员可以修改你的本次位置。'}
           </p>
         </div>
         <div className="guest-edit-list">
           {event.Guests.map((guest) => {
-            const editable = state.admin || guest.ID === state.uid
+            const editable = guest.ID === state.uid || (state.admin && event.Org > 0)
             const place = chosen[guest.ID] || guest.Place
             return (
               <article className="guest-edit-card" key={guest.ID}>
@@ -753,7 +754,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     )
   const turns = [...(event.Chats || []), ...localHistory]
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
-  const canManage = state.admin || event.Owner === state.uid
+  const canManage = event.Org === 0 ? event.Owner === state.uid : state.admin || event.Owner === state.uid
   return (
     <div className="page-wrap activity-page">
       <button className="back-link" onClick={() => navigate('events')}>
@@ -763,7 +764,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
         <div className="activity-head-main">
           <div className="activity-title-line">
             <span className="event-org">
-              <i /> {org?.name || '组织活动'}
+              <i /> {org?.name || (event.Org === 0 ? '好友活动' : '组织活动')}
             </span>
             <EventVisibilityBadge visibility={event.Visibility} />
             <span className="status-pill">
@@ -1196,7 +1197,10 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
         <MapPin size={14} />
         <span>地点与路线来自高德地图。AI 只基于真实候选与路线推荐，线下营业、价格和预订以商家为准。</span>
         <span>
-          <LockKeyhole size={14} /> 默认位置按成员隐私范围显示，本次活动使用的位置仅活动参与者可见
+          <LockKeyhole size={14} />{' '}
+          {event.Org === 0
+            ? '双人好友活动不归属任何组织，参与人与内部选址仅你们两人可见'
+            : '默认位置按成员隐私范围与好友可见性设置显示；本次活动使用的位置仅活动参与者可见'}
         </span>
       </div>
       <GuestManager

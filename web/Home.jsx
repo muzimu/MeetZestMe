@@ -323,7 +323,7 @@ export default function Home({ state, navigate, onCreate }) {
                       </span>
                       <span className="event-mini-main">
                         <small>
-                          {org?.name || '组织活动'} · {formatDate(event.starts)}
+                          {org?.name || (event.org === 0 ? '好友活动' : '组织活动')} · {formatDate(event.starts)}
                         </small>
                         <span className="home-event-title-line">
                           <b>{event.title}</b>

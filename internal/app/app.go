@@ -151,6 +151,7 @@ func (a *app) serve() http.Handler {
 		"POST /api/password/setup": a.setupPassword, "POST /api/password/setup/dismiss": a.dismissPasswordSetup,
 		"GET /api/state": a.state, "POST /api/profile": a.profile, "POST /api/profile/default-place": a.defaultPlace, "POST /api/admin/user": a.createUser, "POST /api/admin/quota": a.quota,
 		"POST /api/profile/avatar": a.updateAvatar,
+		"POST /api/friend":         a.friend,
 		"POST /api/org":            a.org, "POST /api/event": a.newEvent, "GET /api/event/{id}": a.event, "POST /api/event/{id}/guest": a.guest,
 		"POST /api/event/{id}/visibility": a.updateEventVisibility,
 		"POST /api/event/{id}/plan":       a.selectPlan,

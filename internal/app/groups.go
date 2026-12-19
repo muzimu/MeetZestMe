@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,17 +14,19 @@ import (
 )
 
 type userView struct {
-	ID              int            `json:"id"`
-	Name            string         `json:"name"`
-	Username        string         `json:"username"`
-	Avatar          string         `json:"avatar"`
-	Email           string         `json:"email"`
-	Places          []Place        `json:"places"`
-	PlaceVisibility string         `json:"place_visibility"`
-	OrgInviteMode   string         `json:"org_invite_mode"`
-	Quota           int            `json:"quota"`
-	Caps            map[string]int `json:"caps"`
-	Usage           map[string]int `json:"usage"`
+	ID                 int            `json:"id"`
+	Name               string         `json:"name"`
+	Username           string         `json:"username"`
+	Avatar             string         `json:"avatar"`
+	Email              string         `json:"email"`
+	Places             []Place        `json:"places"`
+	PlaceVisibility    string         `json:"place_visibility"`
+	OrgInviteMode      string         `json:"org_invite_mode"`
+	FriendRequestMode  string         `json:"friend_request_mode"`
+	FriendPlaceVisible bool           `json:"friend_place_visible"`
+	Quota              int            `json:"quota"`
+	Caps               map[string]int `json:"caps"`
+	Usage              map[string]int `json:"usage"`
 }
 type memberView struct {
 	ID              int    `json:"id"`
@@ -134,7 +137,7 @@ func (a *app) publicEventViews(records []EventRow) ([]publicEventView, error) {
 			seenOwners[record.Owner] = true
 			ownerIDs = append(ownerIDs, record.Owner)
 		}
-		if !seenOrgs[record.Org] {
+		if record.Org != 0 && !seenOrgs[record.Org] {
 			seenOrgs[record.Org] = true
 			orgIDs = append(orgIDs, record.Org)
 		}
@@ -219,17 +222,19 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 			needsPasswordSetup = email != "" && user.Password == "" && !user.PasswordSetupSeen
 		}
 		view := userView{
-			ID:              user.ID,
-			Name:            user.Name,
-			Username:        user.Username,
-			Avatar:          user.Avatar,
-			Email:           email,
-			Places:          decodePlaces(user.Places),
-			PlaceVisibility: normalizePlaceVisibility(user.PlaceVisibility),
-			OrgInviteMode:   normalizeOrgInviteMode(user.OrgInviteMode),
-			Quota:           user.Quota,
-			Caps:            decodeCaps(user.Caps),
-			Usage:           map[string]int{},
+			ID:                 user.ID,
+			Name:               user.Name,
+			Username:           user.Username,
+			Avatar:             user.Avatar,
+			Email:              email,
+			Places:             decodePlaces(user.Places),
+			PlaceVisibility:    normalizePlaceVisibility(user.PlaceVisibility),
+			OrgInviteMode:      normalizeOrgInviteMode(user.OrgInviteMode),
+			FriendRequestMode:  normalizeFriendRequestMode(user.FriendRequestMode),
+			FriendPlaceVisible: friendPlaceVisibleToFriends(user),
+			Quota:              user.Quota,
+			Caps:               decodeCaps(user.Caps),
+			Usage:              map[string]int{},
 		}
 		var usages []DailyUsage
 		a.db.Where("uid = ? AND day = ?", user.ID, day).Find(&usages)
@@ -306,6 +311,17 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 	for _, event := range events {
 		var count int64
 		a.db.Model(&EventGuest{}).Where("event = ?", event.ID).Count(&count)
+		if event.Org == 0 {
+			var mine int64
+			a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&mine)
+			if mine > 0 {
+				eventViews = append(eventViews, eventView{
+					ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts,
+					Visibility: normalizeEventVisibility(event.Visibility), Count: int(count),
+				})
+			}
+			continue
+		}
 		if u.Admin || count > 0 {
 			var mine int64
 			a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&mine)
@@ -319,6 +335,10 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		}
 	}
 	publicEvents, err := a.listPublicEvents()
+	if err != nil {
+		return nil, err
+	}
+	friends, friendRequests, err := a.friendState(u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -339,6 +359,8 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		"events":               eventViews,
 		"public_events":        publicEvents,
 		"public_places":        publicPlaces,
+		"friends":              friends,
+		"friend_requests":      friendRequests,
 		"ai":                   settings,
 	}, nil
 }
@@ -420,6 +442,18 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			return forbidden
 		}
 		switch in.Action {
+		case "rename":
+			name := strings.TrimSpace(in.Name)
+			if !valid(name, 40) {
+				return bad("组织名限 1–40 个字")
+			}
+			if err := tx.Model(&Organization{}).Where("id = ?", in.Org).Update("name", name).Error; err != nil {
+				if errors.Is(err, gorm.ErrDuplicatedKey) {
+					return bad("组织名已被占用")
+				}
+				return err
+			}
+			return nil
 		case "invite":
 			code := token()
 			out["invite"] = code
@@ -580,17 +614,9 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 	return out, err
 }
 
-func addGuest(tx *gorm.DB, event, org, uid int) error {
-	var membership Membership
-	err := tx.Where("org = ? AND uid = ? AND role IN ?", org, uid, []string{membershipMember, membershipAdmin}).First(&membership).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return bad("参与人必须是组织成员，且不能重复添加")
-	}
-	if err != nil {
-		return err
-	}
+func insertGuest(tx *gorm.DB, event, uid int) error {
 	var user User
-	if err = tx.Select("id", "places").First(&user, uid).Error; err != nil {
+	if err := tx.Select("id", "places").First(&user, uid).Error; err != nil {
 		return err
 	}
 	place := Place{Mode: "transit"}
@@ -605,6 +631,18 @@ func addGuest(tx *gorm.DB, event, org, uid int) error {
 		return bad("参与人必须是组织成员，且不能重复添加")
 	}
 	return nil
+}
+
+func addGuest(tx *gorm.DB, event, org, uid int) error {
+	var membership Membership
+	err := tx.Where("org = ? AND uid = ? AND role IN ?", org, uid, []string{membershipMember, membershipAdmin}).First(&membership).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return bad("参与人必须是组织成员，且不能重复添加")
+	}
+	if err != nil {
+		return err
+	}
+	return insertGuest(tx, event, uid)
 }
 
 func sameLocation(a, b string) bool {
@@ -656,6 +694,82 @@ func clearEventResults(tx *gorm.DB, eventIDs ...int) error {
 	}).Error
 }
 
+func friendEventParticipants(tx *gorm.DB, owner int, requested []int) ([]User, error) {
+	seen := map[int]bool{owner: true}
+	friendIDs := make([]int, 0, len(requested))
+	for _, id := range requested {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		friendIDs = append(friendIDs, id)
+	}
+	if len(friendIDs) == 0 {
+		return nil, bad("请至少选择一位好友")
+	}
+	for _, id := range friendIDs {
+		friendship, err := friendshipBetween(lock(tx), owner, id)
+		if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && friendship.Status != friendshipAccepted {
+			return nil, bad("只能选择已经成为好友的用户")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	ids := append([]int{owner}, friendIDs...)
+	var users []User
+	if err := tx.Select("id", "name", "username", "places").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	usersByID := make(map[int]User, len(users))
+	for _, user := range users {
+		usersByID[user.ID] = user
+	}
+	ordered := make([]User, 0, len(ids))
+	for _, id := range ids {
+		user, ok := usersByID[id]
+		if !ok {
+			return nil, bad("所选好友不存在或已失效")
+		}
+		ordered = append(ordered, user)
+	}
+	return ordered, nil
+}
+
+func createFriendOrganization(tx *gorm.DB, owner int, participants []User) (Organization, error) {
+	usernames := make([]string, 0, len(participants))
+	for _, participant := range participants {
+		usernames = append(usernames, participant.Username)
+	}
+	base := []rune(strings.Join(usernames, "、"))
+	if len(base) == 0 || len(base) > 255 {
+		return Organization{}, bad("一起发起的好友较多，自动组织名超过 255 字，请减少选择的好友")
+	}
+	for suffix := 1; suffix <= 9999; suffix++ {
+		name := string(base)
+		if suffix > 1 {
+			marker := []rune(fmt.Sprintf("（%d）", suffix))
+			if len(marker) >= 255 {
+				return Organization{}, bad("无法生成可用的组织名")
+			}
+			prefix := base
+			if len(prefix)+len(marker) > 255 {
+				prefix = prefix[:255-len(marker)]
+			}
+			name = string(prefix) + string(marker)
+		}
+		org := Organization{Name: name, Owner: owner}
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&org)
+		if result.Error != nil {
+			return Organization{}, result.Error
+		}
+		if result.RowsAffected == 1 {
+			return org, nil
+		}
+	}
+	return Organization{}, bad("同名组织过多，请先修改已有组织名")
+}
+
 func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	var in struct {
 		Org               int
@@ -664,6 +778,7 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 		Details, Location string
 		Contact           string
 		Guests            []int
+		Friends           []int
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -682,6 +797,47 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	}
 	var event EventRow
 	err = a.transaction(func(tx *gorm.DB) error {
+		orgID := in.Org
+		if in.Org == 0 {
+			requestedFriends := in.Friends
+			if len(requestedFriends) == 0 {
+				requestedFriends = in.Guests
+			}
+			participants, err := friendEventParticipants(tx, u.ID, requestedFriends)
+			if err != nil {
+				return err
+			}
+			if len(participants) == 2 {
+				orgID = 0
+			} else {
+				org, err := createFriendOrganization(tx, u.ID, participants)
+				if err != nil {
+					return err
+				}
+				orgID = org.ID
+				if err := tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: membershipAdmin}).Error; err != nil {
+					return err
+				}
+				for _, participant := range participants[1:] {
+					if err := tx.Create(&Membership{Org: org.ID, UID: participant.ID, Role: membershipMember}).Error; err != nil {
+						return err
+					}
+				}
+			}
+			event = EventRow{
+				Org: orgID, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts,
+				Visibility: visibility, Details: details, Location: location, Contact: contact,
+			}
+			if err := tx.Create(&event).Error; err != nil {
+				return err
+			}
+			for _, participant := range participants {
+				if err := insertGuest(tx, event.ID, participant.ID); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		var org Organization
 		if err := tx.First(&org, in.Org).Error; err != nil {
 			return err
@@ -739,7 +895,16 @@ func (a *app) updateEventVisibility(r *http.Request, u actor) (any, error) {
 	if err := a.db.First(&record, integer(r.PathValue("id"))).Error; err != nil {
 		return nil, err
 	}
-	if !u.Admin && record.Owner != u.ID {
+	if record.Org == 0 {
+		var count int64
+		a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", record.ID, u.ID).Count(&count)
+		if count == 0 {
+			return nil, gorm.ErrRecordNotFound
+		}
+		if record.Owner != u.ID {
+			return nil, forbidden
+		}
+	} else if !u.Admin && record.Owner != u.ID {
 		return nil, forbidden
 	}
 	if err := a.db.Model(&record).Updates(map[string]any{
@@ -797,7 +962,7 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	if err := a.db.First(&record, id).Error; err != nil {
 		return Event{}, err
 	}
-	if !u.Admin {
+	if record.Org == 0 || !u.Admin {
 		var count int64
 		a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", record.ID, u.ID).Count(&count)
 		if count == 0 {
@@ -914,7 +1079,7 @@ func (a *app) guest(r *http.Request, u actor) (any, error) {
 				return err
 			}
 		} else {
-			if !u.Admin && u.ID != in.User {
+			if u.ID != in.User && (event.Org == 0 || !u.Admin) {
 				return forbidden
 			}
 			if err := in.Place.validate(); err != nil {

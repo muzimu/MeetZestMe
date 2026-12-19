@@ -9,6 +9,7 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   UserRound,
   Users,
   X,
@@ -20,6 +21,7 @@ import Organizations from './Organizations.jsx'
 import EventsPage, { CreateEventModal } from './Events.jsx'
 import Activity from './Activity.jsx'
 import Profile, { Onboarding } from './Profile.jsx'
+import Friends from './Friends.jsx'
 import Admin from './Admin.jsx'
 import { GuestPortal, PublicActivity, PublicExplorePage } from './Public.jsx'
 import { Avatar, Button, Logo, Spinner, Toasts } from './ui.jsx'
@@ -27,7 +29,7 @@ import { Avatar, Button, Logo, Spinner, Toasts } from './ui.jsx'
 function parseRoute() {
   const raw = window.location.hash.replace(/^#\/?/, '')
   const [name = 'home', id = ''] = raw.split('/')
-  const known = ['home', 'events', 'activity', 'public', 'explore', 'organizations', 'profile', 'admin']
+  const known = ['home', 'events', 'activity', 'public', 'explore', 'friends', 'organizations', 'profile', 'admin']
   return { name: known.includes(name) ? name : 'home', id: id ? Number(id) || id : '' }
 }
 
@@ -63,6 +65,7 @@ function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
   const nav = [
     { key: 'home', label: '首页', icon: Home },
     { key: 'events', label: '我们的聚会', icon: CalendarDays },
+    { key: 'friends', label: '好友', icon: UserPlus },
     { key: 'organizations', label: '组织与伙伴', icon: Users },
     { key: 'profile', label: '我的', icon: UserRound },
     ...(state.admin ? [{ key: 'admin', label: '平台管理', icon: ShieldCheck }] : []),
@@ -185,7 +188,7 @@ function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
             <span>管理</span>
           </button>
         )}
-        {['home', 'events', 'organizations'].includes(route.name) && (
+        {['home', 'events', 'friends', 'organizations'].includes(route.name) && (
           <button className="mobile-fab" onClick={() => onCreate()} aria-label="发起新聚会">
             <Plus size={23} />
           </button>
@@ -202,6 +205,7 @@ export default function App() {
   const [toasts, setToasts] = useState([])
   const [createOpen, setCreateOpen] = useState(false)
   const [createPreset, setCreatePreset] = useState('')
+  const [createFriendIds, setCreateFriendIds] = useState([])
   const [onboardingClosed, setOnboardingClosed] = useState(false)
   const [passwordSetupDismissed, setPasswordSetupDismissed] = useState(false)
   const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') || '')
@@ -294,8 +298,9 @@ export default function App() {
     navigate('activity', id)
     notify('聚会创建成功，开始选个大家都方便的地方吧')
   }
-  function openCreate(preset = '') {
+  function openCreate(preset = '', friendIds = []) {
     setCreatePreset(preset)
+    setCreateFriendIds(friendIds)
     setCreateOpen(true)
   }
   if (!ready)
@@ -336,6 +341,16 @@ export default function App() {
   switch (route.name) {
     case 'events':
       page = <EventsPage state={state} navigate={navigate} onCreate={openCreate} />
+      break
+    case 'friends':
+      page = (
+        <Friends
+          state={state}
+          refresh={refresh}
+          notify={notify}
+          onStartActivity={(friendIds) => openCreate('', friendIds)}
+        />
+      )
       break
     case 'organizations':
       page = <Organizations state={state} refresh={refresh} notify={notify} initialId={route.id} />
@@ -405,6 +420,7 @@ export default function App() {
         onCreated={eventCreated}
         notify={notify}
         preset={createPreset}
+        friendPreset={createFriendIds}
       />
       <SetPasswordModal
         open={needsPasswordSetup}
