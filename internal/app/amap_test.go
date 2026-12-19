@@ -8,10 +8,20 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 func throttledBody(code, info string) map[string]any {
 	return map[string]any{"status": "0", "infocode": code, "info": info}
+}
+
+func TestPOICategoriesPrefersBusinessCategory(t *testing.T) {
+	poi := gjson.Parse(`{"business":{"keytag":"新疆菜"},"type":"餐饮服务;餐饮相关场所;餐饮相关"}`)
+	category, group := poiCategories(poi)
+	if category != "新疆菜" || group != "" {
+		t.Fatalf("categories = %q/%q, want 新疆菜/empty", category, group)
+	}
 }
 
 func TestMapGetRetriesThrottledResponse(t *testing.T) {

@@ -114,6 +114,61 @@ func TestPublicEventVisibilityAndPrivacyBoundary(t *testing.T) {
 	}
 }
 
+func TestStateEventParticipantsMatchGuestsNotOrganizationMembers(t *testing.T) {
+	a := openPrivacyTestApp(t)
+	owner := createPrivacyTestUser(t, a, "event-owner", "发起人", placeVisibilityActivity)
+	orgMember := createPrivacyTestUser(t, a, "org-member", "未参加活动的成员", placeVisibilityActivity)
+	anotherMember := createPrivacyTestUser(t, a, "another-member", "另一位成员", placeVisibilityActivity)
+	org := Organization{Name: "成员很多的组织", Owner: owner.ID}
+	if err := a.db.Create(&org).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, membership := range []Membership{
+		{Org: org.ID, UID: owner.ID, Role: membershipAdmin},
+		{Org: org.ID, UID: orgMember.ID, Role: membershipMember},
+		{Org: org.ID, UID: anotherMember.ID, Role: membershipMember},
+	} {
+		if err := a.db.Create(&membership).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := a.newEvent(publicEventRequest(t, "/api/event", encode(object{
+		"Org": org.ID, "Title": "单人筹备的活动",
+	})), actor{ID: owner.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventID := result.(int)
+
+	var event eventView
+	for _, item := range statePayload(t, a, actor{ID: owner.ID})["events"].([]eventView) {
+		if item.ID == eventID {
+			event = item
+			break
+		}
+	}
+	if event.ID != eventID {
+		t.Fatalf("owner state is missing event %d", eventID)
+	}
+	if event.Count != 1 || len(event.Participants) != 1 || event.Participants[0].ID != owner.ID {
+		t.Fatalf("event count/participants = %d/%+v, want only organizer %d", event.Count, event.Participants, owner.ID)
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"participants":[{"id":`) {
+		t.Fatalf("event payload has no participants field: %s", payload)
+	}
+	if strings.Contains(string(payload), orgMember.Name) || strings.Contains(string(payload), anotherMember.Name) {
+		t.Fatalf("event leaked unrelated organization members: %s", payload)
+	}
+	if events := statePayload(t, a, actor{ID: orgMember.ID})["events"].([]eventView); len(events) != 0 {
+		t.Fatalf("unrelated organization member received events: %+v", events)
+	}
+}
+
 func TestPublicEventUpdateAuthorizationAndHTTPRoutes(t *testing.T) {
 	a := openPrivacyTestApp(t)
 	owner := createPrivacyTestUser(t, a, "update-owner", "Owner", placeVisibilityActivity)

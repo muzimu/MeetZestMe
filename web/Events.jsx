@@ -479,7 +479,6 @@ export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) 
 export function EventCard({ event, state, onOpen, featured = false }) {
   const org = state.orgs.find((item) => item.id === event.org)
   const owner = state.users.find((item) => item.id === event.owner)
-  const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
   const date = event.starts ? new Date(event.starts) : null
   return (
     <button className={`event-card ${featured ? 'event-card-featured' : ''}`} onClick={() => onOpen(event.id)}>
@@ -507,7 +506,7 @@ export function EventCard({ event, state, onOpen, featured = false }) {
         </div>
       </div>
       <div className="event-card-side">
-        <AvatarStack users={members.slice(0, Math.max(event.count, 1))} max={3} />
+        <AvatarStack users={event.participants || []} max={3} />
         <span className="round-arrow">
           <ArrowRight size={17} />
         </span>

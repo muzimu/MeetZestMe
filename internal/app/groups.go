@@ -58,14 +58,20 @@ type orgView struct {
 	Role    string       `json:"role"`
 	Members []memberView `json:"members"`
 }
+type eventParticipantView struct {
+	ID     int    `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar"`
+}
 type eventView struct {
-	ID         int    `json:"id"`
-	Org        int    `json:"org"`
-	Title      string `json:"title"`
-	Owner      int    `json:"owner"`
-	Starts     string `json:"starts"`
-	Visibility string `json:"visibility"`
-	Count      int    `json:"count"`
+	ID           int                    `json:"id"`
+	Org          int                    `json:"org"`
+	Title        string                 `json:"title"`
+	Owner        int                    `json:"owner"`
+	Starts       string                 `json:"starts"`
+	Visibility   string                 `json:"visibility"`
+	Count        int                    `json:"count"`
+	Participants []eventParticipantView `json:"participants"`
 }
 type publicEventView struct {
 	ID               int    `json:"id"`
@@ -201,6 +207,17 @@ func (a *app) publicEventDetail(r *http.Request, _ actor) (any, error) {
 	return a.publicEvent(integer(r.PathValue("id")))
 }
 
+func (a *app) eventParticipants(eventID int) ([]eventParticipantView, error) {
+	participants := []eventParticipantView{}
+	err := a.db.Table("users").
+		Select("users.id, users.name, users.avatar").
+		Joins("JOIN guests ON guests.uid = users.id").
+		Where("guests.event = ?", eventID).
+		Order("guests.uid").
+		Scan(&participants).Error
+	return participants, err
+}
+
 func (a *app) state(_ *http.Request, u actor) (any, error) {
 	users := []userView{}
 	query := a.db.Order("id")
@@ -309,15 +326,18 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 	}
 	eventViews := []eventView{}
 	for _, event := range events {
-		var count int64
-		a.db.Model(&EventGuest{}).Where("event = ?", event.ID).Count(&count)
+		participants, err := a.eventParticipants(event.ID)
+		if err != nil {
+			return nil, err
+		}
+		count := len(participants)
 		if event.Org == 0 {
 			var mine int64
 			a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&mine)
 			if mine > 0 {
 				eventViews = append(eventViews, eventView{
 					ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts,
-					Visibility: normalizeEventVisibility(event.Visibility), Count: int(count),
+					Visibility: normalizeEventVisibility(event.Visibility), Count: count, Participants: participants,
 				})
 			}
 			continue
@@ -330,7 +350,7 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 			}
 			eventViews = append(eventViews, eventView{
 				ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts,
-				Visibility: normalizeEventVisibility(event.Visibility), Count: int(count),
+				Visibility: normalizeEventVisibility(event.Visibility), Count: count, Participants: participants,
 			})
 		}
 	}

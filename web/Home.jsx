@@ -315,7 +315,6 @@ export default function Home({ state, navigate, onCreate }) {
               <div className="home-event-list">
                 {recent.map((event) => {
                   const org = state.orgs.find((item) => item.id === event.org)
-                  const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
                   return (
                     <button key={event.id} className="home-event-row" onClick={() => navigate('activity', event.id)}>
                       <span className="event-mini-icon">
@@ -330,7 +329,7 @@ export default function Home({ state, navigate, onCreate }) {
                           <EventVisibilityBadge visibility={event.visibility} />
                         </span>
                       </span>
-                      <AvatarStack users={members} max={3} />
+                      <AvatarStack users={event.participants || []} max={3} />
                       <span className="event-count">{event.count} 人</span>
                       <ChevronRight size={17} className="row-chevron" />
                     </button>

@@ -45,6 +45,13 @@ func aroundPOI(id, name, location string, rating, cost float64) map[string]any {
 	}
 }
 
+func aroundPOIWithCategory(id, name, location string, rating, cost float64, category string) map[string]any {
+	p := aroundPOI(id, name, location, rating, cost)
+	p["type"] = "餐饮服务;餐饮相关场所;餐饮相关"
+	p["business"].(map[string]any)["keytag"] = category
+	return p
+}
+
 func aroundBody(pois ...map[string]any) map[string]any {
 	items := make([]map[string]any, 0, len(pois))
 	items = append(items, pois...)
@@ -185,6 +192,64 @@ func TestPlanExpandsSearchToDistantStores(t *testing.T) {
 	}
 	if saved.Revision != 1 || saved.Stale || saved.Result == "" {
 		t.Fatalf("saved event = revision %d stale %v result length %d", saved.Revision, saved.Stale, len(saved.Result))
+	}
+}
+
+func TestPlanExpandsSparseVenueSearchByCategory(t *testing.T) {
+	guest := Guest{
+		ID: 1, Name: "muzimu",
+		Place: Place{ID: "g1", Name: "回龙观村中区", Address: "北京市昌平区龙域中路9号", Location: "116.310794,40.062454", City: "110114"},
+	}
+	a, e := newPlanTestApp(t, guest)
+	const keyword = "哈马尔罕·丝路美食清真餐厅(大钟寺店)"
+	old := Place{ID: "target", Name: keyword, Address: "北京市海淀区四道口北街", Location: "116.342220,39.964169", City: "110108", Rating: 4.6, Cost: 117}
+	e.Result = &Result{
+		Options:    Options{Keyword: keyword, Count: 5, Sort: "balanced"},
+		Venues:     []Place{old},
+		Candidates: []Candidate{{Place: old}},
+	}
+	target := aroundPOIWithCategory("target", keyword, "116.342220,39.964169", 4.6, 117, "新疆菜")
+	related := []map[string]any{
+		target,
+		aroundPOIWithCategory("x1", "金丝特餐厅·新疆巴州", "116.350000,39.950000", 4.8, 118, "新疆菜"),
+		aroundPOIWithCategory("x2", "尤苏福新疆美食", "116.360000,39.960000", 4.5, 63, "西北菜"),
+		aroundPOIWithCategory("x3", "撒拉花儿·新疆味道", "116.370000,39.970000", 4.6, 73, "新疆菜"),
+		aroundPOIWithCategory("x4", "巴依老爷新疆美食", "116.380000,39.980000", 4.4, 83, "新疆菜"),
+		aroundPOIWithCategory("x5", "丝路人家·清真西北菜", "116.390000,39.990000", 4.3, 56, "西北菜"),
+	}
+	var searched []string
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		if strings.HasSuffix(r.URL.Path, "/v5/place/around") {
+			searched = append(searched, r.URL.Query().Get("keywords"))
+			if r.URL.Query().Get("keywords") == "新疆菜" {
+				return aroundBody(related...)
+			}
+			return aroundBody(target)
+		}
+		if strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated") {
+			return map[string]any{"status": "1", "route": map[string]any{"transits": []map[string]any{{
+				"cost": map[string]any{"duration": "1200"}, "distance": "8000",
+			}}}}
+		}
+		return map[string]any{"status": "0", "info": "unexpected path"}
+	})
+
+	result, err := a.plan(context.Background(), actor{ID: 1}, e, Options{Keyword: keyword, Count: 5, Reuse: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Candidates) != 5 {
+		t.Fatalf("candidates = %d, want 5", len(result.Candidates))
+	}
+	if !slices.Contains(searched, "新疆菜") {
+		t.Fatalf("searched keywords = %v, want category expansion", searched)
+	}
+	ids := make([]string, 0, len(result.Candidates))
+	for _, candidate := range result.Candidates {
+		ids = append(ids, candidate.Place.ID)
+	}
+	if !slices.Contains(ids, "target") {
+		t.Fatalf("expanded candidates = %v, want original target retained", ids)
 	}
 }
 

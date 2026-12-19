@@ -24,9 +24,56 @@ type Place struct {
 	ID, Name, Address, Location, City, Label, Mode string
 	Strategy                                       *int
 	Rating, Cost                                   float64
+	Category, CategoryGroup                        string
 }
 
 var adcode = regexp.MustCompile(`^\d{6}$`)
+
+var genericPOICategories = map[string]bool{
+	"其他": true, "其它": true, "地名地址信息": true, "道路附属设施": true,
+	"交通设施服务": true, "通行设施": true, "生活服务": true, "商务住宅": true,
+	"公司企业": true, "政府机构及社会团体": true, "体育休闲服务": true,
+	"餐饮服务": true, "餐饮相关场所": true, "餐饮相关": true,
+}
+
+func poiCategoryParts(raw string) []string {
+	var out []string
+	for _, group := range strings.Split(raw, "|") {
+		parts := strings.FieldsFunc(group, func(r rune) bool {
+			return r == ',' || r == '，' || r == ';' || r == '；' || r == '、'
+		})
+		for i := len(parts) - 1; i >= 0; i-- {
+			part := strings.TrimSpace(parts[i])
+			if !valid(part, 24) || genericPOICategories[part] || slices.Contains(out, part) {
+				continue
+			}
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func poiCategories(p gjson.Result) (string, string) {
+	var categories []string
+	for _, raw := range []string{
+		p.Get("business.keytag").String(),
+		p.Get("business.rectag").String(),
+		p.Get("type").String(),
+	} {
+		for _, part := range poiCategoryParts(raw) {
+			if !slices.Contains(categories, part) {
+				categories = append(categories, part)
+			}
+		}
+	}
+	if len(categories) == 0 {
+		return "", ""
+	}
+	if len(categories) == 1 {
+		return categories[0], ""
+	}
+	return categories[0], categories[1]
+}
 
 func coordinates(s string) (float64, float64, bool) {
 	a, b, _ := strings.Cut(s, ",")
@@ -206,7 +253,8 @@ func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([
 	}
 	out := []Place{}
 	for _, p := range data.Get("pois").Array() {
-		x := Place{ID: p.Get("id").String(), Name: p.Get("name").String(), Address: p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(), Location: p.Get("location").String(), City: p.Get("adcode").String(), Rating: p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float()}
+		category, group := poiCategories(p)
+		x := Place{ID: p.Get("id").String(), Name: p.Get("name").String(), Address: p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(), Location: p.Get("location").String(), City: p.Get("adcode").String(), Rating: p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float(), Category: category, CategoryGroup: group}
 		if x.validate() == nil {
 			out = append(out, x)
 		}

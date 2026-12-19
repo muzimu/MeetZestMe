@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"slices"
@@ -95,6 +96,56 @@ func orderCandidates(candidates []Candidate, strategy string) {
 		}
 		return result
 	})
+}
+
+func placeKey(p Place) string {
+	if p.ID != "" {
+		return p.ID
+	}
+	return p.Name + "@" + p.Location
+}
+
+func relatedKeywords(venues []Place, original string) []string {
+	seen := map[string]bool{}
+	if keyword := strings.TrimSpace(original); keyword != "" {
+		seen[keyword] = true
+	}
+	var out []string
+	add := func(keyword string) {
+		keyword = strings.TrimSpace(keyword)
+		if keyword == "" || seen[keyword] {
+			return
+		}
+		seen[keyword] = true
+		out = append(out, keyword)
+	}
+	for _, venue := range venues {
+		add(venue.Category)
+		add(venue.CategoryGroup)
+	}
+	return out
+}
+
+func mergeVenues(current, incoming []Place, minRating float64, limit int) ([]Place, int) {
+	out := slices.Clone(current)
+	seen := make(map[string]bool, len(out)+len(incoming))
+	for _, venue := range out {
+		seen[placeKey(venue)] = true
+	}
+	added := 0
+	for _, venue := range incoming {
+		if len(out) >= limit {
+			break
+		}
+		key := placeKey(venue)
+		if seen[key] || venue.Rating < minRating {
+			continue
+		}
+		seen[key] = true
+		out = append(out, venue)
+		added++
+	}
+	return out, added
 }
 
 func validateOptions(opts *Options, e Event) error {
@@ -278,6 +329,7 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		return result, nil
 	}
 	if opts.Reuse && e.Result != nil && len(e.Result.Candidates) > 0 &&
+		len(e.Result.Candidates) >= opts.Count &&
 		opts.Count == e.Result.Options.Count && opts.MinRating == e.Result.Options.MinRating &&
 		opts.Departure == e.Result.Options.Departure && opts.Traffic == e.Result.Options.Traffic &&
 		opts.Keyword == e.Result.Options.Keyword {
@@ -319,11 +371,11 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		orderCandidates(result.Candidates, opts.Sort)
 		return save()
 	}
-	if opts.Reuse && e.Result != nil {
+	if opts.Reuse && e.Result != nil &&
+		opts.Keyword == e.Result.Options.Keyword && opts.MinRating == e.Result.Options.MinRating &&
+		opts.Traffic == e.Result.Options.Traffic && len(e.Result.Venues) >= opts.Count {
 		result.Center = e.Result.Center
-		result.Venues = e.Result.Venues
-		result.Options.Keyword = e.Result.Options.Keyword
-		result.Options.Traffic = e.Result.Options.Traffic
+		result.Venues = slices.Clone(e.Result.Venues[:opts.Count])
 	} else {
 		center, radius, err := a.maps.midpoint(ctx, e, opts)
 		if err != nil {
@@ -340,6 +392,22 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 				return nil, bad(fmt.Sprintf("50 公里内没有找到「%s」，试试其他关键词", opts.Keyword))
 			}
 			return nil, bad("50 公里内没有符合条件的地点，试试其他关键词或降低评分要求")
+		}
+		log.Printf("plan event=%d keyword=%q requested=%d primary=%d", e.ID, opts.Keyword, opts.Count, len(result.Venues))
+		if len(result.Venues) < opts.Count {
+			for _, keyword := range relatedKeywords(result.Venues, opts.Keyword) {
+				if len(result.Venues) >= opts.Count {
+					break
+				}
+				related, _, err := a.maps.nearby(ctx, keyword, center, radius, opts.MinRating, min(25, opts.Count+len(result.Venues)))
+				if err != nil {
+					log.Printf("plan expansion event=%d keyword=%q failed: %v", e.ID, keyword, err)
+					continue
+				}
+				var added int
+				result.Venues, added = mergeVenues(result.Venues, related, opts.MinRating, opts.Count)
+				log.Printf("plan expansion event=%d keyword=%q via=%q added=%d total=%d", e.ID, opts.Keyword, keyword, added, len(result.Venues))
+			}
 		}
 	}
 	if len(result.Venues) == 0 {
