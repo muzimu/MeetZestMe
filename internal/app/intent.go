@@ -271,7 +271,7 @@ func decodeIntent(content []byte) (intentPatch, error) {
 		if err != nil {
 			return intentPatch{}, err
 		}
-		if sort != "mean" && sort != "variance" && sort != "balanced" && sort != "rating" {
+		if !validSort(sort) {
 			return intentPatch{}, errors.New("invalid sort")
 		}
 		patch.Sort = &sort

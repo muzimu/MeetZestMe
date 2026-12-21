@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"gorm.io/gorm"
 )
 
 type Options struct {
@@ -242,6 +240,10 @@ func regionalPool(regions [][]Place, opts Options) []Place {
 	return pool
 }
 
+func validSort(strategy string) bool {
+	return slices.Contains([]string{"balanced", "mean", "variance", "rating"}, strategy)
+}
+
 func validateOptions(opts *Options, e Event) error {
 	if opts.Count == 0 {
 		opts.Count = 5
@@ -255,7 +257,7 @@ func validateOptions(opts *Options, e Event) error {
 		opts.MinCostExclusive && opts.MinCost <= 0 || opts.MaxCostExclusive && opts.MaxCost <= 0 ||
 		opts.MaxCost > 0 && opts.MinCost > opts.MaxCost ||
 		opts.MinCost > 0 && opts.MinCost == opts.MaxCost && (opts.MinCostExclusive || opts.MaxCostExclusive) ||
-		!slices.Contains([]string{"balanced", "mean", "variance", "rating"}, opts.Sort) {
+		!validSort(opts.Sort) {
 		return bad("请检查候选数、评分、人均预算或排序方式")
 	}
 	if opts.Departure != "" {
@@ -827,78 +829,8 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 	ctx, cancel := context.WithTimeout(ctx, 210*time.Second)
 	defer cancel()
 	result := &Result{Options: opts}
-	reuse := opts.Reuse && e.Result != nil
-	save := func() (*Result, error) {
-		encoded := encode(result)
-		now := time.Now().Unix()
-		err := a.transaction(func(tx *gorm.DB) error {
-			planID := 0
-			if reuse && e.ActivePlan > 0 {
-				var plan EventPlan
-				err := tx.Where("id = ? AND event = ?", e.ActivePlan, e.ID).First(&plan).Error
-				if err == nil {
-					if err := tx.Model(&EventPlan{}).Where("id = ?", plan.ID).Updates(map[string]any{"result": encoded, "updated": now}).Error; err != nil {
-						return err
-					}
-					planID = plan.ID
-				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-					return err
-				}
-			}
-			if planID == 0 {
-				title := strings.TrimSpace(result.Options.Keyword)
-				if title == "" {
-					title = "未命名方案"
-				}
-				plan := EventPlan{Event: e.ID, Title: title, Result: encoded, Created: now, Updated: now}
-				if err := tx.Create(&plan).Error; err != nil {
-					return err
-				}
-				planID = plan.ID
-			}
-			update := tx.Model(&EventRow{}).Where("id = ? AND revision = ?", e.ID, e.Revision).Updates(map[string]any{
-				"result": encoded, "active_plan": planID, "stale": false, "revision": gorm.Expr("revision + 1"),
-			})
-			if update.Error != nil {
-				return update.Error
-			}
-			if update.RowsAffected == 0 {
-				return bad("活动已更新，请刷新后重试")
-			}
-			var ids []int
-			if err := tx.Model(&EventPlan{}).Where("event = ?", e.ID).Order("created ASC, id ASC").Pluck("id", &ids).Error; err != nil {
-				return err
-			}
-			if len(ids) > maxEventPlans {
-				drop := ids[:len(ids)-maxEventPlans]
-				prune := drop[:0]
-				for _, id := range drop {
-					if id != planID {
-						prune = append(prune, id)
-					}
-				}
-				if len(prune) > 0 {
-					if err := tx.Where("id IN ?", prune).Delete(&EventPlan{}).Error; err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		return result, nil
-	}
-	if opts.Reuse && e.Result != nil && len(e.Result.Candidates) > 0 &&
-		len(e.Result.Candidates) >= opts.Count &&
-		opts.Count == e.Result.Options.Count && opts.MinRating == e.Result.Options.MinRating &&
-		opts.MinRatingExclusive == e.Result.Options.MinRatingExclusive &&
-		opts.MinCost == e.Result.Options.MinCost && opts.MaxCost == e.Result.Options.MaxCost &&
-		opts.MinCostExclusive == e.Result.Options.MinCostExclusive &&
-		opts.MaxCostExclusive == e.Result.Options.MaxCostExclusive &&
-		opts.Departure == e.Result.Options.Departure && opts.Traffic == e.Result.Options.Traffic &&
-		opts.Keyword == e.Result.Options.Keyword {
+	if opts.Reuse && !e.Stale && e.Result != nil && sameReuseOptions(opts, e.Result.Options) &&
+		len(e.Result.Candidates) > 0 && (e.ActivePlan > 0 || len(e.Result.Candidates) >= opts.Count) {
 		result.Center = e.Result.Center
 		result.Venues = slices.Clone(e.Result.Venues)
 		result.Candidates = slices.Clone(e.Result.Candidates)
@@ -907,6 +839,7 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		retries.SetLimit(6)
 		for i := range result.Candidates {
 			candidate := &result.Candidates[i]
+			candidate.Routes = slices.Clone(candidate.Routes)
 			for j := range candidate.Routes {
 				route := &candidate.Routes[j]
 				if route.Error == "" {
@@ -931,11 +864,19 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		if ctx.Err() != nil {
 			return nil, bad("路线计算超时，请减少候选数重试")
 		}
+		repaired := false
 		for i := range result.Candidates {
-			result.Candidates[i].measure()
+			candidate := &result.Candidates[i]
+			candidate.measure()
+			if candidate.Missing < e.Result.Candidates[i].Missing {
+				repaired = true
+			}
 		}
-		orderCandidates(result.Candidates, opts.Sort)
-		return save()
+		result.sortBy(opts.Sort)
+		if err := a.saveReusedPlan(e, u.ID, result, repaired); err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 	if opts.Reuse && e.Result != nil &&
 		opts.Keyword == e.Result.Options.Keyword && opts.MinRating == e.Result.Options.MinRating &&
@@ -1040,9 +981,11 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 	for i := range result.Candidates {
 		result.Venues[i] = result.Candidates[i].Place
 	}
-	return save()
+	if err := a.saveNewPlan(e, u.ID, result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
-
 func (a *app) search(r *http.Request, u actor) (any, error) {
 	var opts Options
 	if err := decode(r, &opts); err != nil {

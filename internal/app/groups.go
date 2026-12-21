@@ -706,12 +706,16 @@ func clearEventResults(tx *gorm.DB, eventIDs ...int) error {
 	if len(eventIDs) == 0 {
 		return nil
 	}
+	if err := tx.Model(&EventRow{}).Where("id IN ?", eventIDs).Updates(map[string]any{
+		"revision": gorm.Expr("revision + 1"), "guest_revision": gorm.Expr("guest_revision + 1"),
+		"stale": false, "result": "", "active_plan": 0,
+	}).Error; err != nil {
+		return err
+	}
 	if err := tx.Where("event IN ?", eventIDs).Delete(&EventPlan{}).Error; err != nil {
 		return err
 	}
-	return tx.Model(&EventRow{}).Where("id IN ?", eventIDs).Updates(map[string]any{
-		"revision": gorm.Expr("revision + 1"), "stale": false, "result": "", "active_plan": 0,
-	}).Error
+	return tx.Model(&EventViewState{}).Where("event IN ?", eventIDs).Update("plan", 0).Error
 }
 
 func friendEventParticipants(tx *gorm.DB, owner int, requested []int) ([]User, error) {
@@ -799,6 +803,7 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 		Contact           string
 		Guests            []int
 		Friends           []int
+		AllowGuestSetPlan *bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -815,9 +820,12 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var event EventRow
+	event := EventRow{
+		Org: in.Org, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts,
+		Visibility: visibility, Details: details, Location: location, Contact: contact,
+		AllowGuestSetPlan: in.AllowGuestSetPlan,
+	}
 	err = a.transaction(func(tx *gorm.DB) error {
-		orgID := in.Org
 		if in.Org == 0 {
 			requestedFriends := in.Friends
 			if len(requestedFriends) == 0 {
@@ -827,14 +835,12 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 			if err != nil {
 				return err
 			}
-			if len(participants) == 2 {
-				orgID = 0
-			} else {
+			if len(participants) > 2 {
 				org, err := createFriendOrganization(tx, u.ID, participants)
 				if err != nil {
 					return err
 				}
-				orgID = org.ID
+				event.Org = org.ID
 				if err := tx.Create(&Membership{Org: org.ID, UID: u.ID, Role: membershipAdmin}).Error; err != nil {
 					return err
 				}
@@ -843,10 +849,6 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 						return err
 					}
 				}
-			}
-			event = EventRow{
-				Org: orgID, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts,
-				Visibility: visibility, Details: details, Location: location, Contact: contact,
 			}
 			if err := tx.Create(&event).Error; err != nil {
 				return err
@@ -861,10 +863,6 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 		var org Organization
 		if err := tx.First(&org, in.Org).Error; err != nil {
 			return err
-		}
-		event = EventRow{
-			Org: in.Org, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts,
-			Visibility: visibility, Details: details, Location: location, Contact: contact,
 		}
 		if err := tx.Create(&event).Error; err != nil {
 			return err
@@ -945,6 +943,9 @@ type Guest struct {
 	Place  Place
 }
 type ChatView struct {
+	ID       int    `json:"id"`
+	UID      int    `json:"uid"`
+	Avatar   string `json:"avatar"`
 	Name     string `json:"name"`
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
@@ -952,131 +953,159 @@ type ChatView struct {
 	Time     int64  `json:"time"`
 }
 type PlanView struct {
-	ID      int    `json:"ID"`
-	Title   string `json:"Title"`
-	Count   int    `json:"Count"`
-	Created int64  `json:"Created"`
-	Updated int64  `json:"Updated"`
+	ID      int                  `json:"ID"`
+	Creator eventParticipantView `json:"Creator"`
+	Options Options              `json:"Options"`
+	Preview string               `json:"Preview"`
+	Title   string               `json:"Title"`
+	Count   int                  `json:"Count"`
+	Created int64                `json:"Created"`
+	Updated int64                `json:"Updated"`
 }
 type Event struct {
-	ID         int        `json:"ID"`
-	Org        int        `json:"Org"`
-	Owner      int        `json:"Owner"`
-	Revision   int        `json:"Revision"`
-	Title      string     `json:"Title"`
-	Starts     string     `json:"Starts"`
-	Visibility string     `json:"Visibility"`
-	Details    string     `json:"Details"`
-	Location   string     `json:"Location"`
-	Contact    string     `json:"Contact"`
-	Guests     []Guest    `json:"Guests"`
-	Result     *Result    `json:"Result"`
-	ActivePlan int        `json:"ActivePlan"`
-	Plans      []PlanView `json:"Plans"`
-	Stale      bool       `json:"Stale"`
-	Chats      []ChatView `json:"Chats"`
+	guestRevision     int
+	ID                int        `json:"ID"`
+	Org               int        `json:"Org"`
+	Owner             int        `json:"Owner"`
+	Revision          int        `json:"Revision"`
+	Title             string     `json:"Title"`
+	Starts            string     `json:"Starts"`
+	Visibility        string     `json:"Visibility"`
+	Details           string     `json:"Details"`
+	Location          string     `json:"Location"`
+	Contact           string     `json:"Contact"`
+	Guests            []Guest    `json:"Guests"`
+	Result            *Result    `json:"Result"`
+	ActivePlan        int        `json:"ActivePlan"` // 本人正在查看的方案
+	Sort              string     `json:"Sort"`
+	CurrentPlan       int        `json:"CurrentPlan"` // 活动共同选定的方案
+	CanSetCurrentPlan bool       `json:"CanSetCurrentPlan"`
+	Plans             []PlanView `json:"Plans"`
+	Stale             bool       `json:"Stale"`
+	Chats             []ChatView `json:"Chats"`
 }
 
 func (a *app) loadEvent(id int, u actor) (Event, error) {
-	var record EventRow
-	if err := a.db.First(&record, id).Error; err != nil {
+	record, canSet, err := eventForUser(a.db, id, u, false)
+	if err != nil {
 		return Event{}, err
-	}
-	if record.Org == 0 || !u.Admin {
-		var count int64
-		a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", record.ID, u.ID).Count(&count)
-		if count == 0 {
-			return Event{}, gorm.ErrRecordNotFound
-		}
 	}
 	event := Event{
 		ID: record.ID, Org: record.Org, Owner: record.Owner, Revision: record.Revision, Title: record.Title,
 		Starts: record.Starts, Visibility: normalizeEventVisibility(record.Visibility), Details: record.Details,
 		Location: record.Location, Contact: record.Contact, Stale: record.Stale,
+		guestRevision: record.GuestRevision, CurrentPlan: record.ActivePlan, CanSetCurrentPlan: canSet,
 	}
 	var plans []EventPlan
 	if err := a.db.Where("event = ?", id).Order("created DESC, id DESC").Find(&plans).Error; err != nil {
 		return event, err
 	}
-	event.Plans = []PlanView{}
-	active := -1
-	for i, plan := range plans {
-		var result Result
-		_ = json.Unmarshal([]byte(plan.Result), &result)
-		if plan.ID == record.ActivePlan {
-			active = i
-		}
-		event.Plans = append(event.Plans, PlanView{
-			ID: plan.ID, Title: plan.Title, Count: len(result.Candidates), Created: plan.Created, Updated: plan.Updated,
-		})
-	}
-	if active < 0 && len(plans) > 0 {
-		active = 0
-	}
-	if active >= 0 {
-		event.ActivePlan = plans[active].ID
-		var result Result
-		if err := json.Unmarshal([]byte(plans[active].Result), &result); err == nil {
-			event.Result = &result
-		}
-	} else if record.Result != "" {
-		var result Result
-		if err := json.Unmarshal([]byte(record.Result), &result); err == nil {
-			event.Result = &result
-		}
-	}
 	var guests []EventGuest
 	if err := a.db.Where("event = ?", id).Order("uid").Find(&guests).Error; err != nil {
 		return event, err
 	}
-	event.Guests = []Guest{}
+	var chats []ChatLog
+	if err := a.db.Where("event = ?", id).Order("id DESC").Limit(25).Find(&chats).Error; err != nil {
+		return event, err
+	}
+
+	// 方案和讨论也可能来自未列入参与人名单的组织活动管理员。
+	ids := make([]int, 0, len(guests)+len(plans)+len(chats))
 	for _, guest := range guests {
-		var user User
-		if err := a.db.Select("id", "name", "avatar").First(&user, guest.UID).Error; err != nil {
-			return event, err
+		ids = append(ids, guest.UID)
+	}
+	for _, plan := range plans {
+		ids = append(ids, plan.Creator)
+	}
+	for _, chat := range chats {
+		ids = append(ids, chat.UID)
+	}
+	var users []eventParticipantView
+	if err := a.db.Model(&User{}).Select("id", "name", "avatar").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return event, err
+	}
+	people := make(map[int]eventParticipantView, len(users))
+	for _, user := range users {
+		people[user.ID] = user
+	}
+	event.Guests = make([]Guest, 0, len(guests))
+	for _, guest := range guests {
+		user, ok := people[guest.UID]
+		if !ok {
+			return event, gorm.ErrRecordNotFound
 		}
 		var place Place
 		_ = json.Unmarshal([]byte(guest.Place), &place)
 		event.Guests = append(event.Guests, Guest{ID: user.ID, Name: user.Name, Avatar: user.Avatar, Place: place})
 	}
-	var chats []ChatLog
-	a.db.Where("event = ?", id).Order("id DESC").Limit(25).Find(&chats)
-	event.Chats = []ChatView{}
+	event.Chats = make([]ChatView, 0, len(chats))
 	for _, chat := range slices.Backward(chats) {
-
-		var user User
-		a.db.Select("name").First(&user, chat.UID)
-		event.Chats = append(event.Chats, ChatView{Name: user.Name, Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created})
+		user := people[chat.UID]
+		event.Chats = append(event.Chats, ChatView{
+			ID: chat.ID, UID: chat.UID, Name: user.Name, Avatar: user.Avatar,
+			Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created,
+		})
+	}
+	if err := a.loadPlans(&event, record, plans, people, u.ID); err != nil {
+		return event, err
 	}
 	return event, nil
 }
 func (a *app) event(r *http.Request, u actor) (any, error) {
-	return a.loadEvent(integer(r.PathValue("id")), u)
+	id := integer(r.PathValue("id"))
+	if since := r.URL.Query().Get("revision"); since != "" {
+		var record EventRow
+		if err := a.db.Select("id", "org", "owner", "revision").First(&record, id).Error; err != nil {
+			return nil, err
+		}
+		if record.Revision == integer(since) {
+			_, err := eventPermissions(a.db, record, u)
+			return nil, err
+		}
+	}
+	return a.loadEvent(id, u)
 }
 func (a *app) selectPlan(r *http.Request, u actor) (any, error) {
 	var in struct {
-		Plan int
+		Plan       int
+		Sort       string
+		SetCurrent bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	event, err := a.loadEvent(integer(r.PathValue("id")), u)
+	if in.Sort != "" && !validSort(in.Sort) {
+		return nil, bad("排序方式无效")
+	}
+	if in.Plan < 0 || in.Plan == 0 && (in.Sort == "" || in.SetCurrent) {
+		return nil, bad("请选择方案")
+	}
+	id := integer(r.PathValue("id"))
+	err := a.transaction(func(tx *gorm.DB) error {
+		_, canSet, err := eventForUser(tx, id, u, true)
+		if err != nil {
+			return err
+		}
+		if in.SetCurrent && !canSet {
+			return forbidden
+		}
+		if in.Plan > 0 {
+			plan, err := findEventPlan(tx, id, in.Plan)
+			if err != nil {
+				return err
+			}
+			if in.SetCurrent {
+				return tx.Model(&EventRow{}).Where("id = ?", id).Updates(map[string]any{
+					"active_plan": plan.ID, "result": plan.Result, "revision": gorm.Expr("revision + 1"),
+				}).Error
+			}
+		}
+		return saveEventView(tx, EventViewState{Event: id, UID: u.ID, Plan: in.Plan, Sort: in.Sort})
+	})
 	if err != nil {
 		return nil, err
 	}
-	var plan EventPlan
-	if err := a.db.Where("id = ? AND event = ?", in.Plan, event.ID).First(&plan).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, bad("方案不存在或已失效")
-		}
-		return nil, err
-	}
-	if err := a.db.Model(&EventRow{}).Where("id = ?", event.ID).Updates(map[string]any{
-		"result": plan.Result, "active_plan": plan.ID,
-	}).Error; err != nil {
-		return nil, err
-	}
-	return a.loadEvent(event.ID, u)
+	return a.loadEvent(id, u)
 }
 func (a *app) guest(r *http.Request, u actor) (any, error) {
 	var in struct {

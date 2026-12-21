@@ -151,6 +151,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   const [contact, setContact] = useState('')
   const [guests, setGuests] = useState(new Set())
   const [friendGuests, setFriendGuests] = useState(new Set())
+  const [allowGuestSetPlan, setAllowGuestSetPlan] = useState(true)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!open) return
@@ -170,6 +171,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
     setContact(state.users.find((user) => user.id === state.uid)?.email || '')
     setGuests(new Set())
     setFriendGuests(new Set(presetFriends))
+    setAllowGuestSetPlan(true)
   }, [open, preset, friendPresetKey])
   const friendMode = orgId === 'friends'
   const friendPair = friendMode && friendGuests.size === 1
@@ -233,6 +235,7 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
         Contact: contact.trim(),
         Guests: friendMode ? [] : [...guests],
         Friends: friendMode ? [...friendGuests] : [],
+        AllowGuestSetPlan: allowGuestSetPlan,
       }
       const id = await api('/api/event', {
         method: 'POST',
@@ -386,6 +389,19 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
                 ].join('、')}」，你将成为组织管理员并可以修改组织名。`}
             </div>
           )}
+          <button
+            type="button"
+            className={`toggle-option ${allowGuestSetPlan ? 'on' : ''}`}
+            role="switch"
+            aria-checked={allowGuestSetPlan}
+            onClick={() => setAllowGuestSetPlan((allowed) => !allowed)}
+          >
+            <i><span /></i>
+            <span>
+              <b>允许参与者更改当前方案</b>
+              <small>{allowGuestSetPlan ? '每位参与者都可以为大家选定方案' : '仅你可以为大家选定方案'}</small>
+            </span>
+          </button>
           <div className="modal-actions">
             <Button variant="ghost" onClick={onClose}>
               先不创建

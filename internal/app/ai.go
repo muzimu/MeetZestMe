@@ -370,11 +370,10 @@ func (a *app) chatContext(r *http.Request, u actor) (Event, chatInput, settings,
 }
 
 func messages(system string, e Event, in chatInput, results any) []object {
-	history := gjson.Parse(encode(e.Chats)).Array()
-	if len(history) > 4 {
-		history = history[len(history)-4:]
+	history := make([]object, 0, 4)
+	for _, chat := range slices.Backward(e.Chats[max(0, len(e.Chats)-4):]) {
+		history = append(history, object{"name": chat.Name, "question": chat.Question, "answer": chat.Answer, "model": chat.Model, "time": chat.Time})
 	}
-	slices.Reverse(history)
 	var previous string
 	if e.Result != nil {
 		previous = e.Result.Options.Keyword
@@ -608,7 +607,13 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
-	err = a.db.Create(&ChatLog{Event: e.ID, UID: u.ID, Question: in.Question, Answer: answer, Model: in.Model, Created: time.Now().Unix()}).Error
+	err = a.transaction(func(tx *gorm.DB) error {
+		chat := ChatLog{Event: e.ID, UID: u.ID, Question: in.Question, Answer: answer, Model: in.Model, Created: time.Now().Unix()}
+		if err := tx.Create(&chat).Error; err != nil {
+			return err
+		}
+		return tx.Model(&EventRow{}).Where("id = ?", e.ID).Update("revision", gorm.Expr("revision + 1")).Error
+	})
 	if err != nil {
 		fail(err)
 		return

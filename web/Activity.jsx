@@ -8,6 +8,7 @@ import {
   ChevronUp,
   CircleAlert,
   Clock3,
+  Ellipsis,
   Info,
   Layers,
   Lightbulb,
@@ -24,6 +25,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Trash2,
   TriangleAlert,
   UserPlus,
   Users,
@@ -571,6 +573,60 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
   )
 }
 
+function ChatQuestion({ turn, me }) {
+  const mine = turn.uid === me.id
+  const sender = mine ? me : turn
+  const name = sender.name || (mine ? '我' : '活动成员')
+  return (
+    <div className={`chat-question ${mine ? 'mine' : ''}`} aria-label={mine ? '我' : name}>
+      <Avatar name={name} id={turn.uid} avatar={sender.avatar} />
+      <div>
+        {!mine && <small>{name}</small>}
+        <p>{turn.question}</p>
+      </div>
+    </div>
+  )
+}
+
+function PlanTab({ plan, active, current, disabled, onSelect }) {
+  const { Creator: creator, Options: options = {} } = plan
+  const title = plan.Title || '未命名方案'
+  const filters = [
+    budgetLabel(options.minCost, options.maxCost, options.minCostExclusive, options.maxCostExclusive),
+    ratingLabel(options.minRating, options.minRatingExclusive),
+    options.departure && `${options.departure} 出发`,
+  ].filter(Boolean)
+  const detail = filters.join(' · ') || plan.Preview
+  const metadata = `${plan.Count} 个候选 · ${timeAgo(plan.Created)}`
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      className={`plan-tab ${active ? 'active' : ''}`}
+      onClick={onSelect}
+      disabled={disabled}
+      title={[creator?.name, title, ...filters, plan.Preview, metadata].filter(Boolean).join(' · ')}
+    >
+      <span className="plan-tab-heading">
+        {creator?.id > 0 && (
+          <>
+            <Avatar name={creator.name} id={creator.id} avatar={creator.avatar} />
+            <span className="plan-tab-owner">{creator.name || '活动成员'}</span>
+            <i aria-hidden="true">·</i>
+          </>
+        )}
+        <b>{title}</b>
+        {current && <em>当前方案</em>}
+      </span>
+      <small>
+        <span className="plan-tab-detail-main">{detail || `${plan.Count} 个候选`}</span>
+        <span className="plan-tab-time">{timeAgo(plan.Created)}</span>
+      </small>
+    </button>
+  )
+}
+
 export default function Activity({ state, eventId, navigate, refresh, notify }) {
   const [event, setEvent] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -582,6 +638,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const [highlightGuest, setHighlightGuest] = useState(null)
   const [searching, setSearching] = useState(false)
   const [switchingPlan, setSwitchingPlan] = useState(false)
+  const [removePlan, setRemovePlan] = useState(null)
   const [searchError, setSearchError] = useState('')
   const [chatting, setChatting] = useState(false)
   const [live, setLive] = useState(null)
@@ -593,15 +650,19 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const [selectedModel, setSelectedModel] = useState(
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
   )
-  const chatEnd = useRef(null)
+  const chatScroll = useRef(null)
+  const planMenu = useRef(null)
   const localAI = session.localAI
-  const me = state.users.find((user) => user.id === state.uid) || { name: '', quota: 3, usage: {} }
+  const me = state.users.find((user) => user.id === state.uid) || { id: state.uid, name: '', quota: 3, usage: {} }
   const used = Object.values(me.usage || {}).reduce((sum, value) => sum + value, 0)
   const remaining = Math.max(0, (me.quota ?? 3) - used)
   const org = state.orgs.find((item) => item.id === event?.Org)
   const models = state.ai?.Models?.length ? state.ai.Models : ['deepseek-flash']
   const prompts = { ...fallbackPresets, ...(state.ai?.Prompts || {}) }
   const result = event?.Result
+  const busy = searching || chatting || switchingPlan
+  const viewedPlan = event?.Plans?.find((plan) => plan.ID === event.ActivePlan)
+  const lastChat = event?.Chats?.[event.Chats.length - 1]
   const selected =
     result?.Candidates?.find((candidate) => candidate.Place.ID === selectedCandidate) || result?.Candidates?.[0]
 
@@ -610,23 +671,26 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     setManualOptions((previous) => ({ ...previous, [field]: true }))
   }
 
-  async function fetchEvent(useResultOptions = false, resetLocal = false) {
+  function displayEvent(data, resetOptions = false) {
+    const changedPlan = data.ActivePlan !== event?.ActivePlan
+    const changedSort = data.Sort !== event?.Sort
+    setEvent(data)
+    if ((changedPlan || resetOptions) && data.Result) {
+      setOptions(normalizeOptions(data.Result.Options))
+      setManualOptions({})
+    } else if (changedSort) {
+      setOptions((previous) => ({ ...previous, sort: data.Sort || defaultOptions.sort }))
+    }
+    if (changedPlan || changedSort || resetOptions) {
+      setHighlightGuest(null)
+      setSelectedCandidate(data.Result?.Candidates?.[0]?.Place.ID || '')
+    }
+  }
+
+  async function fetchEvent(useResultOptions = false) {
     try {
       const data = await api(`/api/event/${eventId}`)
-      setEvent(data)
-      if (useResultOptions && data.Result) {
-        setOptions(normalizeOptions(data.Result.Options))
-        setManualOptions({})
-      }
-      if (resetLocal) {
-        setLocalHistory([])
-        setLive(null)
-      }
-      setSelectedCandidate((previous) =>
-        data.Result?.Candidates?.some((candidate) => candidate.Place.ID === previous)
-          ? previous
-          : data.Result?.Candidates?.[0]?.Place.ID || '',
-      )
+      displayEvent(data, useResultOptions)
       setError('')
       return data
     } catch (err) {
@@ -642,34 +706,70 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     setLocalHistory([])
     setLive(null)
     setHighlightGuest(null)
-    fetchEvent(true, true)
+    fetchEvent(true)
   }, [eventId])
+  useEffect(() => {
+    if (!event || busy || managerOpen || settingsOpen || removePlan) return
+    let cancelled = false
+    let timer
+    async function checkUpdates() {
+      try {
+        if (document.hidden) return
+        const data = await api(`/api/event/${eventId}?revision=${event.Revision}`)
+        if (!cancelled && data) displayEvent(data)
+      } catch (err) {
+        if (!cancelled && (err.status === 401 || err.status === 404)) {
+          setEvent(null)
+          setError(err.message)
+          refresh()
+        }
+      } finally {
+        if (!cancelled) timer = setTimeout(checkUpdates, 5000)
+      }
+    }
+    timer = setTimeout(checkUpdates, 5000)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [eventId, event, busy, managerOpen, settingsOpen, removePlan])
+  useEffect(() => {
+    const closeMenu = (clickEvent) => {
+      if (planMenu.current?.open && !planMenu.current.contains(clickEvent.target)) planMenu.current.open = false
+    }
+    const closeOnEscape = (keyEvent) => {
+      if (keyEvent.key === 'Escape' && planMenu.current?.open) planMenu.current.open = false
+    }
+    document.addEventListener('pointerdown', closeMenu)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeMenu)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [])
   useEffect(() => {
     if (!models.includes(selectedModel)) setSelectedModel(models[0])
   }, [state.ai?.Models?.join('|')])
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: chatting ? 'smooth' : 'auto', block: 'end' })
-  }, [event?.Chats?.length, localHistory.length, live?.error, chatting])
+    const scroll = chatScroll.current
+    if (scroll) scroll.scrollTop = scroll.scrollHeight
+  }, [lastChat?.id, localHistory.length, live?.error, chatting])
 
   function pickPreset(key) {
     setActivePreset(key)
     editOption('keyword', key)
     setQuestion(prompts[key] || key)
   }
-  async function runSearch(override = {}) {
-    if (searching || chatting || switchingPlan) return
-    const next = { ...options, ...override }
-    const payload = { ...next, count: Number(next.count) || 5, minRating: Number(next.minRating) || 0 }
+  async function runSearch() {
+    if (busy) return
+    const payload = { ...options, count: Number(options.count) || 5, minRating: Number(options.minRating) || 0, reuse: false }
     setSearching(true)
     setSearchError('')
     setHighlightGuest(null)
     try {
       const data = await api(`/api/event/${eventId}/search`, { method: 'POST', body: payload })
-      setEvent(data)
-      setOptions(normalizeOptions(data.Result?.Options))
-      setManualOptions({})
-      setSelectedCandidate(data.Result?.Candidates?.[0]?.Place.ID || '')
-      notify(`已按「${sortOptions.find((item) => item.value === data.Result?.Options?.sort)?.title || '最远优先'}」完成比较`)
+      displayEvent(data, true)
+      notify(`已按「${sortOptions.find((item) => item.value === data.Sort)?.title || '最远优先'}」完成比较`)
     } catch (err) {
       setSearchError(err.message)
       notify(err.message, 'error')
@@ -677,28 +777,31 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       setSearching(false)
     }
   }
-  async function switchPlan(planId) {
-    if (!event || planId === event.ActivePlan || switchingPlan || searching || chatting) return
+  async function updatePlan(body, deleting = false) {
+    if (busy) return
     setSwitchingPlan(true)
     setSearchError('')
-    setHighlightGuest(null)
     try {
-      const data = await api(`/api/event/${eventId}/plan`, { method: 'POST', body: { Plan: planId } })
-      setEvent(data)
-      setOptions(normalizeOptions(data.Result?.Options))
-      setManualOptions({})
-      setSelectedCandidate(data.Result?.Candidates?.[0]?.Place.ID || '')
+      const path = `/api/event/${eventId}/plan`
+      const data = deleting
+        ? await api(`${path}/${body.Plan}`, { method: 'DELETE' })
+        : await api(path, { method: 'POST', body })
+      displayEvent(data)
+      if (deleting) notify('已删除方案')
+      if (body.SetCurrent) notify('已为大家设置当前方案')
     } catch (err) {
       notify(err.message, 'error')
+      if (err.status === 400 || err.status === 403) await fetchEvent()
     } finally {
+      if (planMenu.current) planMenu.current.open = false
+      setRemovePlan(null)
       setSwitchingPlan(false)
     }
   }
   function changeSort(sort) {
-    if ((sort === options.sort && result) || switchingPlan) return
-    const next = { ...options, sort }
-    setOptions(next)
-    if (result) runSearch({ ...next, reuse: true })
+    if (sort === options.sort || busy) return
+    setOptions((previous) => ({ ...previous, sort }))
+    if (event?.Result) updatePlan({ Sort: sort })
   }
   async function sendQuestion(text = question) {
     const content = text.trim()
@@ -753,6 +856,8 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
             answer: response.answer,
             model: localAI.model,
             time: Math.floor(Date.now() / 1000),
+            uid: state.uid,
+            avatar: me.avatar,
             local: true,
           },
         ])
@@ -899,7 +1004,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
             </div>
           )}
           <div className="planner-body">
-            <div className="chat-scroll">
+            <div className="chat-scroll" ref={chatScroll}>
               {turns.length === 0 && !live && (
                 <div className="chat-welcome">
                   <span>
@@ -911,10 +1016,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
               )}
               {turns.map((turn, index) => (
                 <div className="chat-turn" key={`${turn.time}-${index}`}>
-                  <div className="chat-question">
-                    <span>{turn.name || '我'}</span>
-                    <p>{turn.question}</p>
-                  </div>
+                  <ChatQuestion turn={turn} me={me} />
                   <div className="chat-answer">
                     <span className="bot-avatar">
                       <Sparkles size={14} />
@@ -928,10 +1030,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
               ))}
               {live && (
                 <div className="chat-turn live">
-                  <div className="chat-question">
-                    <span>{me.name || '我'}</span>
-                    <p>{live.question}</p>
-                  </div>
+                  <ChatQuestion turn={{ ...live, uid: state.uid }} me={me} />
                   <div className="chat-answer">
                     <span className="bot-avatar">
                       <Sparkles size={14} />
@@ -967,7 +1066,6 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                   </div>
                 </div>
               )}
-              <div ref={chatEnd} />
             </div>
             <div className="preset-chips">
               {Object.keys(prompts).map((key) => (
@@ -1033,33 +1131,69 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
             </div>
             {event.Plans?.length > 0 && (
               <div className="plan-switcher">
-                <div className="plan-switcher-label">
-                  <Layers size={14} />
-                  <span>方案</span>
-                  {event.Plans.length > 1 && <small>{event.Plans.length} 个</small>}
-                  {switchingPlan && <LoaderCircle size={12} className="spin" />}
+                <div className="plan-switcher-head">
+                  <div className="plan-switcher-label">
+                    <Layers size={14} />
+                    <span>方案</span>
+                    <small>{event.Plans.length} 个</small>
+                    {!event.CurrentPlan && <small>· 尚未设置当前方案</small>}
+                    {switchingPlan && <LoaderCircle size={12} className="spin" />}
+                  </div>
+                  <div className="plan-actions">
+                    {!event.CanSetCurrentPlan && event.Guests.some((guest) => guest.ID === state.uid) && (
+                      <span className="plan-permission-hint"><LockKeyhole size={12} /> 仅发起人可设当前方案</span>
+                    )}
+                    {viewedPlan &&
+                      ((viewedPlan.ID !== event.CurrentPlan && event.CanSetCurrentPlan) ||
+                        viewedPlan.Creator?.id === state.uid) && (
+                        <details className="plan-menu" ref={planMenu}>
+                          <summary aria-label={`管理正在查看的方案：${viewedPlan.Title || '未命名方案'}`} title="方案操作">
+                            <Ellipsis size={18} />
+                          </summary>
+                          <div className="plan-menu-popover" role="menu" aria-label="方案操作">
+                            <div className="plan-menu-caption">
+                              <small>正在查看</small>
+                              <b>{viewedPlan.Creator?.name ? `${viewedPlan.Creator.name} · ` : ''}{viewedPlan.Title || '未命名方案'}</b>
+                            </div>
+                            {viewedPlan.ID !== event.CurrentPlan && event.CanSetCurrentPlan && (
+                              <button type="button" role="menuitem" disabled={busy} onClick={() => updatePlan({ Plan: viewedPlan.ID, SetCurrent: true })}>
+                                <Check size={16} />
+                                <span><b>设为当前方案</b><small>所有参与者都会看到这个标记</small></span>
+                              </button>
+                            )}
+                            {viewedPlan.Creator?.id === state.uid && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="danger"
+                                disabled={busy}
+                                onClick={() => {
+                                  planMenu.current.open = false
+                                  setRemovePlan(viewedPlan)
+                                }}
+                              >
+                                <Trash2 size={16} />
+                                <span><b>删除方案</b><small>仅删除你生成的这一份</small></span>
+                              </button>
+                            )}
+                          </div>
+                        </details>
+                      )}
+                  </div>
                 </div>
-                <div className="plan-tabs" role="tablist" aria-label="切换方案">
-                  {event.Plans.map((plan) => {
-                    const active = plan.ID === event.ActivePlan
-                    return (
-                      <button
-                        key={plan.ID}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        className={`plan-tab ${active ? 'active' : ''}`}
-                        onClick={() => switchPlan(plan.ID)}
-                        disabled={switchingPlan || searching || chatting}
-                        title={`${plan.Title || '未命名方案'} · ${plan.Count} 个候选 · 更新于 ${timeAgo(plan.Updated)}`}
-                      >
-                        <b>{plan.Title || '未命名方案'}</b>
-                        <small>
-                          {plan.Count} 个候选 · {timeAgo(plan.Updated)}
-                        </small>
-                      </button>
-                    )
-                  })}
+                <div className="plan-tabs" role="tablist" aria-label="查看方案">
+                  {event.Plans.map((plan) => (
+                    <PlanTab
+                      key={plan.ID}
+                      plan={plan}
+                      active={plan.ID === event.ActivePlan}
+                      current={plan.ID === event.CurrentPlan}
+                      disabled={busy}
+                      onSelect={() => {
+                        if (plan.ID !== event.ActivePlan) updatePlan({ Plan: plan.ID })
+                      }}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -1307,6 +1441,17 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
           }}
         />
       )}
+      <Confirm
+        open={!!removePlan}
+        title="删除这个方案？"
+        text={`「${removePlan?.Title || '未命名方案'}」会从活动中永久删除。${removePlan?.ID === event.CurrentPlan ? '大家将暂时没有当前方案，' : ''}其他方案会保留，正在查看这份方案的成员会回到可用方案。`}
+        confirmText="删除方案"
+        cancelText="保留"
+        danger
+        busy={switchingPlan}
+        onClose={() => !switchingPlan && setRemovePlan(null)}
+        onConfirm={() => updatePlan({ Plan: removePlan.ID }, true)}
+      />
     </div>
   )
 }

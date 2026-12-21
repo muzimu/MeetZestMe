@@ -1,0 +1,260 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// eventForUser 同时检查内部访问权和设置活动当前方案的权限。
+func eventForUser(db *gorm.DB, id int, u actor, forUpdate bool) (EventRow, bool, error) {
+	var event EventRow
+	query := db
+	if forUpdate {
+		query = lock(db)
+	}
+	if err := query.First(&event, id).Error; err != nil {
+		return event, false, err
+	}
+	canSet, err := eventPermissions(db, event, u)
+	return event, canSet, err
+}
+
+func eventPermissions(db *gorm.DB, event EventRow, u actor) (bool, error) {
+	var guests int64
+	if err := db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&guests).Error; err != nil {
+		return false, err
+	}
+	if guests == 0 && (event.Org == 0 || !u.Admin) {
+		return false, gorm.ErrRecordNotFound
+	}
+	allowed := event.AllowGuestSetPlan == nil || *event.AllowGuestSetPlan
+	return event.Owner == u.ID || guests > 0 && allowed, nil
+}
+
+func findEventPlan(tx *gorm.DB, event, id int) (EventPlan, error) {
+	var plan EventPlan
+	err := tx.Where("event = ? AND id = ?", event, id).First(&plan).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return plan, bad("方案不存在或已失效，请刷新后重试")
+	}
+	return plan, err
+}
+
+func saveEventView(tx *gorm.DB, view EventViewState) error {
+	var columns []string
+	if view.Plan != 0 {
+		columns = append(columns, "plan")
+	}
+	if view.Sort != "" {
+		columns = append(columns, "sort")
+	}
+	return tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "event"}, {Name: "uid"}},
+		DoUpdates: clause.AssignmentColumns(columns),
+	}).Create(&view).Error
+}
+
+func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, people map[int]eventParticipantView, uid int) error {
+	var view EventViewState
+	if err := a.db.Where("event = ? AND uid = ?", event.ID, uid).Find(&view).Error; err != nil {
+		return err
+	}
+	event.Plans = make([]PlanView, 0, len(plans))
+	for _, plan := range plans {
+		var result Result
+		err := json.Unmarshal([]byte(plan.Result), &result)
+		creator := people[plan.Creator]
+		creator.ID = plan.Creator
+		item := PlanView{
+			ID: plan.ID, Title: plan.Title, Creator: creator, Options: result.Options,
+			Count: len(result.Candidates), Created: plan.Created, Updated: plan.Updated,
+		}
+		if item.Count > 0 {
+			item.Preview = result.Candidates[0].Place.Name
+		}
+		event.Plans = append(event.Plans, item)
+		// 本人选择优先，其次是活动当前方案，最后回退到最新的有效方案。
+		if err == nil && (event.Result == nil || plan.ID == view.Plan ||
+			plan.ID == event.CurrentPlan && event.ActivePlan != view.Plan) {
+			event.ActivePlan = plan.ID
+			event.Result = &result
+		}
+	}
+	if len(plans) == 0 && record.Result != "" {
+		var result Result
+		if json.Unmarshal([]byte(record.Result), &result) == nil {
+			event.Result = &result
+		}
+	}
+	event.Sort = view.Sort
+	if event.Sort == "" && event.Result != nil {
+		event.Sort = event.Result.Options.Sort
+	}
+	if !validSort(event.Sort) {
+		event.Sort = "balanced"
+	}
+	if event.Result != nil && event.Result.Options.Sort != event.Sort {
+		event.Result.sortBy(event.Sort)
+	}
+	if event.ActivePlan == 0 || event.ActivePlan == view.Plan {
+		return nil
+	}
+	// 首次查看或原方案被删除时记住回退结果，避免并发读取覆盖刚做出的选择。
+	if view.Event == 0 {
+		initial := EventViewState{Event: event.ID, UID: uid, Plan: event.ActivePlan, Sort: event.Sort}
+		return a.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error
+	}
+	return a.db.Model(&view).Where("plan = ?", view.Plan).Update("plan", event.ActivePlan).Error
+}
+
+func (r *Result) sortBy(strategy string) {
+	r.Options.Sort = strategy
+	orderCandidates(r.Candidates, strategy)
+	if len(r.Venues) == len(r.Candidates) {
+		for i, candidate := range r.Candidates {
+			r.Venues[i] = candidate.Place
+		}
+	}
+}
+
+func removeEventPlans(tx *gorm.DB, event int, ids []int) error {
+	if err := tx.Where("event = ? AND id IN ?", event, ids).Delete(&EventPlan{}).Error; err != nil {
+		return err
+	}
+	return tx.Model(&EventViewState{}).Where("event = ? AND plan IN ?", event, ids).Update("plan", 0).Error
+}
+
+func (a *app) deletePlan(r *http.Request, u actor) (any, error) {
+	id := integer(r.PathValue("id"))
+	planID := integer(r.PathValue("plan"))
+	err := a.transaction(func(tx *gorm.DB) error {
+		event, _, err := eventForUser(tx, id, u, true)
+		if err != nil {
+			return err
+		}
+		plan, err := findEventPlan(tx, id, planID)
+		if err != nil {
+			return err
+		}
+		if plan.Creator == 0 || plan.Creator != u.ID {
+			return forbidden
+		}
+		if err := removeEventPlans(tx, id, []int{plan.ID}); err != nil {
+			return err
+		}
+		changes := map[string]any{"revision": gorm.Expr("revision + 1")}
+		if event.ActivePlan == plan.ID {
+			changes["active_plan"] = 0
+			changes["result"] = ""
+		}
+		return tx.Model(&EventRow{}).Where("id = ?", id).Updates(changes).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return a.loadEvent(id, u)
+}
+
+func (a *app) saveReusedPlan(e Event, uid int, result *Result, repaired bool) error {
+	if e.ActivePlan == 0 {
+		return a.saveNewPlan(e, uid, result)
+	}
+	return a.transaction(func(tx *gorm.DB) error {
+		var record EventRow
+		if err := lock(tx).Select("id", "active_plan").First(&record, e.ID).Error; err != nil {
+			return err
+		}
+		plan, err := findEventPlan(tx, e.ID, e.ActivePlan)
+		if err != nil {
+			return err
+		}
+		if err := saveEventView(tx, EventViewState{Event: e.ID, UID: uid, Plan: plan.ID, Sort: result.Options.Sort}); err != nil {
+			return err
+		}
+		if !repaired {
+			return nil
+		}
+		// 只合并补算成功的路线，保留原始排序和其他参与者并发补齐的路线。
+		var shared Result
+		if err := json.Unmarshal([]byte(plan.Result), &shared); err != nil {
+			return err
+		}
+		routes := make(map[string][]Route, len(result.Candidates))
+		for _, candidate := range result.Candidates {
+			routes[placeKey(candidate.Place)] = candidate.Routes
+		}
+		for i := range shared.Candidates {
+			candidate := &shared.Candidates[i]
+			for j, next := range routes[placeKey(candidate.Place)] {
+				if next.Error == "" && candidate.Routes[j].Error != "" {
+					candidate.Routes[j] = next
+				}
+			}
+			candidate.measure()
+		}
+		shared.sortBy(shared.Options.Sort)
+		encoded := encode(shared)
+		if err := tx.Model(&plan).Updates(map[string]any{"result": encoded, "updated": time.Now().Unix()}).Error; err != nil {
+			return err
+		}
+		changes := map[string]any{"revision": gorm.Expr("revision + 1")}
+		if record.ActivePlan == plan.ID {
+			changes["result"] = encoded
+		}
+		return tx.Model(&record).Updates(changes).Error
+	})
+}
+
+func (a *app) saveNewPlan(e Event, uid int, result *Result) error {
+	title := strings.TrimSpace(result.Options.Keyword)
+	if title == "" {
+		title = "未命名方案"
+	}
+	now := time.Now().Unix()
+	plan := EventPlan{Event: e.ID, Creator: uid, Title: title, Result: encode(result), Created: now, Updated: now}
+	return a.transaction(func(tx *gorm.DB) error {
+		// 同时发起的搜索可以各自保存，只有参与人或出发地变化才使在途计算失效。
+		var record EventRow
+		if err := lock(tx).Select("id", "active_plan", "guest_revision", "owner").First(&record, e.ID).Error; err != nil {
+			return err
+		}
+		if record.GuestRevision != e.guestRevision {
+			return bad("活动已更新，请刷新后重试")
+		}
+		if err := tx.Create(&plan).Error; err != nil {
+			return err
+		}
+		changes := map[string]any{"revision": gorm.Expr("revision + 1"), "stale": false}
+		if record.ActivePlan == 0 && (record.Owner == uid || e.CanSetCurrentPlan) {
+			record.ActivePlan = plan.ID
+			changes["active_plan"] = plan.ID
+			changes["result"] = plan.Result
+		}
+		if err := tx.Model(&EventRow{}).Where("id = ?", e.ID).Updates(changes).Error; err != nil {
+			return err
+		}
+		if err := saveEventView(tx, EventViewState{Event: e.ID, UID: uid, Plan: plan.ID, Sort: result.Options.Sort}); err != nil {
+			return err
+		}
+		// 始终保留活动当前方案，其余名额按生成时间保留。
+		limit := maxEventPlans
+		if record.ActivePlan != 0 {
+			limit--
+		}
+		var ids []int
+		if err := tx.Model(&EventPlan{}).Where("event = ? AND id <> ?", e.ID, record.ActivePlan).
+			Order("created DESC, id DESC").Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) > limit {
+			return removeEventPlans(tx, e.ID, ids[limit:])
+		}
+		return nil
+	})
+}

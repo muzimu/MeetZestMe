@@ -194,19 +194,21 @@ type Membership struct {
 func (Membership) TableName() string { return "members" }
 
 type EventRow struct {
-	ID         int    `gorm:"primaryKey"`
-	Org        int    `gorm:"not null;index"`
-	Title      string `gorm:"type:text;not null"`
-	Owner      int    `gorm:"not null"`
-	Starts     string `gorm:"type:text;not null;default:''"`
-	Visibility string `gorm:"size:16;not null;default:'private'"`
-	Details    string `gorm:"type:text;not null;default:''"`
-	Location   string `gorm:"type:text;not null;default:''"`
-	Contact    string `gorm:"type:text;not null;default:''"`
-	Revision   int    `gorm:"not null;default:0"`
-	Result     string `gorm:"type:text;not null;default:''"`
-	ActivePlan int    `gorm:"not null;default:0"`
-	Stale      bool   `gorm:"not null;default:false"`
+	ID                int    `gorm:"primaryKey"`
+	Org               int    `gorm:"not null;index"`
+	Title             string `gorm:"type:text;not null"`
+	Owner             int    `gorm:"not null"`
+	Starts            string `gorm:"type:text;not null;default:''"`
+	Visibility        string `gorm:"size:16;not null;default:'private'"`
+	Details           string `gorm:"type:text;not null;default:''"`
+	Location          string `gorm:"type:text;not null;default:''"`
+	Contact           string `gorm:"type:text;not null;default:''"`
+	Revision          int    `gorm:"not null;default:0"`
+	GuestRevision     int    `gorm:"not null;default:0"`
+	Result            string `gorm:"type:text;not null;default:''"`
+	ActivePlan        int    `gorm:"not null;default:0"`
+	AllowGuestSetPlan *bool  `gorm:"not null;default:true"`
+	Stale             bool   `gorm:"not null;default:false"`
 }
 
 func (EventRow) TableName() string { return "events" }
@@ -214,6 +216,7 @@ func (EventRow) TableName() string { return "events" }
 type EventPlan struct {
 	ID      int    `gorm:"primaryKey"`
 	Event   int    `gorm:"not null;index"`
+	Creator int    `gorm:"not null;default:0"`
 	Title   string `gorm:"type:text;not null"`
 	Result  string `gorm:"type:text;not null"`
 	Created int64  `gorm:"not null"`
@@ -221,6 +224,13 @@ type EventPlan struct {
 }
 
 func (EventPlan) TableName() string { return "plans" }
+
+type EventViewState struct {
+	Event int    `gorm:"primaryKey;autoIncrement:false"`
+	UID   int    `gorm:"primaryKey;autoIncrement:false"`
+	Plan  int    `gorm:"not null;default:0"`
+	Sort  string `gorm:"size:16;not null;default:'balanced'"`
+}
 
 type EventGuest struct {
 	Event int    `gorm:"primaryKey"`
@@ -270,7 +280,7 @@ type Setting struct {
 
 func (Setting) TableName() string { return "settings" }
 
-var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Friendship{}, &Organization{}, &Membership{}, &EventRow{}, &EventPlan{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
+var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Friendship{}, &Organization{}, &Membership{}, &EventRow{}, &EventPlan{}, &EventViewState{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
 
 func openDB(cfg config) (*gorm.DB, error) {
 	driver := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
