@@ -199,6 +199,47 @@ func TestLocalChatSync(t *testing.T) {
 	}
 }
 
+func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
+	a, post := chatTestApp(t)
+	var attempts []string
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req object
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if req["stream"] == true {
+			attempts = append(attempts, "answer")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"回答\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		content := `{"intent":"search","keyword":"KTV"}`
+		if req["response_format"] != nil {
+			attempts = append(attempts, "json")
+			content = "   "
+		} else {
+			attempts = append(attempts, "plain")
+		}
+		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": content}}}})
+	}))
+	defer model.Close()
+	if err := a.db.Model(&Setting{}).Where("id = 1").Update("data", encode(settings{URL: model.URL, Models: []string{"test"}})).Error; err != nil {
+		t.Fatal(err)
+	}
+	result := post("/api/event/1/chat", object{"Plan": 0, "Question": "找KTV", "Model": "test", "Options": Options{Count: 5}})
+	if !strings.Contains(result, `"done":"ok"`) || strings.Join(attempts, ",") != "json,plain,answer" {
+		t.Fatalf("attempts=%v result=%s", attempts, result)
+	}
+	e, err := a.loadEvent(1, actor{ID: 1})
+	if err != nil || len(e.Plans) != 1 || len(e.Chats) != 1 {
+		t.Fatalf("plans=%d chats=%d err=%v", len(e.Plans), len(e.Chats), err)
+	}
+	var usage DailyUsage
+	if err := a.db.Where("uid = 1 AND model = ?", "test").First(&usage).Error; err != nil || usage.Count != 1 {
+		t.Fatalf("usage=%d err=%v", usage.Count, err)
+	}
+}
+
 func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	a, post := chatTestApp(t)
 	if err := a.db.Model(&User{}).Where("id = 1").Update("quota", 5).Error; err != nil {

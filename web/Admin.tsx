@@ -23,7 +23,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react'
-import { api, errorMessage } from './api.ts'
+import { api, errorMessage, providerURL } from './api.ts'
 import { Avatar, Button, Field, IntercityFields, Modal, PlaceFields, Select, isActiveRole, visibilityLabel } from './ui.tsx'
 
 const emptyPlace = () => ({
@@ -767,7 +767,7 @@ export default function Admin({ state, refresh, notify }: PageProps) {
               </span>
               <h3>模型同步说明</h3>
               <p>
-                服务器会请求 <code>{settings.URL || 'https://…'}/v1/models</code>，读取可用模型。你可以只开放其中几个。
+                服务器会请求 <code>{providerURL(settings.URL || 'https://…')}/models</code>，读取可用模型。你可以只开放其中几个。
               </p>
             </div>
             <div className="note-card">

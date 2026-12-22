@@ -368,6 +368,42 @@ func TestRecommendationVenues(t *testing.T) {
 	}
 }
 
+func TestIntentProviders(t *testing.T) {
+	const standard = `{"response_format":{"type":"json_object"}}`
+	const disabled = `{"response_format":{"type":"json_object"},"thinking":{"type":"disabled"}}`
+	const low = `{"reasoning_effort":"low","response_format":{"type":"json_object"}}`
+	const magpie = "https://ai.muzimu.cn"
+	for _, tt := range []struct {
+		url, model, base, options string
+	}{
+		{magpie, "moonshot-cn/kimi-k2.6", magpie + "/v1", disabled},
+		{magpie, "moonshot-cn/kimi-k2.7-code-highspeed", magpie + "/v1", standard},
+		{magpie, "auto/kimi-k3.1-pro-highspeed", magpie + "/v1", low},
+		{magpie, "antmaas/glm-5.4", magpie + "/v1", low},
+		{magpie, "antmaas/deepseek-flash", magpie + "/v1", disabled},
+		{"https://api.deepseek.com", "deepseek-v4-flash", "https://api.deepseek.com/v1", `{"response_format":{"type":"json_object"},"thinking":{"type":"disabled"}}`},
+		{"https://api.moonshot.cn/v1/", "kimi-k2.5", "https://api.moonshot.cn/v1", `{"response_format":{"type":"json_object"},"thinking":{"type":"disabled"}}`},
+		{"https://api.moonshot.ai", "kimi-k3", "https://api.moonshot.ai/v1", `{"reasoning_effort":"low","response_format":{"type":"json_object"}}`},
+		{"https://dashscope.aliyuncs.com", "qwen-plus", "https://dashscope.aliyuncs.com/compatible-mode/v1", `{"enable_thinking":false,"response_format":{"type":"json_object"}}`},
+		{"https://dashscope.aliyuncs.com/compatible-mode/v1", "qwq-32b", "https://dashscope.aliyuncs.com/compatible-mode/v1", "null"},
+		{"https://api.anthropic.com", "claude-sonnet-4-5", "https://api.anthropic.com/v1", "null"},
+		{"https://open.bigmodel.cn/api/paas/v4/", "glm-4.5", "https://open.bigmodel.cn/api/paas/v4", `{"response_format":{"type":"json_object"}}`},
+		{"https://generativelanguage.googleapis.com", "gemini-2.5-flash", "https://generativelanguage.googleapis.com/v1beta/openai", `{"response_format":{"type":"json_object"}}`},
+		{"https://gateway.example/api", "deepseek/deepseek-v4-flash", "https://gateway.example/api/v1", `{"response_format":{"type":"json_object"}}`},
+	} {
+		s := settings{URL: tt.url, Model: tt.model}
+		if got := providerURL(tt.url); got != tt.base {
+			t.Errorf("%s: got base %q, want %q", tt.url, got, tt.base)
+		}
+		if got := s.completionPayload(nil, false, 1200)["model"]; got != tt.model {
+			t.Errorf("model ID changed from %q to %q", tt.model, got)
+		}
+		if got := encode(s.intentJSONOptions()); got != tt.options {
+			t.Errorf("%s: got %s, want %s", tt.model, got, tt.options)
+		}
+	}
+}
+
 func TestInterpretUsesJSONModeAndFallsBack(t *testing.T) {
 	var requests []map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -448,12 +484,17 @@ func TestInterpretRejectsInvalidOrIncompleteModelOutput(t *testing.T) {
 		content      string
 		wantRequests int
 	}{
-		{"empty content", 200, "stop", "", 1},
-		{"markdown fenced JSON", 200, "stop", "```json\n{\"keyword\":\"美食\"}\n```", 1},
-		{"truncated by tokens", 200, "length", `{"keyword":"美食"`, 1},
-		{"unknown field", 200, "stop", `{"keyword":"美食","minCost":60}`, 1},
-		{"out of range rating", 200, "stop", `{"constraints":{"minRating":{"value":5.2}}}`, 1},
-		{"invalid response envelope", 200, "stop", "", 1},
+		{"empty content", 200, "stop", "", 2},
+		{"markdown fenced JSON", 200, "stop", "```json\n{\"keyword\":\"美食\"}\n```", 2},
+		{"truncated by tokens", 200, "length", `{"keyword":"美食"`, 2},
+		{"unknown field", 200, "stop", `{"keyword":"美食","minCost":60}`, 2},
+		{"out of range rating", 200, "stop", `{"constraints":{"minRating":{"value":5.2}}}`, 2},
+		{"invalid response envelope", 200, "stop", "", 2},
+		{"parameter rejected", 422, "stop", "", 2},
+		{"content filter", 200, "content_filter", "", 1},
+		{"rejected intent", 200, "stop", `{"reject":true}`, 1},
+		{"unauthorized", 401, "stop", "", 1},
+		{"rate limit", 429, "stop", "", 1},
 		{"gateway failure does not retry", 500, "stop", `{"keyword":"美食"}`, 1},
 	}
 	for _, test := range tests {
@@ -461,6 +502,13 @@ func TestInterpretRejectsInvalidOrIncompleteModelOutput(t *testing.T) {
 			requests := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
+				var payload object
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				if _, ok := payload["response_format"]; ok != (requests == 1) {
+					t.Errorf("request %d: response_format present = %t", requests, ok)
+				}
 				if test.status != 200 {
 					http.Error(w, "upstream error", test.status)
 					return
