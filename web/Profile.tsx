@@ -117,12 +117,10 @@ export function PlacesEditor({
   places,
   setPlaces,
   max = 5,
-  notify,
 }: {
   places: Place[]
   setPlaces: React.Dispatch<React.SetStateAction<Place[]>>
   max?: number
-  notify: Notify
 }) {
   function update(index: number, next: Place) {
     setPlaces((previous) => previous.map((place, i) => (i === index ? aq(next) : place)))
@@ -138,26 +136,8 @@ export function PlacesEditor({
       return next
     })
   }
-  function add(label = '') {
-    if (places.length >= max) {
-      notify?.(`最多保存 ${max} 个常用地点`, 'error')
-      return
-    }
-    setPlaces((previous) => [...previous, { ...emptyPlace(), Label: label }])
-  }
   return (
     <div className="places-editor">
-      <div className="places-mobile-labels">
-        <button type="button" onClick={() => add('家')}>
-          <span>⌂</span>家
-        </button>
-        <button type="button" onClick={() => add('公司')}>
-          <span>▦</span>公司
-        </button>
-        <button type="button" onClick={() => add('地铁站')}>
-          <span>Ⓜ</span>地铁站
-        </button>
-      </div>
       {places.map((place, index) => (
         <PlaceFields
           key={index}
@@ -181,11 +161,11 @@ export function PlacesEditor({
           </p>
         </div>
       )}
-      {places.length < max && (
-        <button type="button" className="add-place-btn" onClick={() => add()}>
+      {places.length < max && places.every((place) => place.Location) && (
+        <button type="button" className="add-place-btn" onClick={() => setPlaces((previous) => [...previous, emptyPlace()])}>
           <Plus size={17} /> 添加常用地点{' '}
           <small>
-            {places.length}/{max} · 第一个将作为默认位置
+            {places.length}/{max}
           </small>
         </button>
       )}
@@ -249,7 +229,7 @@ export function Onboarding({
         </div>
         <p>只需添加一个常用地点。以后发起或参加活动，会自动按这里和对应的交通方式计算大家的会合时间。</p>
       </div>
-      <PlacesEditor places={places} setPlaces={setPlaces} notify={notify} />
+      <PlacesEditor places={places} setPlaces={setPlaces} />
       <IntercityFields value={intercity} onChange={setIntercity} />
       <div className="onboarding-tip">
         <Check size={15} /> 默认公交地铁优先；位置默认仅活动内可见，之后可在「我的」中调整。
@@ -659,12 +639,12 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
                     </span>
                   </div>
                 </div>
-                <PlacesEditor places={places} setPlaces={setPlaces} notify={notify} />
+                <PlacesEditor places={places} setPlaces={setPlaces} />
                 <IntercityFields value={intercity} onChange={setIntercity} />
                 <div className="places-footer-note">
                   <ShieldCheck size={15} />
                   <span>
-                    只有第一个<strong>默认位置</strong>会按下方范围和好友可见性设置共享；其他常用地点始终只属于你。活动中临时修改的位置不会回写到个人资料。
+                    仅<strong>默认出发地</strong>按下方隐私设置共享，其他地点仅自己可见。活动中临时更换地点不会修改个人资料。
                   </span>
                 </div>
               </section>

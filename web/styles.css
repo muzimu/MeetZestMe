@@ -2874,25 +2874,6 @@ textarea {
   flex-direction: column;
   gap: 11px;
 }
-.places-mobile-labels {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 3px;
-}
-.places-mobile-labels button {
-  border: 1px solid var(--line-dark);
-  background: #fffefb;
-  border-radius: 8px;
-  padding: 5px 11px;
-  color: var(--ink-soft);
-  font-size: 13.5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.places-mobile-labels button:hover {
-  background: var(--paper-deep);
-}
 .pos-replace-place {
   display: none;
 }
@@ -3174,9 +3155,27 @@ textarea {
 }
 .place-options {
   display: grid;
-  grid-template-columns: 125px 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+  gap: 12px 20px;
   margin-top: 10px;
+}
+.place-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.place-label-row input {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.place-label-row .mode-select-row {
+  flex: 1 0 auto;
+  gap: 5px;
+}
+.place-label-row button {
+  flex: 1 0 auto;
+  justify-content: center;
+  min-height: 33px;
 }
 .mini-field {
   display: flex;
@@ -7328,9 +7327,6 @@ textarea {
   .profile-basic-grid {
     grid-template-columns: 1fr;
     gap: 11px;
-  }
-  .places-mobile-labels button {
-    padding: 6px 12px;
   }
   .place-card {
     padding: 11px;

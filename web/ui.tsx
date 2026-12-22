@@ -4,15 +4,18 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
   Bike,
+  Building2,
   BusFront,
   Car,
   Check,
   ChevronDown,
   CircleAlert,
   Footprints,
+  Home,
   LoaderCircle,
   MapPin,
   Search,
+  TrainFront,
   Trash2,
   X,
   Zap,
@@ -496,6 +499,12 @@ export function PlacePicker({
   )
 }
 
+const placeLabels = [
+  { label: '家', icon: Home },
+  { label: '公司', icon: Building2 },
+  { label: '地铁站', icon: TrainFront },
+]
+
 export function PlaceFields({
   place,
   onChange,
@@ -519,8 +528,13 @@ export function PlaceFields({
         <div className="place-card-title">
           <span className="place-index">{index + 1}</span>
           <div>
-            <b>{placeTitle(place)}</b>
-            <small>{isDefault ? '默认出发地 · 活动优先使用' : '常用地点'}</small>
+            <b>
+              {placeTitle(place)}
+              {place.Label && place.Name && place.Label !== place.Name && <> · {place.Name}</>}
+            </b>
+            <small>
+              {isDefault ? '默认出发地' : '常用地点'} · {transportLabel(place.Mode)}
+            </small>
           </div>
         </div>
         <div className="place-card-actions">
@@ -544,15 +558,34 @@ export function PlaceFields({
             }}
           />
           <div className="place-options">
-            <label className="mini-field">
+            <div className="mini-field">
               <span>地点标签</span>
-              <input
-                value={place.Label || ''}
-                onChange={(event) => update({ Label: event.target.value.slice(0, 16) })}
-                placeholder="如：家、公司"
-                maxLength={16}
-              />
-            </label>
+              <div className="place-label-row">
+                <input
+                  aria-label="地点标签"
+                  value={place.Label || ''}
+                  onChange={(event) => update({ Label: event.target.value.slice(0, 16) })}
+                  placeholder="自定义标签"
+                  maxLength={16}
+                />
+                <div className="mode-select-row" role="group" aria-label="预设地点标签">
+                  {placeLabels.map(({ label, icon: Icon }) => {
+                    const selected = place.Label === label
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => update({ Label: selected ? '' : label })}
+                      >
+                        <Icon size={15} />
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
             <div className="mini-field">
               <span>默认交通方式</span>
               <div className="mode-select-row">
