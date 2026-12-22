@@ -32,13 +32,15 @@ export function formatDate(value: string, withYear = false) {
   if (withYear || date.getFullYear() !== now.getFullYear()) options.year = 'numeric'
   return new Intl.DateTimeFormat('zh-CN', options).format(date)
 }
-export function timeAgo(unix: number) {
+export function formatPlanTime(unix: number, today: Date) {
   if (!unix) return ''
-  const seconds = Math.max(0, Math.floor(Date.now() / 1000 - unix))
-  if (seconds < 60) return '刚刚'
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`
-  return formatDate(new Date(unix * 1000).toISOString())
+  const date = new Date(unix * 1000)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  if (date.toDateString() === today.toDateString()) {
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  }
+  const monthDay = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  return date.getFullYear() === today.getFullYear() ? monthDay : `${date.getFullYear()}-${monthDay}`
 }
 
 export function eventVisibilityLabel(value: string) {

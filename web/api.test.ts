@@ -79,7 +79,7 @@ interface MockRequest {
     stream?: boolean
     response_format?: { type: string }
     method?: string
-    params?: { name: string; arguments: Partial<SearchOptions> & { plan?: number; refresh?: boolean } }
+    params?: { name: string; arguments: Partial<SearchOptions> & { plan?: number; refresh?: boolean; newChat?: boolean } }
   }
 }
 
@@ -420,6 +420,16 @@ test('new plans default to five despite a legacy two-place plan and respect manu
   const manual = mockChat({ intents: ['{"intent":"search","keyword":"江西菜"}'] })
   await streamLocalChat(event, '江西菜', baseOptions({ count: 3 }), () => {}, { count: true })
   assert.equal(toolCall(manual).arguments.count, 3)
+})
+
+test('a fresh personal chat starts without a plan and defaults to shortest average time', async () => {
+  const state = mockChat({ intents: ['{"intent":"search","keyword":"羽毛球"}'] })
+  const event = { ...testEvent(), ActivePlan: 0, Result: null, NewChat: true }
+  await streamLocalChat(event, '打羽毛球', {}, () => {}, {})
+  const args = toolCall(state).arguments
+  assert.equal(args.plan, 0)
+  assert.equal(args.newChat, true)
+  assert.equal(args.sort, 'mean')
 })
 
 test('sorting keeps the two-place plan, while refreshing requests five new candidates', async () => {

@@ -231,7 +231,13 @@ type EventViewState struct {
 	Event int    `gorm:"primaryKey;autoIncrement:false"`
 	UID   int    `gorm:"primaryKey;autoIncrement:false"`
 	Plan  int    `gorm:"not null;default:0"`
-	Sort  string `gorm:"size:16;not null;default:'balanced'"`
+	Sort  string `gorm:"size:16;not null;default:''"` // 仅用于迁移旧版活动级排序
+}
+
+type PlanSort struct {
+	Plan int    `gorm:"primaryKey;autoIncrement:false"`
+	UID  int    `gorm:"primaryKey;autoIncrement:false"`
+	Sort string `gorm:"size:16;not null"`
 }
 
 type EventGuest struct {
@@ -285,7 +291,7 @@ type Setting struct {
 
 func (Setting) TableName() string { return "settings" }
 
-var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Friendship{}, &Organization{}, &Membership{}, &EventRow{}, &EventPlan{}, &EventViewState{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
+var models = []any{&User{}, &Session{}, &EmailCode{}, &RateLimit{}, &Friendship{}, &Organization{}, &Membership{}, &EventRow{}, &EventPlan{}, &EventViewState{}, &PlanSort{}, &EventGuest{}, &ChatLog{}, &DailyUsage{}, &AIUsageLog{}, &Setting{}}
 
 func openDB(cfg config) (*gorm.DB, error) {
 	driver := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
@@ -342,6 +348,9 @@ func openDB(cfg config) (*gorm.DB, error) {
 	}
 	if err := backfillEventPlans(db); err != nil {
 		return nil, fmt.Errorf("backfill event plans: %w", err)
+	}
+	if err := backfillPlanSorts(db); err != nil {
+		return nil, fmt.Errorf("backfill plan sorts: %w", err)
 	}
 	if err := db.Exec(
 		"UPDATE users SET place_visibility = ? WHERE place_visibility IS NULL OR place_visibility NOT IN (?, ?, ?)",
@@ -428,6 +437,18 @@ func backfillEventPlans(db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+func backfillPlanSorts(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`INSERT INTO plan_sorts (plan, uid, sort)
+			SELECT v.plan, v.uid, v.sort FROM event_view_states v
+			JOIN plans p ON p.id = v.plan AND p.event = v.event
+			WHERE v.sort <> '' ON CONFLICT (plan, uid) DO NOTHING`).Error; err != nil {
+			return err
+		}
+		return tx.Exec("UPDATE event_view_states SET sort = '' WHERE sort <> ''").Error
+	})
 }
 
 func seed(db *gorm.DB, cfg config) error {

@@ -187,8 +187,8 @@ func TestPlanExpandsSearchToDistantStores(t *testing.T) {
 	if want := []int{2500, 10000, 40000}; !slices.Equal(radii, want) {
 		t.Fatalf("radius sequence = %v, want %v", radii, want)
 	}
-	if result.Candidates[0].Place.Name != "牛New寿喜烧(北京银泰中心建国门外大街店)" {
-		t.Fatalf("top candidate = %q, want 银泰中心", result.Candidates[0].Place.Name)
+	if result.Options.Sort != "mean" || result.Candidates[0].Place.Name != "牛New寿喜烧(王府井apm店)" {
+		t.Fatalf("default sort = %q, top candidate = %q, want mean and 王府井apm店", result.Options.Sort, result.Candidates[0].Place.Name)
 	}
 	for i, candidate := range result.Candidates {
 		if candidate.Missing != 0 {

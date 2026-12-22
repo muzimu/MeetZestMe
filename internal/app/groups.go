@@ -1004,7 +1004,7 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	}
 	var chats []ChatLog
 	if event.ActivePlan > 0 {
-		if err := a.db.Where("event = ? AND plan = ?", id, event.ActivePlan).Order("id DESC").Limit(25).Find(&chats).Error; err != nil {
+		if err := a.db.Where("event = ? AND plan = ?", id, event.ActivePlan).Order("id DESC").Find(&chats).Error; err != nil {
 			return event, err
 		}
 	}
@@ -1089,6 +1089,14 @@ func (a *app) selectPlan(r *http.Request, u actor) (any, error) {
 		return nil, bad("请选择方案")
 	}
 	id := integer(r.PathValue("id"))
+	// 兼容只提交排序的旧客户端。
+	if in.Plan == 0 {
+		event, err := a.loadEvent(id, u)
+		if err != nil {
+			return nil, err
+		}
+		in.Plan = event.ActivePlan
+	}
 	err := a.transaction(func(tx *gorm.DB) error {
 		_, canSet, err := eventForUser(tx, id, u, true)
 		if err != nil {
@@ -1097,18 +1105,16 @@ func (a *app) selectPlan(r *http.Request, u actor) (any, error) {
 		if in.SetCurrent && !canSet {
 			return forbidden
 		}
-		if in.Plan > 0 {
-			plan, err := findEventPlan(tx, id, in.Plan)
-			if err != nil {
-				return err
-			}
-			if in.SetCurrent {
-				return tx.Model(&EventRow{}).Where("id = ?", id).Updates(map[string]any{
-					"active_plan": plan.ID, "result": plan.Result, "revision": gorm.Expr("revision + 1"),
-				}).Error
-			}
+		plan, err := findEventPlan(tx, id, in.Plan)
+		if err != nil {
+			return err
 		}
-		return saveEventView(tx, EventViewState{Event: id, UID: u.ID, Plan: in.Plan, Sort: in.Sort})
+		if in.SetCurrent {
+			return tx.Model(&EventRow{}).Where("id = ?", id).Updates(map[string]any{
+				"active_plan": plan.ID, "result": plan.Result, "revision": gorm.Expr("revision + 1"),
+			}).Error
+		}
+		return saveEventView(tx, EventViewState{Event: id, UID: u.ID, Plan: in.Plan}, in.Sort)
 	})
 	if err != nil {
 		return nil, err

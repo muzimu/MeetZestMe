@@ -7,6 +7,7 @@ interface LocalAI {
 }
 
 export const defaultCandidateCount = 5
+export const defaultSort = 'mean'
 export type ChatPacket = {
   plan?: number | string
   intent?: ChatIntent
@@ -20,6 +21,7 @@ type ChatHandler = (packet: ChatPacket) => void
 
 type ChatContext = Pick<EventDetail, 'ID' | 'Title' | 'Chats'> & {
   ActivePlan: number
+  NewChat?: boolean
   Preferences?: ChatPreferences
   Stale?: boolean
   Guests: { Place: Pick<Place, 'Location'> }[]
@@ -167,7 +169,7 @@ export async function readSSE(response: Response, onData: (block: { event: strin
 
 export async function streamPlatformChat(
   eventId: number,
-  payload: { Plan: number; Question: string; Model: string; Options: SearchOptions; Manual: ManualOptions },
+  payload: { Plan: number; NewChat?: boolean; Question: string; Model: string; Options: SearchOptions; Manual: ManualOptions },
   onEvent: ChatHandler,
 ) {
   let response
@@ -247,7 +249,7 @@ async function initializeMCP(id: number) {
 export async function callMCP(
   id: number,
   name: string,
-  args: Partial<SearchOptions> & { plan?: number; refresh?: boolean },
+  args: Partial<SearchOptions> & { plan?: number; refresh?: boolean; newChat?: boolean },
 ): Promise<Record<string, unknown>> {
   await initializeMCP(id)
   const result = await mcpRPC(id, 'tools/call', { name, arguments: args })
@@ -510,7 +512,7 @@ function normalizeClientOptions(raw: Partial<SearchOptions> = {}): SearchOptions
     keyword: String(raw.keyword || ''),
     brand: raw.brand || undefined,
     count: Number(raw.count) || defaultCandidateCount,
-    sort: raw.sort && SORT_VALUES.includes(raw.sort) ? raw.sort : 'balanced',
+    sort: raw.sort && SORT_VALUES.includes(raw.sort) ? raw.sort : defaultSort,
     minRating: Number(raw.minRating) || 0,
     minRatingExclusive: !!raw.minRatingExclusive,
     minCost: Number(raw.minCost) || 0,
@@ -765,7 +767,9 @@ export async function streamLocalChat(
   const useCurrent = resolved.reuse && event.Result && sameCurrentOptions(resolved, normalizeClientOptions(event.Result.Options))
   onEvent({ status: resolved.reuse ? '正在查看当前方案…' : '正在查询高德并计算全员路线…' })
   const toolName = useCurrent ? 'current_venues' : 'find_venues'
-  const toolArgs = useCurrent ? { plan: event.ActivePlan } : { ...resolved, plan: event.ActivePlan, refresh: intent === 'refresh' }
+  const toolArgs = useCurrent
+    ? { plan: event.ActivePlan }
+    : { ...resolved, plan: event.ActivePlan, refresh: intent === 'refresh', newChat: event.NewChat || undefined }
   const toolOutput = await callMCP(event.ID, toolName, toolArgs)
   const plan = Number(toolOutput?.plan)
   if (!Number.isSafeInteger(plan) || plan < 1 || (resolved.reuse && plan !== event.ActivePlan)) {

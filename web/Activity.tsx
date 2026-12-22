@@ -32,6 +32,7 @@ import {
   LockKeyhole,
   MapPin,
   MessageCircle,
+  Plus,
   RefreshCw,
   Route,
   Search,
@@ -48,9 +49,9 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { api, ApiError, type ChatPacket, defaultCandidateCount, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat } from './api.ts'
+import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat } from './api.ts'
 import MapView from './MapView.tsx'
-import { EventVisibilityBadge, EventVisibilityModal, formatDate, timeAgo } from './Events.tsx'
+import { EventVisibilityBadge, EventVisibilityModal, formatDate, formatPlanTime } from './Events.tsx'
 import {
   Avatar,
   AvatarStack,
@@ -88,7 +89,7 @@ const sortOptions = [
 const defaultOptions: SearchOptions = {
   keyword: '',
   count: defaultCandidateCount,
-  sort: 'balanced',
+  sort: defaultSort,
   minRating: 0,
   minRatingExclusive: false,
   minCost: 0,
@@ -123,7 +124,7 @@ function normalizeOptions(raw: Partial<SearchOptions>) {
     ...raw,
     keyword: raw.keyword || '',
     count: Math.max(defaultCandidateCount, raw.count || 0),
-    sort: raw.sort || 'balanced',
+    sort: raw.sort || defaultSort,
     minRating: raw.minRating || 0,
     minRatingExclusive: !!raw.minRatingExclusive && Number(raw.minRating) > 0,
     minCost: raw.minCost || 0,
@@ -677,6 +678,7 @@ function PlanScrollButtons({
 }) {
   const [canScrollLeft, setCanScrollLeft] = useState(false)
   const [canScrollRight, setCanScrollRight] = useState(false)
+  const activeIndex = plans.findIndex((plan) => plan.ID === active)
 
   useEffect(() => {
     const list = tabs.current
@@ -704,7 +706,7 @@ function PlanScrollButtons({
     const card = selected.getBoundingClientRect()
     if (card.left < bounds.left) list.scrollBy({ left: card.left - bounds.left })
     else if (card.right > bounds.right) list.scrollBy({ left: card.right - bounds.right })
-  }, [tabs, active])
+  }, [tabs, active, activeIndex])
 
   if (!canScrollLeft && !canScrollRight) return null
   function scroll(direction: number) {
@@ -725,12 +727,14 @@ function PlanScrollButtons({
 
 function PlanTab({
   plan,
+  today,
   active,
   current,
   disabled,
   onSelect,
 }: {
   plan: Plan
+  today: Date
   active: boolean
   current: boolean
   disabled: boolean
@@ -744,7 +748,8 @@ function PlanTab({
     options.departure && `${options.departure} 出发`,
   ].filter(Boolean)
   const detail = filters.join(' · ') || plan.Preview
-  const metadata = `${plan.Count} 个候选 · ${timeAgo(plan.Created)}`
+  const created = formatPlanTime(plan.Created, today)
+  const metadata = `${plan.Count} 个候选 · ${created}`
   return (
     <button
       type="button"
@@ -769,7 +774,7 @@ function PlanTab({
       </span>
       <small>
         <span className="plan-tab-detail-main">{detail || `${plan.Count} 个候选`}</span>
-        <span className="plan-tab-time">{timeAgo(plan.Created)}</span>
+        <span className="plan-tab-time">{created}</span>
       </small>
     </button>
   )
@@ -801,7 +806,22 @@ export default function Activity({
   refresh,
   notify,
 }: PageProps & { eventId: number; navigate: Navigate }) {
-  const [event, setEvent] = useState<EventDetail | null>(null)
+  const [loadedEvent, setEvent] = useState<EventDetail | null>(null)
+  const [newChat, setNewChat] = useState(false)
+  const event = useMemo(() => {
+    if (!newChat || !loadedEvent) return loadedEvent
+    return {
+      ...loadedEvent, ActivePlan: 0, Result: null, Stale: false, Sort: defaultOptions.sort,
+      Chats: [], Preferences: undefined,
+    }
+  }, [loadedEvent, newChat])
+  const [today, setToday] = useState(() => new Date())
+  useEffect(() => {
+    const midnight = new Date(today)
+    midnight.setHours(24, 0, 0, 0)
+    const timer = setTimeout(() => setToday(new Date()), midnight.getTime() - Date.now())
+    return () => clearTimeout(timer)
+  }, [today])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [options, setOptions] = useState({ ...defaultOptions })
@@ -825,6 +845,7 @@ export default function Activity({
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
   )
   const chatScroll = useRef<HTMLDivElement | null>(null)
+  const composer = useRef<HTMLTextAreaElement | null>(null)
   const planMenu = useRef<HTMLDetailsElement | null>(null)
   const planTabs = useRef<HTMLDivElement | null>(null)
   const localAI = session.localAI
@@ -867,10 +888,25 @@ export default function Activity({
     setManualOptions((previous) => ({ ...previous, [field]: true }))
   }
 
+  function startChat() {
+    setNewChat(true)
+    setLive(null)
+    setQuestion('')
+    setSearchError('')
+    setActivePreset('')
+    setOptions({ ...defaultOptions })
+    setManualOptions({})
+    setHighlightGuest(null)
+    composer.current?.focus()
+  }
+
   function displayEvent(data: EventDetail, resetOptions = false) {
+    setEvent(data)
+    // 轮询和参与人更新只刷新活动信息，保留尚未发送的新会话。
+    if (newChat && !resetOptions) return
+    setNewChat(false)
     const changedPlan = data.ActivePlan !== event?.ActivePlan
     const changedSort = data.Sort !== event?.Sort
-    setEvent(data)
     if (changedPlan) {
       setActivePreset('')
       setLive((previous) => (previous?.plan === data.ActivePlan ? previous : null))
@@ -988,7 +1024,7 @@ export default function Activity({
     try {
       const data = await api<EventDetail>(`/api/event/${eventId}/search`, { method: 'POST', body: payload })
       displayEvent(data, true)
-      notify(`已按「${sortOptions.find((item) => item.value === data.Sort)?.title || '最远优先'}」完成比较`)
+      notify(`已按「${sortOptions.find((item) => item.value === data.Sort)?.title || '平均最快'}」完成比较`)
     } catch (err) {
       setSearchError(errorMessage(err))
       notify(errorMessage(err), 'error')
@@ -1005,7 +1041,7 @@ export default function Activity({
       const data = deleting
         ? await api<EventDetail>(`${path}/${body.Plan}`, { method: 'DELETE' })
         : await api<EventDetail>(path, { method: 'POST', body })
-      displayEvent(data)
+      displayEvent(data, newChat)
       if (deleting) notify('已删除方案')
       if (body.SetCurrent) notify('已为大家设置当前方案')
     } catch (err) {
@@ -1019,8 +1055,8 @@ export default function Activity({
   }
   function changeSort(sort: string) {
     if (sort === options.sort || busy) return
-    setOptions((previous) => ({ ...previous, sort }))
-    if (event?.Result) updatePlan({ Sort: sort })
+    if (event?.ActivePlan) updatePlan({ Plan: event.ActivePlan, Sort: sort })
+    else setOptions((previous) => ({ ...previous, sort }))
   }
   async function sendQuestion(text = question) {
     const content = text.trim()
@@ -1036,6 +1072,7 @@ export default function Activity({
     }
     const payload = {
       Plan: event.ActivePlan,
+      NewChat: newChat,
       Question: content,
       Model: localAI.enabled ? localAI.model : selectedModel,
       Options: { ...options, count: Number(options.count), minRating: Number(options.minRating) },
@@ -1058,22 +1095,21 @@ export default function Activity({
     let switching: Promise<EventDetail | null> | undefined
     let pending: ChatTurn | undefined
     function handlePacket({ status, text, done, error, plan, intent, preferences }: ChatPacket) {
+      if (plan && Number(plan) !== targetPlan) {
+        targetPlan = Number(plan)
+        // 个人模型的对话仅在本浏览器复制，平台对话由服务端随方案保存。
+        const copies = turns.filter((turn) => turn.local).map((turn) => ({ ...turn, plan: targetPlan }))
+        if (copies.length) setLocalHistory((previous) => [...previous, ...copies])
+        setLive((previous) => previous && { ...previous, plan: targetPlan })
+        switching = fetchEvent(true)
+      }
       if (plan && localAI.enabled) {
         const turn: ChatTurn = {
           plan: Number(plan), intent, preferences, question: content, answer: '', model: localAI.model,
           time: Math.floor(Date.now() / 1000), uid: me.id, name: me.name, avatar: me.avatar, local: true,
         }
         pending = turn
-        setLocalHistory((previous) => [
-          ...previous.filter((item) => item.plan !== turn.plan),
-          ...previous.filter((item) => item.plan === turn.plan).slice(-24),
-          turn,
-        ])
-      }
-      if (plan && Number(plan) !== targetPlan) {
-        targetPlan = Number(plan)
-        setLive((previous) => previous && { ...previous, plan: targetPlan })
-        switching = fetchEvent(true)
+        setLocalHistory((previous) => [...previous, turn])
       }
       if (status) setLive((previous) => previous && { ...previous, status })
       if (text) setLive((previous) => previous && { ...previous, answer: previous.answer + text, status: '' })
@@ -1086,7 +1122,7 @@ export default function Activity({
     try {
       if (localAI.enabled) {
         const response = await streamLocalChat(
-          { ...event, Chats: turns },
+          { ...event, Chats: turns, NewChat: newChat },
           content,
           payload.Options,
           handlePacket,
@@ -1141,10 +1177,10 @@ export default function Activity({
       </div>
     )
   const showingLive = live && live.plan === event.ActivePlan
-  const visibleTurns = showingLive
-    ? turns.filter((turn) => !(turn.uid === me.id && turn.question === live.question && !!turn.local === live.local &&
-        (!turn.answer || (chatting && turn.answer === live.answer))))
-    : turns
+  const lastTurn = turns.at(-1)
+  const liveSaved = showingLive && lastTurn?.uid === me.id && lastTurn.question === live.question &&
+    !!lastTurn.local === live.local && (!lastTurn.answer || (chatting && lastTurn.answer === live.answer))
+  const visibleTurns = liveSaved ? turns.slice(0, -1) : turns
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
   const canManage = event.Org === 0 ? event.Owner === state.uid : state.admin || event.Owner === state.uid
   return (
@@ -1242,6 +1278,19 @@ export default function Activity({
             </div>
           )}
           <div className="planner-body">
+            {loadedEvent && (newChat || viewedPlan) && (
+              <div className="chat-session">
+                <b>{newChat ? '新会话' : viewedPlan?.Title || '未命名方案'}</b>
+                <Button
+                  variant="soft"
+                  icon={newChat ? ArrowLeft : Plus}
+                  disabled={busy}
+                  onClick={newChat ? () => displayEvent(loadedEvent, true) : startChat}
+                >
+                  {newChat ? '返回原会话' : '新建会话'}
+                </Button>
+              </div>
+            )}
             <div className="chat-scroll" ref={chatScroll}>
               {turns.length === 0 && !showingLive && (
                 <div className="chat-welcome">
@@ -1321,6 +1370,7 @@ export default function Activity({
               }}
             >
               <textarea
+                ref={composer}
                 disabled={busy}
                 value={question}
                 onChange={(event) => {
@@ -1437,6 +1487,7 @@ export default function Activity({
                     <PlanTab
                       key={plan.ID}
                       plan={plan}
+                      today={today}
                       active={plan.ID === event.ActivePlan}
                       current={plan.ID === event.CurrentPlan}
                       disabled={busy}

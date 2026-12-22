@@ -4139,6 +4139,34 @@ textarea {
   flex-direction: column;
   padding: 0 15px 13px;
 }
+.chat-session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 2px 7px;
+  font-size: 13px;
+}
+.chat-session b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-session .btn {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 13px 0 10px;
+  gap: 4px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  background: #e7f2ea;
+  color: #21644a;
+}
+.chat-session .btn:hover:not(:disabled) {
+  background: #d6ebdc;
+  box-shadow: 0 3px 8px rgba(33, 70, 56, 0.09);
+}
 .chat-scroll {
   flex: 1;
   min-height: 140px;

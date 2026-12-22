@@ -128,6 +128,9 @@ func TestVenueToolsRespectPlanSelection(t *testing.T) {
 
 func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	a, post := chatTestApp(t)
+	if err := a.db.Model(&User{}).Where("id = 1").Update("quota", 4).Error; err != nil {
+		t.Fatal(err)
+	}
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Stream   bool
@@ -152,6 +155,11 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 			if req.Stream && (len(req.Messages) != 2 || strings.Contains(last, "停车场")) {
 				t.Error("previous plan leaked into new recommendation")
 			}
+		case "新会话":
+			if len(req.Messages) != 2 || strings.Contains(last, "停车场") || gjson.Get(last, "已有地点").Exists() {
+				t.Error("new chat inherited an earlier conversation")
+			}
+			patch["keyword"] = "KTV"
 		default:
 			t.Errorf("unexpected model call %s", question)
 		}
@@ -190,11 +198,26 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 		t.Fatal(sorted.Plans)
 	}
 	next := chat(first.ActivePlan, "自助餐")
-	if len(next.Chats) != 1 || next.Chats[0].Plan == first.ActivePlan || next.Chats[0].Plan != next.ActivePlan {
+	if len(next.Chats) != 4 || next.ActivePlan == first.ActivePlan || next.Chats[3].Plan != next.ActivePlan {
 		t.Fatal(next.Chats)
+	}
+	for i, source := range sorted.Chats {
+		copied := next.Chats[i]
+		if copied.ID == source.ID || copied.Plan != next.ActivePlan {
+			t.Fatal("inherited turn must be a separate record on the new plan")
+		}
+		copied.ID, copied.Plan = source.ID, source.Plan
+		if encode(copied) != encode(source) {
+			t.Fatalf("unexpected inherited turn: %+v", copied)
+		}
 	}
 	restored := post("/api/event/1/plan", object{"Plan": first.ActivePlan})
 	if gjson.Get(restored, "Chats.#").Int() != 3 || gjson.Get(restored, "Chats.0.question").String() != "KTV" {
 		t.Error("previous discussion was not restored")
+	}
+	post("/api/event/1/chat", object{"Plan": 0, "NewChat": true, "Question": "新会话", "Model": "test", "Options": Options{Count: 5}})
+	fresh, err := a.loadEvent(1, actor{ID: 1})
+	if err != nil || len(fresh.Chats) != 1 || fresh.Chats[0].Question != "新会话" || fresh.ActivePlan == first.ActivePlan {
+		t.Fatalf("new chat: %+v, err=%v", fresh.Chats, err)
 	}
 }

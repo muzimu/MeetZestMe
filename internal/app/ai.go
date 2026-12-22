@@ -354,10 +354,22 @@ func repairContextKeyword(question, keyword string, e Event) string {
 
 type chatInput struct {
 	Plan            *int
+	NewChat         bool
 	intent          string
 	Question, Model string
 	Options         Options
 	Manual          *manualOptions `json:"manual"`
+}
+
+// 新会话只在首次搜索成功后才会有自己的方案。
+func (e Event) newChat() Event {
+	e.ActivePlan = 0
+	e.Result = nil
+	e.Chats = nil
+	e.Preferences = nil
+	e.Stale = false
+	e.Sort = defaultSort
+	return e
 }
 
 func (a *app) chatContext(r *http.Request, u actor) (Event, chatInput, settings, error) {
@@ -373,6 +385,9 @@ func (a *app) chatContext(r *http.Request, u actor) (Event, chatInput, settings,
 	e, err := a.loadEvent(integer(r.PathValue("id")), u)
 	if err != nil {
 		return e, in, s, err
+	}
+	if in.NewChat {
+		e = e.newChat()
 	}
 	if in.Plan != nil && *in.Plan != e.ActivePlan {
 		return e, in, s, bad("正在查看的方案已变化，请刷新后重试")
@@ -663,7 +678,6 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decision.Reuse {
 		_ = emit("status", "正在查询高德并计算全员路线…")
-		e.Chats = nil
 		if decision.Intent == "search" {
 			e.Preferences = nil
 		}
@@ -679,6 +693,8 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 	_ = emit("plan", fmt.Sprint(chat.Plan))
 	in.Options, in.intent = result.Options, decision.Intent
 	if !decision.Reuse {
+		// 历史消息已随新方案保存，本轮推荐仅使用新候选。
+		e.Chats = nil
 		e.Result = nil
 	}
 	venues := result.Candidates
@@ -726,6 +742,7 @@ type venueRequest struct {
 	Options
 	Plan    *int `json:"plan,omitempty"`
 	Refresh bool `json:"refresh,omitempty"`
+	NewChat bool `json:"newChat,omitempty"`
 }
 
 type currentRequest struct {
@@ -747,18 +764,22 @@ func (a *app) mcpHandler() http.Handler {
 		}
 		server := mcp.NewServer(&mcp.Implementation{Name: "MeetZestMe", Version: "1.0.0"}, nil)
 		mcp.AddTool(server, &mcp.Tool{Name: "find_venues", Description: "按活动成员本次出发地搜索关键词，计算高德路线及全员平均、最远分钟和方差。sort 可选 mean/variance/balanced/rating，count 1-20，minRating/minCost/maxCost 为硬过滤（未知数据不纳入），minRatingExclusive/minCostExclusive/maxCostExclusive 可指定严格边界。"}, func(ctx context.Context, _ *mcp.CallToolRequest, req venueRequest) (*mcp.CallToolResult, any, error) {
-			if req.Plan != nil && *req.Plan != e.ActivePlan {
+			session := e
+			if req.NewChat {
+				session = e.newChat()
+			}
+			if req.Plan != nil && *req.Plan != session.ActivePlan {
 				return nil, nil, bad("方案已切换，请刷新后重试")
 			}
 			var result *Result
 			var err error
 			if req.Plan == nil && !req.Refresh {
-				result, err = a.plan(ctx, u, e, req.Options)
+				result, err = a.plan(ctx, u, session, req.Options)
 			} else {
-				if err := validateOptions(&req.Options, e); err != nil {
+				if err := validateOptions(&req.Options, session); err != nil {
 					return nil, nil, err
 				}
-				result, err = a.chatResult(ctx, u, e, req.Options, req.Refresh, nil)
+				result, err = a.chatResult(ctx, u, session, req.Options, req.Refresh, nil)
 			}
 			if err != nil {
 				return nil, nil, err

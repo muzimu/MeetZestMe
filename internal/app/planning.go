@@ -48,6 +48,7 @@ type Result struct {
 
 const (
 	defaultCandidateCount = 5
+	defaultSort           = "mean"
 	maxSearchRadius       = 50000
 	maxEventPlans         = 12
 	minAnchorSpacing      = 1500.0
@@ -96,13 +97,11 @@ func orderCandidates(candidates []Candidate, strategy string) {
 		}
 		var result int
 		switch strategy {
-		case "mean":
-			result = cmp.Compare(a.Mean, b.Mean)
 		case "variance":
 			result = cmp.Compare(a.Variance, b.Variance)
 		case "rating":
 			result = cmp.Compare(b.Place.Rating, a.Place.Rating)
-		default:
+		case "balanced":
 			result = cmp.Compare(a.Worst, b.Worst)
 			if result == 0 {
 				result = cmp.Compare(a.Mean, b.Mean)
@@ -293,7 +292,7 @@ func validateOptions(opts *Options, e Event) error {
 		opts.Count = defaultCandidateCount
 	}
 	if opts.Sort == "" {
-		opts.Sort = "balanced"
+		opts.Sort = defaultSort
 	}
 	if opts.Count < 1 || opts.Count > 20 || opts.MinRating < 0 || opts.MinRating > 5 ||
 		opts.MinRatingExclusive && opts.MinRating <= 0 || opts.MinRatingExclusive && opts.MinRating >= 5 ||
@@ -864,6 +863,8 @@ func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius i
 }
 
 func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result, error) {
+	// 手动搜索独立建方案，只有从对话发起的搜索才继承讨论。
+	e.Chats = nil
 	return a.planWithQuestion(ctx, u, e, opts, nil)
 }
 

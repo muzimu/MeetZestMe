@@ -72,8 +72,11 @@ func TestPlansAreKeptAndSwitchable(t *testing.T) {
 	if len(loaded.Plans) != 2 {
 		t.Fatalf("plans = %d, want 2", len(loaded.Plans))
 	}
-	if loaded.ActivePlan != loaded.Plans[0].ID || loaded.Plans[0].Title != "牛New寿喜烧" {
-		t.Fatalf("active plan = %+v, want newest 牛New寿喜烧", loaded.Plans)
+	if loaded.CurrentPlan != ktv.planID || loaded.Plans[0].ID != ktv.planID || loaded.Plans[1].ID != food.planID {
+		t.Fatalf("plans = %+v, want current KTV first, then 牛New寿喜烧", loaded.Plans)
+	}
+	if loaded.ActivePlan != food.planID || loaded.Plans[1].Title != "牛New寿喜烧" {
+		t.Fatalf("active plan = %d, want newest 牛New寿喜烧", loaded.ActivePlan)
 	}
 	if loaded.Result == nil || loaded.Result.Options.Keyword != "牛New寿喜烧" {
 		t.Fatalf("active result = %+v, want 牛New寿喜烧", loaded.Result)
@@ -82,7 +85,7 @@ func TestPlansAreKeptAndSwitchable(t *testing.T) {
 		t.Fatalf("candidate counts = %d/%d, want 2/2", len(ktv.Candidates), len(food.Candidates))
 	}
 
-	ktvPlanID := loaded.Plans[1].ID
+	ktvPlanID := ktv.planID
 	request := httptest.NewRequest("POST", "/api/event/1/plan", strings.NewReader(encode(object{"Plan": ktvPlanID})))
 	request.SetPathValue("id", "1")
 	response, err := a.selectPlan(request, admin)
@@ -127,13 +130,103 @@ func TestPlansAreKeptAndSwitchable(t *testing.T) {
 		t.Fatalf("reused plan = %d sort=%s, want KTV updated to mean", reused.ActivePlan, reused.Result.Options.Sort)
 	}
 	var other EventPlan
-	if err := a.db.First(&other, loaded.Plans[0].ID).Error; err != nil {
+	if err := a.db.First(&other, food.planID).Error; err != nil {
 		t.Fatal(err)
 	}
 	var otherResult Result
 	if err := json.Unmarshal([]byte(other.Result), &otherResult); err != nil || otherResult.Options.Keyword != "牛New寿喜烧" {
 		t.Fatalf("other plan was modified: %q err=%v", other.Result, err)
 	}
+}
+
+func TestSortFollowsPlanAndViewer(t *testing.T) {
+	a, post := chatTestApp(t)
+	result := Result{
+		Options: Options{Keyword: "美食", Sort: "balanced"},
+		Candidates: []Candidate{
+			{Place: Place{Name: "近", Rating: 4}, Mean: 10, Worst: 12},
+			{Place: Place{Name: "口碑好", Rating: 5}, Mean: 18, Worst: 20},
+		},
+	}
+	for _, id := range []int{1, 2} {
+		if err := a.db.Create(&EventPlan{ID: id, Event: 1, Creator: 1, Result: encode(result)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.db.Create(&EventViewState{Event: 1, UID: 1, Plan: 1, Sort: "rating"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := backfillPlanSorts(a.db); err != nil {
+		t.Fatal(err)
+	}
+	check := func(uid, plan int, sort, top string) {
+		t.Helper()
+		e, err := a.loadEvent(1, actor{ID: uid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.ActivePlan != plan || e.Sort != sort || e.Result.Options.Sort != sort || e.Result.Candidates[0].Place.Name != top {
+			t.Fatalf("user %d got plan %d, sort %s, candidates %+v", uid, e.ActivePlan, e.Sort, e.Result.Candidates)
+		}
+		for _, item := range e.Plans {
+			if item.ID == plan && (item.Preview != top || item.Options.Sort != sort) {
+				t.Fatalf("preview differs from sorted results: %+v", item)
+			}
+		}
+	}
+	check(1, 1, "rating", "口碑好")
+	post("/api/event/1/plan", object{"Plan": 2})
+	check(1, 2, "balanced", "近")
+	post("/api/event/1/plan", object{"Sort": "mean"})
+	post("/api/event/1/plan", object{"Plan": 1})
+	check(1, 1, "rating", "口碑好")
+	post("/api/event/1/plan", object{"Plan": 2, "Sort": "rating"})
+	check(1, 2, "rating", "口碑好")
+	check(2, 2, "balanced", "近")
+	post("/api/event/1/plan", object{"Plan": 2, "Sort": "mean"})
+	post("/api/event/1/plan", object{"Plan": 1})
+	check(1, 1, "rating", "口碑好")
+	post("/api/event/1/plan", object{"Plan": 2})
+	check(1, 2, "mean", "近")
+}
+
+func TestPlanOrderWhenSettingCurrent(t *testing.T) {
+	a, event := newPlanTestApp(t, planTestGuests()...)
+	owner := actor{ID: event.Owner}
+	for i, created := range []int64{30, 10, 20, 30} {
+		plan := EventPlan{ID: i + 1, Event: event.ID, Result: encode(Result{}), Created: created}
+		if err := a.db.Create(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkOrder := func(e Event, want ...int) {
+		t.Helper()
+		if len(e.Plans) != len(want) {
+			t.Fatalf("got %d plans, want %d", len(e.Plans), len(want))
+		}
+		for i, id := range want {
+			if e.Plans[i].ID != id {
+				t.Fatalf("plan at index %d = %d, want %d", i, e.Plans[i].ID, id)
+			}
+		}
+	}
+	loaded, err := a.loadEvent(event.ID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOrder(loaded, 4, 1, 3, 2)
+	setCurrent := func(id int) Event {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/event/1/plan", strings.NewReader(encode(object{"Plan": id, "SetCurrent": true})))
+		req.SetPathValue("id", "1")
+		response, err := a.selectPlan(req, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.(Event)
+	}
+	checkOrder(setCurrent(2), 2, 4, 1, 3)
+	checkOrder(setCurrent(3), 3, 4, 1, 2)
 }
 
 func TestGuestChangesMarkPlansStaleIndependently(t *testing.T) {
@@ -176,7 +269,7 @@ func TestGuestChangesMarkPlansStaleIndependently(t *testing.T) {
 		t.Fatal(err)
 	}
 	latest := load()
-	if len(latest.Plans) != 2 || latest.Stale || latest.Plans[0].Stale || !latest.Plans[1].Stale || latest.CurrentPlan != first.planID {
+	if len(latest.Plans) != 2 || latest.Stale || !latest.Plans[0].Stale || latest.Plans[1].Stale || latest.CurrentPlan != first.planID {
 		t.Fatalf("new location should produce a separate fresh plan: %+v", latest)
 	}
 
@@ -184,7 +277,7 @@ func TestGuestChangesMarkPlansStaleIndependently(t *testing.T) {
 	place.Label = "改名后的家"
 	savePlaceTestGuest(t, a, event.ID, 1, place)
 	restored := load()
-	if restored.ActivePlan != second.planID || !restored.Stale || !restored.Plans[0].Stale || restored.Plans[1].Stale {
+	if restored.ActivePlan != second.planID || !restored.Stale || restored.Plans[0].Stale || !restored.Plans[1].Stale {
 		t.Fatalf("restoring location should reverse stale flags and keep selection: %+v", restored)
 	}
 	request := httptest.NewRequest("POST", "/api/event/1/plan", strings.NewReader(encode(object{"Plan": first.planID})))

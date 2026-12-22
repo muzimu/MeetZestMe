@@ -75,17 +75,19 @@ func findEventPlan(tx *gorm.DB, event, id int) (EventPlan, error) {
 	return plan, err
 }
 
-func saveEventView(tx *gorm.DB, view EventViewState) error {
-	var columns []string
-	if view.Plan != 0 {
-		columns = append(columns, "plan")
-	}
-	if view.Sort != "" {
-		columns = append(columns, "sort")
+func saveEventView(tx *gorm.DB, view EventViewState, sort string) error {
+	if sort != "" {
+		preference := PlanSort{Plan: view.Plan, UID: view.UID, Sort: sort}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "plan"}, {Name: "uid"}},
+			DoUpdates: clause.AssignmentColumns([]string{"sort"}),
+		}).Create(&preference).Error; err != nil {
+			return err
+		}
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "event"}, {Name: "uid"}},
-		DoUpdates: clause.AssignmentColumns(columns),
+		DoUpdates: clause.AssignmentColumns([]string{"plan"}),
 	}).Create(&view).Error
 }
 
@@ -93,6 +95,15 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 	var view EventViewState
 	if err := a.db.Where("event = ? AND uid = ?", event.ID, uid).Find(&view).Error; err != nil {
 		return err
+	}
+	var preferences []PlanSort
+	if err := a.db.Joins("JOIN plans ON plans.id = plan_sorts.plan").
+		Where("plans.event = ? AND plan_sorts.uid = ?", event.ID, uid).Find(&preferences).Error; err != nil {
+		return err
+	}
+	sorts := make(map[int]string, len(preferences))
+	for _, preference := range preferences {
+		sorts[preference.Plan] = preference.Sort
 	}
 	event.Plans = make([]PlanView, 0, len(plans))
 	hash := guestHash(event.Guests)
@@ -108,6 +119,16 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 				return !strings.Contains(normalizedName(p.Name), brand)
 			})
 		}
+		strategy := sorts[plan.ID]
+		if !validSort(strategy) {
+			strategy = result.Options.Sort
+		}
+		if !validSort(strategy) {
+			strategy = defaultSort
+		}
+		if strategy != result.Options.Sort {
+			result.sortBy(strategy)
+		}
 		creator := eventParticipantView{ID: plan.Creator}
 		item := PlanView{
 			ID: plan.ID, Title: plan.Title, Creator: creator, Options: result.Options,
@@ -117,7 +138,11 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 		if item.Count > 0 {
 			item.Preview = result.Candidates[0].Place.Name
 		}
-		event.Plans = append(event.Plans, item)
+		if plan.ID == event.CurrentPlan {
+			event.Plans = slices.Insert(event.Plans, 0, item)
+		} else {
+			event.Plans = append(event.Plans, item)
+		}
 		// 本人选择优先，其次是活动当前方案，最后回退到最新的有效方案。
 		if err == nil && (event.Result == nil || plan.ID == view.Plan ||
 			plan.ID == event.CurrentPlan && event.ActivePlan != view.Plan) {
@@ -133,12 +158,11 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 			event.Result = &result
 		}
 	}
-	event.Sort = view.Sort
-	if event.Sort == "" && event.Result != nil {
+	if event.Result != nil {
 		event.Sort = event.Result.Options.Sort
 	}
 	if !validSort(event.Sort) {
-		event.Sort = "balanced"
+		event.Sort = defaultSort
 	}
 	if event.Result != nil && event.Result.Options.Sort != event.Sort {
 		event.Result.sortBy(event.Sort)
@@ -148,7 +172,7 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 	}
 	// 首次查看或原方案被删除时记住回退结果，避免并发读取覆盖刚做出的选择。
 	if view.Event == 0 {
-		initial := EventViewState{Event: event.ID, UID: uid, Plan: event.ActivePlan, Sort: event.Sort}
+		initial := EventViewState{Event: event.ID, UID: uid, Plan: event.ActivePlan}
 		return a.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error
 	}
 	return a.db.Model(&view).Where("plan = ?", view.Plan).Update("plan", event.ActivePlan).Error
@@ -165,6 +189,9 @@ func (r *Result) sortBy(strategy string) {
 }
 
 func removeEventPlans(tx *gorm.DB, event int, ids []int) error {
+	if err := tx.Where("plan IN ?", ids).Delete(&PlanSort{}).Error; err != nil {
+		return err
+	}
 	if err := tx.Where("event = ? AND plan IN ?", event, ids).Delete(&ChatLog{}).Error; err != nil {
 		return err
 	}
@@ -221,7 +248,7 @@ func (a *app) saveReusedPlan(e Event, uid int, result *Result, repaired bool) er
 		if err != nil {
 			return err
 		}
-		if err := saveEventView(tx, EventViewState{Event: e.ID, UID: uid, Plan: plan.ID, Sort: result.Options.Sort}); err != nil {
+		if err := saveEventView(tx, EventViewState{Event: e.ID, UID: uid, Plan: plan.ID}, result.Options.Sort); err != nil {
 			return err
 		}
 		if !repaired {
@@ -284,6 +311,15 @@ func (a *app) saveNewPlan(e Event, uid int, result *Result, first *ChatLog) erro
 			return err
 		}
 		result.planID = plan.ID
+		// 仅复制本轮提问前已看到的消息，在保存首条提问和清理旧方案之前完成。
+		if len(e.Chats) > 0 && e.ActivePlan > 0 {
+			lastID := e.Chats[len(e.Chats)-1].ID
+			if err := tx.Exec(`INSERT INTO chats (event, plan, uid, question, answer, model, created, intent, venue_order)
+				SELECT event, ?, uid, question, answer, model, created, intent, venue_order FROM chats
+				WHERE event = ? AND plan = ? AND id <= ? ORDER BY id`, plan.ID, e.ID, e.ActivePlan, lastID).Error; err != nil {
+				return err
+			}
+		}
 		if first != nil {
 			first.Plan = plan.ID
 			if err := tx.Create(first).Error; err != nil {
@@ -299,7 +335,7 @@ func (a *app) saveNewPlan(e Event, uid int, result *Result, first *ChatLog) erro
 		if err := tx.Model(&EventRow{}).Where("id = ?", e.ID).Updates(changes).Error; err != nil {
 			return err
 		}
-		if err := saveEventView(tx, EventViewState{Event: e.ID, UID: uid, Plan: plan.ID, Sort: result.Options.Sort}); err != nil {
+		if err := saveEventView(tx, EventViewState{Event: e.ID, UID: uid, Plan: plan.ID}, ""); err != nil {
 			return err
 		}
 		// 始终保留活动当前方案，其余名额按生成时间保留。
