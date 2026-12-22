@@ -11,6 +11,11 @@ export interface Place {
   Cost: number
   Category?: string
   CategoryGroup?: string
+  BusinessArea?: string
+  Features?: string
+  OpenHours?: string
+  Floor?: string
+  Facilities?: string
 }
 
 export interface Participant {
@@ -113,6 +118,7 @@ export interface AppState {
 }
 
 export interface SearchOptions {
+  brand?: string
   keyword: string
   count: number
   sort: string
@@ -166,7 +172,14 @@ export interface Plan {
   Updated: number
 }
 
+export type ChatPreferences = Partial<Record<'taste' | 'avoid' | 'facilities' | 'area' | 'occasion', string>>
+export type ChatIntent = 'search' | 'refine' | 'sort' | 'compare' | 'followup' | 'refresh'
+
 export interface ChatTurn {
+  plan: number
+  intent?: ChatIntent
+  venueOrder?: string[]
+  preferences?: ChatPreferences
   id?: number
   uid: number
   avatar: string
@@ -203,6 +216,8 @@ export interface EventDetail {
   Plans: Plan[]
   Stale: boolean
   Chats: ChatTurn[]
+  LegacyChats?: ChatTurn[]
+  Preferences?: ChatPreferences
 }
 
 export interface Toast {

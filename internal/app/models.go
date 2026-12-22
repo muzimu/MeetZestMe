@@ -214,13 +214,14 @@ type EventRow struct {
 func (EventRow) TableName() string { return "events" }
 
 type EventPlan struct {
-	ID      int    `gorm:"primaryKey"`
-	Event   int    `gorm:"not null;index"`
-	Creator int    `gorm:"not null;default:0"`
-	Title   string `gorm:"type:text;not null"`
-	Result  string `gorm:"type:text;not null"`
-	Created int64  `gorm:"not null"`
-	Updated int64  `gorm:"not null"`
+	Preferences string `gorm:"type:text;not null;default:'{}'" json:"-"`
+	ID          int    `gorm:"primaryKey"`
+	Event       int    `gorm:"not null;index"`
+	Creator     int    `gorm:"not null;default:0"`
+	Title       string `gorm:"type:text;not null"`
+	Result      string `gorm:"type:text;not null"`
+	Created     int64  `gorm:"not null"`
+	Updated     int64  `gorm:"not null"`
 }
 
 func (EventPlan) TableName() string { return "plans" }
@@ -241,13 +242,16 @@ type EventGuest struct {
 func (EventGuest) TableName() string { return "guests" }
 
 type ChatLog struct {
-	ID       int    `gorm:"primaryKey"`
-	Event    int    `gorm:"not null;index"`
-	UID      int    `gorm:"not null"`
-	Question string `gorm:"type:text;not null"`
-	Answer   string `gorm:"type:text;not null"`
-	Model    string `gorm:"type:text;not null"`
-	Created  int64  `gorm:"not null;index"`
+	Plan       int    `gorm:"not null;default:0;index"`
+	Intent     string `gorm:"size:16;not null;default:''"`
+	VenueOrder string `gorm:"type:text;not null;default:'[]'"`
+	ID         int    `gorm:"primaryKey"`
+	Event      int    `gorm:"not null;index"`
+	UID        int    `gorm:"not null"`
+	Question   string `gorm:"type:text;not null"`
+	Answer     string `gorm:"type:text;not null"`
+	Model      string `gorm:"type:text;not null"`
+	Created    int64  `gorm:"not null;index"`
 }
 
 func (ChatLog) TableName() string { return "chats" }

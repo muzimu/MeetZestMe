@@ -257,7 +257,7 @@ func TestResolveIntentAppliesStructuredPriority(t *testing.T) {
 		if opts.MaxCost != 120 || !opts.MaxCostExclusive {
 			t.Fatalf("max cost = %+v, want strict <120", opts)
 		}
-		if placeAllowed(Place{Cost: 120}, opts) || !placeAllowed(Place{Cost: 119.5}, opts) {
+		if placeAllowed(Place{Cost: 120}, opts.Options) || !placeAllowed(Place{Cost: 119.5}, opts.Options) {
 			t.Fatal("strict budget boundary was not enforced")
 		}
 	})
@@ -299,6 +299,69 @@ func TestResolveIntentAppliesStructuredPriority(t *testing.T) {
 			t.Fatalf("options = %+v, want new maxCost and reuse disabled", opts)
 		}
 	})
+}
+
+func TestChatMessagesUseLastFourTurnsInOrder(t *testing.T) {
+	e := intentTestEvent(nil)
+	e.Chats = []ChatView{
+		{Question: "旧的问题", Answer: "旧的回答"},
+		{Question: "想吃火锅", Answer: "可以去甲店"},
+		{Question: "换成川菜", Answer: "可以去乙店"},
+		{Question: "人均一百以内", Answer: "丙店更合适"},
+		{Question: "再近点呢", Answer: "丁店更近"},
+	}
+	in := chatInput{Question: "这几家哪家口碑好？"}
+	for _, system := range []string{planner, guide} {
+		msgs := messages(system, e, in, nil)
+		if len(msgs) != 10 || msgs[0]["role"] != "system" || msgs[0]["content"] != system {
+			t.Fatalf("unexpected conversation: %#v", msgs)
+		}
+		for i, turn := range e.Chats[1:] {
+			question, answer := msgs[2*i+1], msgs[2*i+2]
+			if question["role"] != "user" || question["content"] != turn.Question ||
+				answer["role"] != "assistant" || answer["content"] != turn.Answer {
+				t.Fatalf("turn %d: %#v %#v", i, question, answer)
+			}
+		}
+		last := msgs[len(msgs)-1]
+		var data object
+		if err := json.Unmarshal([]byte(last["content"].(string)), &data); err != nil {
+			t.Fatal(err)
+		}
+		if last["role"] != "user" || data["需求"] != in.Question || data["最近对话"] != nil {
+			t.Fatalf("unexpected final turn: %#v", last)
+		}
+	}
+}
+
+func TestRecommendationVenues(t *testing.T) {
+	result := &Result{}
+	for _, name := range []string{"甲店(北店)", "乙店", "丙店", "丁店", "戊店", "己店"} {
+		result.Candidates = append(result.Candidates, Candidate{Place: Place{Name: name, Category: "川菜"}})
+	}
+	venues := recommendationVenues(result)
+	if len(venues) != 5 || len(summary(result.Candidates)) != 6 {
+		t.Fatal("expected five recommendations and six MCP results")
+	}
+	msgs := messages(guide, Event{}, chatInput{}, venues)
+	var data struct {
+		Count  int      `json:"推荐数量"`
+		Venues []object `json:"候选"`
+	}
+	if err := json.Unmarshal([]byte(msgs[1]["content"].(string)), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Count != 5 || len(data.Venues) != 5 || data.Venues[0]["品类"] != "川菜" || data.Venues[4]["地点"] != "戊店" {
+		t.Fatalf("unexpected recommendation data: %+v", data)
+	}
+	answer := "我会选「甲店（北店）」，「乙店」和「丙店」也不错。"
+	if extra := omittedVenues(answer, venues); extra != "\n还可以看看「丁店」、「戊店」。" {
+		t.Fatalf("unexpected supplement: %q", extra)
+	}
+	result.Candidates = result.Candidates[:3]
+	if extra := omittedVenues(answer, recommendationVenues(result)); extra != "" {
+		t.Fatalf("complete answer got supplement: %q", extra)
+	}
 }
 
 func TestInterpretUsesJSONModeAndFallsBack(t *testing.T) {

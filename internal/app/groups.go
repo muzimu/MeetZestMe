@@ -712,6 +712,9 @@ func clearEventResults(tx *gorm.DB, eventIDs ...int) error {
 	}).Error; err != nil {
 		return err
 	}
+	if err := tx.Where("event IN ? AND plan > 0", eventIDs).Delete(&ChatLog{}).Error; err != nil {
+		return err
+	}
 	if err := tx.Where("event IN ?", eventIDs).Delete(&EventPlan{}).Error; err != nil {
 		return err
 	}
@@ -943,14 +946,17 @@ type Guest struct {
 	Place  Place
 }
 type ChatView struct {
-	ID       int    `json:"id"`
-	UID      int    `json:"uid"`
-	Avatar   string `json:"avatar"`
-	Name     string `json:"name"`
-	Question string `json:"question"`
-	Answer   string `json:"answer"`
-	Model    string `json:"model"`
-	Time     int64  `json:"time"`
+	Plan       int      `json:"plan"`
+	Intent     string   `json:"intent,omitempty"`
+	VenueOrder []string `json:"venueOrder,omitempty"`
+	ID         int      `json:"id"`
+	UID        int      `json:"uid"`
+	Avatar     string   `json:"avatar"`
+	Name       string   `json:"name"`
+	Question   string   `json:"question"`
+	Answer     string   `json:"answer"`
+	Model      string   `json:"model"`
+	Time       int64    `json:"time"`
 }
 type PlanView struct {
 	ID      int                  `json:"ID"`
@@ -963,6 +969,8 @@ type PlanView struct {
 	Updated int64                `json:"Updated"`
 }
 type Event struct {
+	Preferences       map[string]string `json:"Preferences,omitempty"`
+	LegacyChats       []ChatView        `json:"LegacyChats,omitempty"`
 	guestRevision     int
 	ID                int        `json:"ID"`
 	Org               int        `json:"Org"`
@@ -1004,8 +1012,17 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	if err := a.db.Where("event = ?", id).Order("uid").Find(&guests).Error; err != nil {
 		return event, err
 	}
-	var chats []ChatLog
-	if err := a.db.Where("event = ?", id).Order("id DESC").Limit(25).Find(&chats).Error; err != nil {
+	if err := a.loadPlans(&event, record, plans, u.ID); err != nil {
+		return event, err
+	}
+	var chats, legacy []ChatLog
+	if event.ActivePlan > 0 {
+		if err := a.db.Where("event = ? AND plan = ?", id, event.ActivePlan).Order("id DESC").Limit(25).Find(&chats).Error; err != nil {
+			return event, err
+		}
+	}
+	// 旧版聊天没有方案标识，单独显示，不作为任何方案的模型上下文。
+	if err := a.db.Where("event = ? AND plan = 0", id).Order("id DESC").Limit(25).Find(&legacy).Error; err != nil {
 		return event, err
 	}
 
@@ -1018,6 +1035,9 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 		ids = append(ids, plan.Creator)
 	}
 	for _, chat := range chats {
+		ids = append(ids, chat.UID)
+	}
+	for _, chat := range legacy {
 		ids = append(ids, chat.UID)
 	}
 	var users []eventParticipantView
@@ -1038,19 +1058,30 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 		_ = json.Unmarshal([]byte(guest.Place), &place)
 		event.Guests = append(event.Guests, Guest{ID: user.ID, Name: user.Name, Avatar: user.Avatar, Place: place})
 	}
-	event.Chats = make([]ChatView, 0, len(chats))
-	for _, chat := range slices.Backward(chats) {
-		user := people[chat.UID]
-		event.Chats = append(event.Chats, ChatView{
-			ID: chat.ID, UID: chat.UID, Name: user.Name, Avatar: user.Avatar,
-			Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created,
-		})
+	for i, plan := range event.Plans {
+		if creator, ok := people[plan.Creator.ID]; ok {
+			event.Plans[i].Creator = creator
+		}
 	}
-	if err := a.loadPlans(&event, record, plans, people, u.ID); err != nil {
-		return event, err
-	}
+	event.Chats = chatViews(chats, people)
+	event.LegacyChats = chatViews(legacy, people)
 	return event, nil
 }
+
+func chatViews(chats []ChatLog, people map[int]eventParticipantView) []ChatView {
+	views := make([]ChatView, 0, len(chats))
+	for _, chat := range slices.Backward(chats) {
+		user := people[chat.UID]
+		var order []string
+		_ = json.Unmarshal([]byte(chat.VenueOrder), &order)
+		views = append(views, ChatView{
+			ID: chat.ID, UID: chat.UID, Name: user.Name, Avatar: user.Avatar, Plan: chat.Plan,
+			Intent: chat.Intent, VenueOrder: order, Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created,
+		})
+	}
+	return views
+}
+
 func (a *app) event(r *http.Request, u actor) (any, error) {
 	id := integer(r.PathValue("id"))
 	if since := r.URL.Query().Get("revision"); since != "" {

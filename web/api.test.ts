@@ -52,12 +52,12 @@ function providerJSON(content: string, finishReason = 'stop') {
   )
 }
 
-function mcpOutput() {
+function mcpOutput(names: string[], plan: number) {
   return new Response(
     JSON.stringify({
       jsonrpc: '2.0',
       id: 1,
-      result: { structuredContent: { venues: [{ 地点: '测试地点' }], sort: 'balanced' } },
+      result: { structuredContent: { plan, venues: names.map((地点) => ({ 地点 })), sort: 'balanced' } },
     }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   )
@@ -75,10 +75,11 @@ interface MockRequest {
   url: string
   headers: Headers
   body: {
+    messages?: { role: string; content: string }[]
     stream?: boolean
     response_format?: { type: string }
     method?: string
-    params?: { name: string; arguments: Partial<SearchOptions> }
+    params?: { name: string; arguments: Partial<SearchOptions> & { plan?: number; refresh?: boolean } }
   }
 }
 
@@ -86,10 +87,12 @@ function mockChat({
   intents,
   fallbackOnResponseFormat = false,
   answer = '推荐测试地点',
+  venues = ['测试地点'],
 }: {
   intents: string[]
   fallbackOnResponseFormat?: boolean
   answer?: string
+  venues?: string[]
 }) {
   const state = {
     provider: [] as MockRequest[],
@@ -114,7 +117,11 @@ function mockChat({
     }
     if (target.includes('/mcp/')) {
       state.mcp.push({ url: target, headers, body })
-      if (body.method === 'tools/call') return mcpOutput()
+      if (body.method === 'tools/call') {
+        const params = body.params
+        assert(params)
+        return mcpOutput(venues, params.name === 'current_venues' || params.arguments.reuse ? 17 : 18)
+      }
       return new Response(
         JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } }),
         { status: 200, headers: { 'content-type': 'application/json' } },
@@ -128,6 +135,7 @@ function mockChat({
 function testEvent(options: Partial<SearchOptions> = {}) {
   return {
     ID: 42,
+    ActivePlan: 17,
     Title: '测试聚会',
     Guests: [{ Place: { Location: '116.400000,40.000000' } }],
     Chats: [],
@@ -210,6 +218,57 @@ test('parseIntentContent strictly validates the structured schema', () => {
   for (const raw of invalid) {
     assert.throws(() => parseIntentContent(raw), ApiError, raw)
   }
+})
+
+test('local planning and recommendations share four turns, including personal replies', async () => {
+  const venues = ['甲店(北店)', '乙店', '丙店', '丁店', '戊店', '己店']
+  const answer = '我会选「甲店（北店）」，「乙店」和「丙店」也不错。'
+  const state = mockChat({ intents: ['{"reuse":true}'], venues, answer })
+  const chats = [1, 2, 3, 4, 5].map((time) => ({
+    time,
+    plan: 17,
+    uid: 1,
+    name: '小明',
+    avatar: '',
+    model: 'test-model',
+    local: time === 5,
+    question: '问题' + time,
+    answer: '回答' + time,
+  }))
+  const event = { ...testEvent({ count: 8 }), Chats: chats }
+  const question = '这几家选哪家？'
+  let streamed = ''
+  const result = await streamLocalChat(event, question, baseOptions({ count: 8 }), (packet) => {
+    if (packet.text) streamed += packet.text
+  })
+  assert.equal(state.provider.length, 2)
+  for (const { body } of state.provider) {
+    const messages = body.messages
+    assert(messages)
+    assert.equal(messages[0].role, 'system')
+    assert.deepEqual(
+      messages.slice(1, -1),
+      chats.slice(1).flatMap((turn) => [
+        { role: 'user', content: turn.question },
+        { role: 'assistant', content: turn.answer },
+      ]),
+    )
+    const last = messages[messages.length - 1]
+    assert.equal(last.role, 'user')
+    const data = JSON.parse(last.content)
+    assert.equal(data.需求, question)
+    assert.equal('最近对话' in data, false)
+    if (body.stream) {
+      assert.equal(data.意图, 'followup')
+      assert.equal(data.推荐数量, 6)
+      assert.deepEqual(
+        data.候选,
+        venues.map((地点) => ({ 地点 })),
+      )
+    }
+  }
+  assert.equal(result.answer, answer)
+  assert.equal(streamed, result.answer)
 })
 
 test('local model sends JSON mode and cannot current_venues around new filters', async () => {
@@ -306,7 +365,7 @@ test('unchanged results may use current_venues without filtering bypass', async 
   await streamLocalChat(testEvent({ maxCost: 120 }), '刚才这些哪个好？', baseOptions({ maxCost: 120 }), () => {}, {})
   const call = toolCall(state)
   assert.equal(call.name, 'current_venues')
-  assert.deepEqual(call.arguments, {})
+  assert.deepEqual(call.arguments, { plan: 17 })
 })
 
 test('local JSON mode falls back once when response_format is rejected', async () => {

@@ -32,7 +32,16 @@ type inferredFilters struct {
 	MaxCost   *float64
 }
 
+type chatDecision struct {
+	Options
+	Intent      string
+	Preferences map[string]string
+}
+
 type intentPatch struct {
+	Brand       string
+	Intent      string
+	Preferences map[string]string
 	Reject      bool
 	Keyword     *string
 	Sort        *string
@@ -238,7 +247,7 @@ func decodeInferred(raw json.RawMessage) (inferredFilters, error) {
 func decodeIntent(content []byte) (intentPatch, error) {
 	fields, err := decodeObjectFields(content, func(key string) bool {
 		switch key {
-		case "reject", "keyword", "sort", "reuse", "traffic", "departure", "constraints", "inferred":
+		case "intent", "brand", "preferences", "reject", "keyword", "sort", "reuse", "traffic", "departure", "constraints", "inferred":
 			return true
 		default:
 			return false
@@ -248,6 +257,39 @@ func decodeIntent(content []byte) (intentPatch, error) {
 		return intentPatch{}, err
 	}
 	var patch intentPatch
+	if raw, ok := fields["brand"]; ok {
+		patch.Brand, err = decodeJSONString(raw)
+		if err != nil || !valid(patch.Brand, 80) {
+			return intentPatch{}, errors.New("invalid brand")
+		}
+	}
+	if raw, ok := fields["intent"]; ok {
+		patch.Intent, err = decodeJSONString(raw)
+		if err != nil {
+			return intentPatch{}, err
+		}
+		switch patch.Intent {
+		case "search", "refine", "sort", "compare", "followup", "refresh":
+		default:
+			return intentPatch{}, errors.New("invalid intent")
+		}
+	}
+	if raw, ok := fields["preferences"]; ok {
+		fields, err := decodeObjectFields(raw, func(name string) bool {
+			return name == "taste" || name == "avoid" || name == "facilities" || name == "area" || name == "occasion"
+		})
+		if err != nil {
+			return intentPatch{}, err
+		}
+		patch.Preferences = make(map[string]string)
+		for key, value := range fields {
+			text, err := decodeJSONString(value)
+			if err != nil || len([]rune(text)) > 80 {
+				return intentPatch{}, errors.New("invalid preference")
+			}
+			patch.Preferences[key] = strings.TrimSpace(text)
+		}
+	}
 	if value, ok := fields["reject"]; ok {
 		if patch.Reject, err = decodeJSONBool(value); err != nil {
 			return intentPatch{}, err
@@ -355,7 +397,7 @@ func baseIntentOptions(e Event, in chatInput) (Options, map[string]bool) {
 	if in.Manual != nil {
 		flags := in.Manual
 		if flags.Keyword {
-			opts.Keyword = in.Options.Keyword
+			opts.Keyword, opts.Brand = in.Options.Keyword, in.Options.Brand
 		}
 		if flags.Count {
 			opts.Count = in.Options.Count
@@ -385,7 +427,7 @@ func baseIntentOptions(e Event, in chatInput) (Options, map[string]bool) {
 	}
 	incoming := in.Options
 	if incoming.Keyword != old.Keyword {
-		opts.Keyword = incoming.Keyword
+		opts.Keyword, opts.Brand = incoming.Keyword, incoming.Brand
 	}
 	if incoming.Count > 0 && incoming.Count != old.Count {
 		opts.Count = incoming.Count
@@ -455,7 +497,7 @@ func applyInferredFilters(opts *Options, patch constraintPatch, inferred inferre
 }
 
 func sameReuseOptions(opts, existing Options) bool {
-	return opts.Keyword == existing.Keyword &&
+	return opts.Keyword == existing.Keyword && searchBrand(opts) == searchBrand(existing) &&
 		opts.Count == existing.Count &&
 		opts.MinRating == existing.MinRating &&
 		opts.MinRatingExclusive == existing.MinRatingExclusive &&
@@ -467,13 +509,19 @@ func sameReuseOptions(opts, existing Options) bool {
 		opts.Departure == existing.Departure
 }
 
-func resolveIntent(e Event, in chatInput, patch intentPatch) (Options, error) {
+func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, error) {
 	if patch.Reject {
-		return Options{}, bad("我只能帮助选择聚会地点和安排出行")
+		return chatDecision{}, bad("我只能帮助选择聚会地点和安排出行")
 	}
 	opts, manual := baseIntentOptions(e, in)
-	if patch.Keyword != nil {
+	if patch.Keyword != nil && patch.Intent != "compare" && patch.Intent != "followup" && patch.Intent != "sort" {
 		opts.Keyword = repairContextKeyword(in.Question, *patch.Keyword, e)
+		if opts.Keyword != in.Options.Keyword {
+			opts.Brand = ""
+		}
+		if patch.Brand != "" && strings.Contains(normalizedName(in.Question), normalizedName(patch.Brand)) {
+			opts.Brand = patch.Brand
+		}
 	}
 	if patch.Sort != nil {
 		opts.Sort = *patch.Sort
@@ -486,14 +534,31 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (Options, error) {
 	}
 	applyConstraintPatch(&opts, patch.Constraints)
 	applyInferredFilters(&opts, patch.Constraints, patch.Inferred, manual)
-	if patch.Reuse != nil && *patch.Reuse && e.Result != nil && !e.Stale && sameReuseOptions(opts, e.Result.Options) {
-		opts.Reuse = true
+	intent := patch.Intent
+	// 兼容只返回 reuse 或只返回筛选字段的模型。显式新搜索和换一批总是新建。
+	if intent == "" && patch.Reuse != nil && !*patch.Reuse && patch.Keyword != nil {
+		intent = "search"
+	}
+	opts.Reuse = intent != "search" && intent != "refresh" && e.Result != nil && !e.Stale && sameReuseOptions(opts, e.Result.Options)
+	if opts.Reuse {
+		if intent == "" || intent == "refine" {
+			intent = "followup"
+			if patch.Sort != nil {
+				intent = "sort"
+			}
+		}
+	} else if intent != "refresh" {
+		if e.Result == nil || opts.Keyword != e.Result.Options.Keyword || intent == "search" {
+			intent = "search"
+		} else {
+			intent = "refine"
+		}
 	}
 	if !opts.Reuse && strings.TrimSpace(opts.Keyword) == "" {
-		return Options{}, bad("请简要说明想去的地点类型")
+		return chatDecision{}, bad("请简要说明想去的地点类型")
 	}
 	if err := validateOptions(&opts, e); err != nil {
-		return Options{}, err
+		return chatDecision{}, err
 	}
-	return opts, nil
+	return chatDecision{Options: opts, Intent: intent, Preferences: patch.Preferences}, nil
 }

@@ -10,11 +10,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/sync/errgroup"
 )
 
 type Options struct {
+	Brand              string `json:"brand,omitempty"`
+	excluded           map[string]bool
 	Keyword            string  `json:"keyword"`
 	Count              int     `json:"count,omitempty"`
 	Sort               string  `json:"sort,omitempty"`
@@ -36,6 +39,7 @@ type Candidate struct {
 	Variance    float64
 }
 type Result struct {
+	planID     int
 	Options    Options
 	Center     string
 	Venues     []Place
@@ -150,7 +154,46 @@ func relatedKeywords(venues []Place, original string) []string {
 	return out
 }
 
+func normalizedName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '！' && r <= '～' {
+			r -= 0xfee0
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, name)
+}
+
+// 兼容手动搜索和旧方案中的中英混排品牌，例如“牛New”。KTV 等品类仍按高德分类匹配。
+func searchBrand(opts Options) string {
+	keyword := normalizedName(opts.Keyword)
+	if brand := normalizedName(opts.Brand); brand != "" && strings.Contains(keyword, brand) {
+		return brand
+	}
+	han, letters := false, 0
+	for _, r := range keyword {
+		if unicode.Is(unicode.Han, r) {
+			han = true
+		}
+		if r >= 'a' && r <= 'z' {
+			letters++
+		}
+	}
+	if han && letters >= 2 && !strings.Contains(keyword, "ktv") && !strings.Contains(keyword, "spa") {
+		return keyword
+	}
+	return ""
+}
+
 func placeAllowed(p Place, opts Options) bool {
+	if brand := searchBrand(opts); brand != "" && !strings.Contains(normalizedName(p.Name), brand) {
+		return false
+	}
+	if opts.excluded != nil && opts.excluded[placeKey(p)] {
+		return false
+	}
 	if opts.MinRating > 0 && (p.Rating <= 0 || !meetsMinimum(p.Rating, opts.MinRating, opts.MinRatingExclusive)) {
 		return false
 	}
@@ -820,6 +863,10 @@ func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius i
 }
 
 func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result, error) {
+	return a.planWithQuestion(ctx, u, e, opts, nil)
+}
+
+func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Options, first *ChatLog) (*Result, error) {
 	if err := validateOptions(&opts, e); err != nil {
 		return nil, err
 	}
@@ -831,6 +878,7 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 	result := &Result{Options: opts}
 	if opts.Reuse && !e.Stale && e.Result != nil && sameReuseOptions(opts, e.Result.Options) &&
 		len(e.Result.Candidates) > 0 && (e.ActivePlan > 0 || len(e.Result.Candidates) >= opts.Count) {
+		result.planID = e.ActivePlan
 		result.Center = e.Result.Center
 		result.Venues = slices.Clone(e.Result.Venues)
 		result.Candidates = slices.Clone(e.Result.Candidates)
@@ -878,7 +926,7 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		}
 		return result, nil
 	}
-	if opts.Reuse && e.Result != nil &&
+	if opts.Reuse && e.Result != nil && searchBrand(opts) == "" &&
 		opts.Keyword == e.Result.Options.Keyword && opts.MinRating == e.Result.Options.MinRating &&
 		opts.MinRatingExclusive == e.Result.Options.MinRatingExclusive &&
 		opts.MinCost == e.Result.Options.MinCost && opts.MaxCost == e.Result.Options.MaxCost &&
@@ -900,7 +948,7 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 		result.Venues = venues
 		log.Printf("plan event=%d keyword=%q requested=%d primary=%d anchors=%d", e.ID, opts.Keyword, opts.Count, len(result.Venues), len(anchors))
 		areaKeyword := opts.Keyword
-		if len(result.Venues) > 0 && len(result.Venues) < opts.Count {
+		if len(result.Venues) > 0 && len(result.Venues) < opts.Count && searchBrand(opts) == "" {
 			for _, keyword := range relatedKeywords(result.Venues, opts.Keyword) {
 				if len(result.Venues) >= opts.Count {
 					break
@@ -933,8 +981,14 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 			log.Printf("plan regional search event=%d regions=%d pool=%d", e.ID, len(regions), len(result.Venues))
 		}
 		if len(result.Venues) == 0 {
+			if len(opts.excluded) > 0 {
+				return nil, bad("没有找到符合条件的新地点，试试放宽筛选或换个关键词")
+			}
 			if !found {
 				return nil, bad(fmt.Sprintf("50 公里内没有找到「%s」，试试其他关键词", opts.Keyword))
+			}
+			if searchBrand(opts) != "" && opts.MinRating == 0 && opts.MinCost == 0 && opts.MaxCost == 0 {
+				return nil, bad(fmt.Sprintf("50 公里内没有找到名称匹配「%s」的地点，试试其他关键词", opts.Keyword))
 			}
 			if opts.MinCost > 0 || opts.MaxCost > 0 {
 				return nil, bad("50 公里内没有符合预算和评分条件的地点，试试调整人均预算或评分要求")
@@ -981,7 +1035,7 @@ func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result
 	for i := range result.Candidates {
 		result.Venues[i] = result.Candidates[i].Place
 	}
-	if err := a.saveNewPlan(e, u.ID, result); err != nil {
+	if err := a.saveNewPlan(e, u.ID, result, first); err != nil {
 		return nil, err
 	}
 	return result, nil

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,7 +61,7 @@ func saveEventView(tx *gorm.DB, view EventViewState) error {
 	}).Create(&view).Error
 }
 
-func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, people map[int]eventParticipantView, uid int) error {
+func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid int) error {
 	var view EventViewState
 	if err := a.db.Where("event = ? AND uid = ?", event.ID, uid).Find(&view).Error; err != nil {
 		return err
@@ -69,8 +70,16 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, people
 	for _, plan := range plans {
 		var result Result
 		err := json.Unmarshal([]byte(plan.Result), &result)
-		creator := people[plan.Creator]
-		creator.ID = plan.Creator
+		// 老版本可能保存了仅模糊匹配到的其他品牌，读取时也过滤掉。
+		if brand := searchBrand(result.Options); brand != "" {
+			result.Candidates = slices.DeleteFunc(result.Candidates, func(c Candidate) bool {
+				return !strings.Contains(normalizedName(c.Place.Name), brand)
+			})
+			result.Venues = slices.DeleteFunc(result.Venues, func(p Place) bool {
+				return !strings.Contains(normalizedName(p.Name), brand)
+			})
+		}
+		creator := eventParticipantView{ID: plan.Creator}
 		item := PlanView{
 			ID: plan.ID, Title: plan.Title, Creator: creator, Options: result.Options,
 			Count: len(result.Candidates), Created: plan.Created, Updated: plan.Updated,
@@ -84,6 +93,7 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, people
 			plan.ID == event.CurrentPlan && event.ActivePlan != view.Plan) {
 			event.ActivePlan = plan.ID
 			event.Result = &result
+			event.Preferences = readPreferences(plan.Preferences)
 		}
 	}
 	if len(plans) == 0 && record.Result != "" {
@@ -124,6 +134,9 @@ func (r *Result) sortBy(strategy string) {
 }
 
 func removeEventPlans(tx *gorm.DB, event int, ids []int) error {
+	if err := tx.Where("event = ? AND plan IN ?", event, ids).Delete(&ChatLog{}).Error; err != nil {
+		return err
+	}
 	if err := tx.Where("event = ? AND id IN ?", event, ids).Delete(&EventPlan{}).Error; err != nil {
 		return err
 	}
@@ -163,7 +176,7 @@ func (a *app) deletePlan(r *http.Request, u actor) (any, error) {
 
 func (a *app) saveReusedPlan(e Event, uid int, result *Result, repaired bool) error {
 	if e.ActivePlan == 0 {
-		return a.saveNewPlan(e, uid, result)
+		return a.saveNewPlan(e, uid, result, nil)
 	}
 	return a.transaction(func(tx *gorm.DB) error {
 		var record EventRow
@@ -211,13 +224,16 @@ func (a *app) saveReusedPlan(e Event, uid int, result *Result, repaired bool) er
 	})
 }
 
-func (a *app) saveNewPlan(e Event, uid int, result *Result) error {
+func (a *app) saveNewPlan(e Event, uid int, result *Result, first *ChatLog) error {
 	title := strings.TrimSpace(result.Options.Keyword)
 	if title == "" {
 		title = "未命名方案"
 	}
 	now := time.Now().Unix()
 	plan := EventPlan{Event: e.ID, Creator: uid, Title: title, Result: encode(result), Created: now, Updated: now}
+	if first != nil {
+		plan.Preferences = encode(e.Preferences)
+	}
 	return a.transaction(func(tx *gorm.DB) error {
 		// 同时发起的搜索可以各自保存，只有参与人或出发地变化才使在途计算失效。
 		var record EventRow
@@ -229,6 +245,13 @@ func (a *app) saveNewPlan(e Event, uid int, result *Result) error {
 		}
 		if err := tx.Create(&plan).Error; err != nil {
 			return err
+		}
+		result.planID = plan.ID
+		if first != nil {
+			first.Plan = plan.ID
+			if err := tx.Create(first).Error; err != nil {
+				return err
+			}
 		}
 		changes := map[string]any{"revision": gorm.Expr("revision + 1"), "stale": false}
 		if record.ActivePlan == 0 && (record.Owner == uid || e.CanSetCurrentPlan) {

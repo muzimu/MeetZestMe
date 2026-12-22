@@ -21,6 +21,11 @@ import (
 )
 
 type Place struct {
+	BusinessArea                                   string `json:"BusinessArea,omitempty"`
+	Features                                       string `json:"Features,omitempty"`
+	OpenHours                                      string `json:"OpenHours,omitempty"`
+	Floor                                          string `json:"Floor,omitempty"`
+	Facilities                                     string `json:"Facilities,omitempty"`
 	ID, Name, Address, Location, City, Label, Mode string
 	Strategy                                       *int
 	Rating, Cost                                   float64
@@ -232,6 +237,37 @@ func (m *mapClient) get(ctx context.Context, path string, params url.Values) (gj
 	log.Printf("amap %s failed after %d attempts", path, amapMaxAttempts)
 	return gjson.Result{}, problem{502, "高德暂时繁忙，请稍后重试"}
 }
+
+// 高德的可选字段有时返回空数组。只保留实际提供的短文本。
+func poiText(p gjson.Result, field string) string {
+	v := p.Get(field)
+	if v.Type != gjson.String {
+		return ""
+	}
+	text := strings.TrimSpace(v.String())
+	if len([]rune(text)) > 200 {
+		return ""
+	}
+	return text
+}
+
+func poiFacilities(p gjson.Result) string {
+	var facilities []string
+	for _, child := range p.Get("children").Array() {
+		name := poiText(child, "name")
+		for _, feature := range []string{"停车场", "停车库", "充电站", "充电桩", "卫生间", "洗手间", "无障碍", "母婴室", "电梯"} {
+			if strings.Contains(name, feature) && !slices.Contains(facilities, name) {
+				facilities = append(facilities, name)
+				break
+			}
+		}
+		if len(facilities) == 4 {
+			break
+		}
+	}
+	return strings.Join(facilities, "、")
+}
+
 func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([]Place, error) {
 	if !valid(q, 80) {
 		return nil, bad("请填写地点关键词")
@@ -243,6 +279,7 @@ func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([
 			return nil, bad("坐标无效")
 		}
 		path = "v5/place/around"
+		params.Set("show_fields", "business,indoor,children")
 		params.Set("location", center)
 		params.Set("radius", strconv.Itoa(radius))
 		params.Set("sortrule", "weight")
@@ -254,7 +291,13 @@ func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([
 	out := []Place{}
 	for _, p := range data.Get("pois").Array() {
 		category, group := poiCategories(p)
-		x := Place{ID: p.Get("id").String(), Name: p.Get("name").String(), Address: p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(), Location: p.Get("location").String(), City: p.Get("adcode").String(), Rating: p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float(), Category: category, CategoryGroup: group}
+		x := Place{
+			ID: p.Get("id").String(), Name: p.Get("name").String(), Location: p.Get("location").String(), City: p.Get("adcode").String(),
+			Address: p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(),
+			Rating:  p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float(), Category: category, CategoryGroup: group,
+			BusinessArea: poiText(p, "business.business_area"), Features: poiText(p, "business.tag"),
+			OpenHours: poiText(p, "business.opentime_week"), Floor: poiText(p, "indoor.truefloor"), Facilities: poiFacilities(p),
+		}
 		if x.validate() == nil {
 			out = append(out, x)
 		}

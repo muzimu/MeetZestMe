@@ -47,7 +47,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { api, ApiError, type ChatPacket, errorMessage, session, streamLocalChat, streamPlatformChat } from './api.ts'
+import { api, ApiError, type ChatPacket, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat } from './api.ts'
 import MapView from './MapView.tsx'
 import { EventVisibilityBadge, EventVisibilityModal, formatDate, timeAgo } from './Events.tsx'
 import {
@@ -559,7 +559,7 @@ function CandidateCard({
               </i>
             )}
             {candidate.Place.Cost > 0 && <i>人均 ¥{Math.round(candidate.Place.Cost)}</i>}
-            <i>{candidate.Place.City === '110000' ? '北京' : candidate.Place.Address.slice(0, 3)}</i>
+            <i>{candidate.Place.BusinessArea || candidate.Place.Address.slice(0, 3)}</i>
           </span>
         </span>
         <span className="candidate-stats">
@@ -594,6 +594,17 @@ function CandidateCard({
       </button>
       {open && (
         <div className="candidate-details">
+          {(candidate.Place.Features || candidate.Place.Facilities || candidate.Place.OpenHours || candidate.Place.Floor) && (
+            <div className="candidate-insight">
+              <Info size={16} />
+              <span>{[
+                candidate.Place.Features,
+                candidate.Place.Floor,
+                candidate.Place.Facilities && '关联设施 ' + candidate.Place.Facilities,
+                candidate.Place.OpenHours && '营业时间参考 ' + candidate.Place.OpenHours,
+              ].filter(Boolean).join(' · ')}</span>
+            </div>
+          )}
           <div className="candidate-insight">
             {complete ? (
               <>
@@ -716,7 +727,17 @@ function PlanTab({
   )
 }
 
+function readLocalChats(key: string): ChatTurn[] {
+  try {
+    const chats = JSON.parse(sessionStorage.getItem(key) || '[]')
+    return Array.isArray(chats) ? chats.filter((turn) => turn?.local && Number.isInteger(turn.plan)) : []
+  } catch {
+    return []
+  }
+}
+
 interface LiveChat {
+  plan: number
   question: string
   answer: string
   status: string
@@ -745,7 +766,9 @@ export default function Activity({
   const [searchError, setSearchError] = useState('')
   const [chatting, setChatting] = useState(false)
   const [live, setLive] = useState<LiveChat | null>(null)
-  const [localHistory, setLocalHistory] = useState<ChatTurn[]>([])
+  const historyKey = `mezm_chats_${state.uid}_${eventId}`
+  const [localHistory, setLocalHistory] = useState(() => readLocalChats(historyKey))
+  const [legacyOpen, setLegacyOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -772,6 +795,12 @@ export default function Activity({
   const busy = searching || chatting || switchingPlan
   const viewedPlan = event?.Plans?.find((plan) => plan.ID === event.ActivePlan)
   const lastChat = event?.Chats?.[event.Chats.length - 1]
+  const turns = useMemo(() => {
+    if (!event?.ActivePlan) return []
+    return [...event.Chats, ...localHistory]
+      .filter((turn) => turn.plan === event.ActivePlan)
+      .sort((a, b) => a.time - b.time)
+  }, [event, localHistory])
   const selected =
     result?.Candidates?.find((candidate) => candidate.Place.ID === selectedCandidate) || result?.Candidates?.[0]
 
@@ -780,7 +809,12 @@ export default function Activity({
     value: SearchOptions[K],
     extra: Partial<SearchOptions> = {},
   ) {
-    setOptions((previous) => ({ ...previous, [field]: value, ...extra }))
+    setOptions((previous) => ({
+      ...previous,
+      brand: field === 'keyword' ? undefined : previous.brand,
+      [field]: value,
+      ...extra,
+    }))
     setManualOptions((previous) => ({ ...previous, [field]: true }))
   }
 
@@ -788,6 +822,17 @@ export default function Activity({
     const changedPlan = data.ActivePlan !== event?.ActivePlan
     const changedSort = data.Sort !== event?.Sort
     setEvent(data)
+    if (changedPlan) {
+      setActivePreset('')
+      if (!chatting) {
+        setLive(null)
+        setQuestion('')
+      }
+      if (!data.Result) {
+        setOptions({ ...defaultOptions })
+        setManualOptions({})
+      }
+    }
     if ((changedPlan || resetOptions) && data.Result) {
       setOptions(normalizeOptions(data.Result.Options))
       setManualOptions({})
@@ -816,11 +861,22 @@ export default function Activity({
   }
   useEffect(() => {
     setLoading(true)
-    setLocalHistory([])
     setLive(null)
     setHighlightGuest(null)
     fetchEvent(true)
   }, [eventId])
+  useEffect(() => {
+    if (!event || chatting) return
+    const plans = new Set(event.Plans.map((plan) => plan.ID))
+    const retained = localHistory.filter((turn) => plans.has(turn.plan))
+    if (retained.length !== localHistory.length) setLocalHistory(retained)
+    try {
+      if (retained.length) sessionStorage.setItem(historyKey, JSON.stringify(retained))
+      else sessionStorage.removeItem(historyKey)
+    } catch {
+      // 隐私浏览或存储空间不足时，仍可在当前页面继续对话。
+    }
+  }, [historyKey, event?.Plans, localHistory, chatting])
   useEffect(() => {
     if (!event || busy || managerOpen || settingsOpen || removePlan) return
     let cancelled = false
@@ -868,7 +924,7 @@ export default function Activity({
   useEffect(() => {
     const scroll = chatScroll.current
     if (scroll) scroll.scrollTop = scroll.scrollHeight
-  }, [lastChat?.id, localHistory.length, live?.error, chatting])
+  }, [event?.ActivePlan, lastChat?.id, localHistory.length, live?.answer, live?.error, chatting])
 
   function pickPreset(key: string) {
     setActivePreset(key)
@@ -924,13 +980,14 @@ export default function Activity({
       notify('先说说想去哪里，或者点一个活动灵感', 'error')
       return
     }
-    if (!event || chatting || switchingPlan) return
-    if (!Object.values(options).includes('__never__') && event.Guests.some((guest) => !guest.Place?.Location)) {
+    if (!event || busy) return
+    if (event.Guests.some((guest) => !guest.Place?.Location)) {
       notify('有参与人还没有设置出发位置，请先点「参与人」补充', 'error')
       setManagerOpen(true)
       return
     }
     const payload = {
+      Plan: event.ActivePlan,
       Question: content,
       Model: localAI.enabled ? localAI.model : selectedModel,
       Options: { ...options, count: Number(options.count), minRating: Number(options.minRating) },
@@ -939,6 +996,7 @@ export default function Activity({
     setChatting(true)
     setSearchError('')
     setLive({
+      plan: event.ActivePlan,
       question: content,
       status: localAI.enabled ? '正在连接你的模型…' : '正在理解聚会需求…',
       answer: '',
@@ -947,7 +1005,14 @@ export default function Activity({
     })
     let streamError = ''
     let finished = false
-    function handlePacket({ status, text, done, error }: ChatPacket) {
+    let targetPlan = event.ActivePlan
+    let switching: Promise<EventDetail | null> | undefined
+    function handlePacket({ status, text, done, error, plan }: ChatPacket) {
+      if (plan && Number(plan) !== targetPlan) {
+        targetPlan = Number(plan)
+        setLive((previous) => previous && { ...previous, plan: targetPlan })
+        switching = fetchEvent(true)
+      }
       if (status) setLive((previous) => previous && { ...previous, status })
       if (text) setLive((previous) => previous && { ...previous, answer: previous.answer + text, status: '' })
       if (done) finished = true
@@ -958,11 +1023,21 @@ export default function Activity({
     }
     try {
       if (localAI.enabled) {
-        const response = await streamLocalChat(event, content, payload.Options, handlePacket, manualOptions)
+        const response = await streamLocalChat(
+          { ...event, Chats: turns },
+          content,
+          payload.Options,
+          handlePacket,
+          manualOptions,
+        )
         if (streamError) throw new ApiError(streamError)
         setLocalHistory((previous) => [
           ...previous,
           {
+            plan: response.plan,
+            intent: response.intent,
+            venueOrder: response.venueOrder,
+            preferences: response.preferences,
             name: me.name,
             question: content,
             answer: response.answer,
@@ -973,16 +1048,19 @@ export default function Activity({
             local: true,
           },
         ])
-        await fetchEvent(true)
       } else {
         await streamPlatformChat(eventId, payload, handlePacket)
         if (streamError) throw new ApiError(streamError)
         if (!finished) throw new ApiError('选址连接中断，请稍后重试')
-        await fetchEvent(true)
       }
-      await refresh()
+      await switching
+      await fetchEvent(true)
+      setQuestion((value) => value.trim() === content ? '' : value)
       setLive(null)
+      await refresh()
     } catch (err) {
+      await switching
+      if (!switching) await fetchEvent()
       setLive(
         (previous) =>
           previous && { ...previous, status: '', error: errorMessage(err) || 'AI 暂时无法回答，请稍后重试' },
@@ -1012,7 +1090,7 @@ export default function Activity({
         />
       </div>
     )
-  const turns = [...(event.Chats || []), ...localHistory]
+  const showingLive = live && live.plan === event.ActivePlan
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
   const canManage = event.Org === 0 ? event.Owner === state.uid : state.admin || event.Owner === state.uid
   return (
@@ -1109,18 +1187,39 @@ export default function Activity({
               </div>
             </div>
           )}
+          {(event.Plans.length > 0 || !!event.LegacyChats?.length) && (
+            <div className="chat-plan-picker">
+              {!!event.Plans.length && (
+                <Select
+                  aria-label="切换方案对话"
+                  value={event.ActivePlan}
+                  disabled={busy}
+                  onChange={(ev) => updatePlan({ Plan: Number(ev.target.value) })}
+                >
+                  {event.Plans.map((plan) => (
+                    <option value={plan.ID} key={plan.ID}>
+                      {plan.Title} · {plan.Preview || plan.Creator.name} · #{plan.ID}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              {!!event.LegacyChats?.length && (
+                <button type="button" className="text-btn" onClick={() => setLegacyOpen(true)}>旧版对话</button>
+              )}
+            </div>
+          )}
           <div className="planner-body">
             <div className="chat-scroll" ref={chatScroll}>
-              {turns.length === 0 && !live && (
+              {turns.length === 0 && !showingLive && (
                 <div className="chat-welcome">
                   <span>
                     <Sparkles size={24} />
                   </span>
-                  <h3>先选一个此刻的心情</h3>
-                  <p>点下面的聚会灵感，或直接告诉我：想玩什么、大家怎么去更方便。</p>
+                  <h3>{viewedPlan ? '聊聊这份方案' : '先选一个此刻的心情'}</h3>
+                  <p>{viewedPlan ? '可以问我哪家更合适，或调整条件再找一批。' : '点下面的聚会灵感，或直接告诉我想玩什么。'}</p>
                 </div>
               )}
-              {turns.map((turn, index) => (
+              {turns.filter((turn) => !(showingLive && turn.uid === me.id && turn.question === live.question && !turn.answer)).map((turn, index) => (
                 <div className="chat-turn" key={`${turn.time}-${index}`}>
                   <ChatQuestion turn={turn} me={me} />
                   <div className="chat-answer">
@@ -1129,12 +1228,12 @@ export default function Activity({
                     </span>
                     <div>
                       <small>碰个面 AI · {turn.model?.replace(/^deepseek\//, '')}</small>
-                      <p>{turn.answer}</p>
+                      <p>{turn.answer || '这条提问还没有回复'}</p>
                     </div>
                   </div>
                 </div>
               ))}
-              {live && (
+              {showingLive && (
                 <div className="chat-turn live">
                   <ChatQuestion turn={{ ...live, uid: state.uid }} me={me} />
                   <div className="chat-answer">
@@ -1189,6 +1288,7 @@ export default function Activity({
               }}
             >
               <textarea
+                disabled={busy}
                 value={question}
                 onChange={(event) => {
                   setQuestion(event.target.value)
@@ -1201,9 +1301,9 @@ export default function Activity({
               />
               <div className="composer-foot">
                 <small>
-                  {localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
+                  {quickChatIntent(event, question, options)?.intent === 'sort' ? '直接排序 · 不扣额度' : localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
                 </small>
-                <Button type="submit" loading={chatting} icon={localAI.enabled ? Sparkles : Send} className="send-btn">
+                <Button type="submit" loading={chatting} icon={localAI.enabled ? Sparkles : Send} className="send-btn" disabled={busy}>
                   {localAI.enabled ? '本地 AI 帮我选' : '让 AI 帮我选地方'}
                 </Button>
               </div>
@@ -1522,6 +1622,14 @@ export default function Activity({
             : '默认位置按成员隐私范围与好友可见性设置显示；本次活动使用的位置仅活动参与者可见'}
         </span>
       </div>
+      <Modal open={legacyOpen} onClose={() => setLegacyOpen(false)} title="旧版活动对话">
+        {event.LegacyChats?.map((turn) => (
+          <div className="chat-turn" key={turn.id}>
+            <ChatQuestion turn={turn} me={me} />
+            <div className="chat-answer"><div><p>{turn.answer}</p></div></div>
+          </div>
+        ))}
+      </Modal>
       <GuestManager
         open={managerOpen}
         onClose={() => setManagerOpen(false)}
@@ -1550,7 +1658,7 @@ export default function Activity({
       <Confirm
         open={!!removePlan}
         title="删除这个方案？"
-        text={`「${removePlan?.Title || '未命名方案'}」会从活动中永久删除。${removePlan?.ID === event.CurrentPlan ? '大家将暂时没有当前方案，' : ''}其他方案会保留，正在查看这份方案的成员会回到可用方案。`}
+        text={`「${removePlan?.Title || '未命名方案'}」和对应的聊天记录会从活动中永久删除。${removePlan?.ID === event.CurrentPlan ? '大家将暂时没有当前方案，' : ''}其他方案会保留，正在查看这份方案的成员会回到可用方案。`}
         confirmText="删除方案"
         cancelText="保留"
         danger
