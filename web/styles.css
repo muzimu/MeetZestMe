@@ -4908,9 +4908,10 @@ textarea {
 }
 .plan-switcher-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   min-height: 28px;
 }
 .plan-switcher-label {
@@ -4933,6 +4934,29 @@ textarea {
   justify-content: flex-end;
   gap: 7px;
   min-width: 0;
+  margin-left: auto;
+}
+.plan-scroll-buttons {
+  display: flex;
+  gap: 4px;
+}
+.plan-scroll-buttons button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--ink);
+}
+.plan-scroll-buttons button:hover:not(:disabled) {
+  background: #f1eee6;
+}
+.plan-scroll-buttons button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .plan-permission-hint {
   display: inline-flex;
@@ -5050,6 +5074,7 @@ textarea {
   min-width: 0;
   padding: 1px 1px 3px;
   overflow-x: auto;
+  scroll-behavior: smooth;
   scrollbar-width: none;
 }
 .plan-tabs::-webkit-scrollbar {

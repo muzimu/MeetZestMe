@@ -20,6 +20,8 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   CircleAlert,
   Clock3,
@@ -676,6 +678,63 @@ function ChatQuestion({
   )
 }
 
+function PlanScrollButtons({
+  tabs,
+  plans,
+  active,
+}: {
+  tabs: React.RefObject<HTMLDivElement | null>
+  plans: Plan[]
+  active: number
+}) {
+  const [canScrollLeft, setCanScrollLeft] = useState(false)
+  const [canScrollRight, setCanScrollRight] = useState(false)
+
+  useEffect(() => {
+    const list = tabs.current
+    if (!list) return
+    const measure = () => {
+      setCanScrollLeft(list.scrollLeft > 1)
+      setCanScrollRight(list.scrollWidth - list.clientWidth - list.scrollLeft > 1)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    for (const tab of list.children) observer.observe(tab)
+    list.addEventListener('scroll', measure)
+    measure()
+    return () => {
+      observer.disconnect()
+      list.removeEventListener('scroll', measure)
+    }
+  }, [tabs, plans])
+
+  useEffect(() => {
+    const list = tabs.current
+    const selected = list?.querySelector('[aria-selected="true"]')
+    if (!list || !selected) return
+    const bounds = list.getBoundingClientRect()
+    const card = selected.getBoundingClientRect()
+    if (card.left < bounds.left) list.scrollBy({ left: card.left - bounds.left })
+    else if (card.right > bounds.right) list.scrollBy({ left: card.right - bounds.right })
+  }, [tabs, active])
+
+  if (!canScrollLeft && !canScrollRight) return null
+  function scroll(direction: number) {
+    const list = tabs.current
+    if (list) list.scrollBy({ left: direction * list.clientWidth * 0.8 })
+  }
+  return (
+    <div className="plan-scroll-buttons">
+      <button type="button" aria-label="向左滚动方案" disabled={!canScrollLeft} onClick={() => scroll(-1)}>
+        <ChevronLeft size={16} />
+      </button>
+      <button type="button" aria-label="向右滚动方案" disabled={!canScrollRight} onClick={() => scroll(1)}>
+        <ChevronRight size={16} />
+      </button>
+    </div>
+  )
+}
+
 function PlanTab({
   plan,
   active,
@@ -778,6 +837,7 @@ export default function Activity({
   )
   const chatScroll = useRef<HTMLDivElement | null>(null)
   const planMenu = useRef<HTMLDetailsElement | null>(null)
+  const planTabs = useRef<HTMLDivElement | null>(null)
   const localAI = session.localAI
   const me = state.users.find((user) => user.id === state.uid) || {
     id: state.uid,
@@ -1349,6 +1409,7 @@ export default function Activity({
                     {!event.CanSetCurrentPlan && event.Guests.some((guest) => guest.ID === state.uid) && (
                       <span className="plan-permission-hint"><LockKeyhole size={12} /> 仅发起人可设当前方案</span>
                     )}
+                    <PlanScrollButtons tabs={planTabs} plans={event.Plans} active={event.ActivePlan} />
                     {viewedPlan &&
                       ((viewedPlan.ID !== event.CurrentPlan && event.CanSetCurrentPlan) ||
                         viewedPlan.Creator?.id === state.uid) && (
@@ -1387,7 +1448,7 @@ export default function Activity({
                       )}
                   </div>
                 </div>
-                <div className="plan-tabs" role="tablist" aria-label="查看方案">
+                <div className="plan-tabs" ref={planTabs} role="tablist" aria-label="查看方案">
                   {event.Plans.map((plan) => (
                     <PlanTab
                       key={plan.ID}

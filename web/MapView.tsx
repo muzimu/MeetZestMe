@@ -2,18 +2,20 @@ import type { Candidate, EventDetail } from './types.ts'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { LocateFixed, Map as MapIcon, Navigation } from 'lucide-react'
 import { session } from './api.ts'
+import { offsetLine, routeRuns, type Position, type RouteRun } from './routeLines.ts'
 import { Avatar, ModeIcon, avatarSrc, transportLabel } from './ui.tsx'
 
 type MapProps = { event: EventDetail; candidate?: Candidate; selectedGuest: number | null }
-type Position = [number, number]
 type Rect = { left: number; top: number; right: number; bottom: number }
 type Pixel = { x: number; y: number; getX?: () => number; getY?: () => number }
 type Marker = { setOffset: (offset: Pixel) => void }
 type PersonMarker = { marker: Marker; content: HTMLElement; position: Position }
+type Polyline = { setPath: (path: Position[]) => void }
 
 interface MapInstance {
   getZoom(): number
   lngLatToContainer(position: Position): Pixel | null
+  containerToLngLat(point: Pixel): { getLng(): number; getLat(): number }
   clearMap(): void
   destroy(): void
   add(overlays: object[]): void
@@ -38,7 +40,7 @@ interface MapSDK {
     strokeWeight: number
     lineJoin: string
     showDir: boolean
-  }) => object
+  }) => Polyline
 }
 
 declare global {
@@ -67,6 +69,26 @@ function parsePath(value?: string) {
     .split(';')
     .map((point) => parseLocation(point))
     .filter((point) => point !== null)
+}
+
+function pointOf(map: MapInstance, position: Position) {
+  const point = map.lngLatToContainer(position)
+  if (!point) return null
+  return { x: point.getX?.() ?? point.x, y: point.getY?.() ?? point.y }
+}
+
+function displayRun(AMap: MapSDK, map: MapInstance, { path, offset }: RouteRun): Position[] {
+  if (!offset) return path
+  const pixels: Position[] = []
+  for (const position of path) {
+    const point = pointOf(map, position)
+    if (!point) return path
+    pixels.push([point.x, point.y])
+  }
+  return offsetLine(pixels, offset).map(([x, y]) => {
+    const point = map.containerToLngLat(new AMap.Pixel(x, y))
+    return [point.getLng(), point.getLat()]
+  })
 }
 
 const markerAnchor = 14
@@ -113,16 +135,8 @@ function layoutPersonMarkers(
     if (sizeClass) destination.content.classList.add(sizeClass)
   }
   const placed: Rect[] = []
-  const pointOf = (position: Position) => {
-    const point = mapInstance.lngLatToContainer(position)
-    if (!point) return null
-    return {
-      x: typeof point.getX === 'function' ? point.getX() : point.x,
-      y: typeof point.getY === 'function' ? point.getY() : point.y,
-    }
-  }
   if (destination) {
-    const point = pointOf(destination.position)
+    const point = pointOf(mapInstance, destination.position)
     if (point) {
       const width = destination.content.offsetWidth || 150
       const height = destination.content.offsetHeight || 42
@@ -139,7 +153,7 @@ function layoutPersonMarkers(
   const mapWidth = container?.clientWidth || 0
   const mapHeight = container?.clientHeight || 0
   for (const entry of entries) {
-    const point = pointOf(entry.position)
+    const point = pointOf(mapInstance, entry.position)
     if (!point) continue
     const width = entry.content.offsetWidth || 56
     const height = entry.content.offsetHeight || 28
@@ -204,7 +218,7 @@ function layoutPersonMarkers(
   }
 }
 
-function SchematicMap({ event, candidate, selectedGuest }: MapProps) {
+function SchematicMap({ event, candidate, selectedGuest, runs }: MapProps & { runs: RouteRun[][] }) {
   const guests = event.Guests || []
   const locatedGuests = guests.flatMap((guest) => {
     const position = parseLocation(guest.Place?.Location)
@@ -284,12 +298,18 @@ function SchematicMap({ event, candidate, selectedGuest }: MapProps) {
         </g>
         {locatedGuests.map(({ guest, position }, index) => {
           const from = project(position)
-          const route = candidate?.Routes?.find((item) => item.User === guest.ID)
-          const points = route?.Error ? [] : parsePath(route?.Path).map(project)
+          const routeIndex = candidate?.Routes?.findIndex((item) => item.User === guest.ID) ?? -1
+          const points = (runs[routeIndex] || []).flatMap(({ path, offset }) => {
+            const pixels = path.map((position): Position => {
+              const point = project(position)
+              return [point.x * 8, point.y * 5.2]
+            })
+            return offsetLine(pixels, offset)
+          })
           const to = destination || centerPoint || from
           const curve =
             points.length > 1
-              ? points.map((point, i) => `${i ? 'L' : 'M'} ${point.x * 8} ${point.y * 5.2}`).join(' ')
+              ? points.map(([x, y], i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
               : `M ${from.x * 8} ${from.y * 5.2} Q ${(from.x + to.x) * 4} ${(from.y + to.y) * 2.6 - 38} ${to.x * 8} ${to.y * 5.2}`
           return (
             <path
@@ -356,6 +376,11 @@ export default function MapView({ event, candidate, selectedGuest }: MapProps) {
   const amap = useRef<MapSDK | null>(null)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
+  const paths = useMemo(
+    () => (candidate?.Routes || []).map((route) => (route.Error ? [] : parsePath(route.Path))),
+    [candidate?.Routes],
+  )
+  const runs = useMemo(() => routeRuns(paths, selectedGuest === null ? 5 : 6.5), [paths, selectedGuest])
   useEffect(() => {
     let cancelled = false
     async function boot() {
@@ -409,6 +434,7 @@ export default function MapView({ event, candidate, selectedGuest }: MapProps) {
     mapInstance.clearMap()
     const overlays = []
     const people: PersonMarker[] = []
+    const sharedLines: { line: Polyline; runs: RouteRun[] }[] = []
     let destinationOverlay: PersonMarker | null = null
     for (const [index, guest] of (event.Guests || []).entries()) {
       const position = parseLocation(guest.Place?.Location)
@@ -430,19 +456,18 @@ export default function MapView({ event, candidate, selectedGuest }: MapProps) {
     if (candidate) {
       const destination = parseLocation(candidate.Place.Location)
       for (const [index, route] of (candidate.Routes || []).entries()) {
-        if (route.Error) continue
-        const path = parsePath(route.Path)
+        const path = paths[index]
         if (!path.length) continue
-        overlays.push(
-          new AMap.Polyline({
-            path,
-            strokeColor: routeColors[index % routeColors.length],
-            strokeOpacity: selectedGuest === null || selectedGuest === route.User ? 0.86 : 0.15,
-            strokeWeight: selectedGuest === route.User ? 7 : 4,
-            lineJoin: 'round',
-            showDir: false,
-          }),
-        )
+        const line = new AMap.Polyline({
+          path,
+          strokeColor: routeColors[index % routeColors.length],
+          strokeOpacity: selectedGuest === null || selectedGuest === route.User ? 0.86 : 0.15,
+          strokeWeight: selectedGuest === route.User ? 7 : 4,
+          lineJoin: 'round',
+          showDir: false,
+        })
+        overlays.push(line)
+        if (runs[index].some((run) => run.offset)) sharedLines.push({ line, runs: runs[index] })
       }
       if (destination) {
         const dest = document.createElement('div')
@@ -470,25 +495,34 @@ export default function MapView({ event, candidate, selectedGuest }: MapProps) {
       if (origin) mapInstance.setZoomAndCenter(12, origin)
       else mapInstance.setZoom(11)
     }
-    if (!people.length) return
-    const layoutMarkers = () =>
+    if (!people.length && !sharedLines.length) return
+    let lastZoom: number | undefined
+    const layout = () => {
+      const zoom = mapInstance.getZoom()
+      if (zoom !== lastZoom) {
+        for (const shared of sharedLines) {
+          shared.line.setPath(shared.runs.flatMap((run) => displayRun(AMap, mapInstance, run)))
+        }
+        lastZoom = zoom
+      }
       layoutPersonMarkers(AMap, mapInstance, people, destinationOverlay, container.current)
+    }
     let frame = 0
     const scheduleLayout = () => {
       if (frame) return
       frame = window.requestAnimationFrame(() => {
         frame = 0
-        layoutMarkers()
+        layout()
       })
     }
-    layoutMarkers()
+    layout()
     const layoutEvents = ['mapmove', 'moveend', 'zoomend', 'resize']
     for (const name of layoutEvents) mapInstance.on(name, scheduleLayout)
     return () => {
       if (frame) window.cancelAnimationFrame(frame)
       for (const name of layoutEvents) mapInstance.off(name, scheduleLayout)
     }
-  }, [ready, event.Guests, event.Result, candidate?.Place?.ID, selectedGuest])
+  }, [ready, event.Guests, event.Result, candidate?.Place?.ID, selectedGuest, paths, runs])
   const modes = useMemo(
     () => [...new Set((event.Guests || []).map((guest) => guest.Place?.Mode || 'transit'))],
     [event.Guests],
@@ -517,7 +551,9 @@ export default function MapView({ event, candidate, selectedGuest }: MapProps) {
       </div>
       <div className="map-stage">
         <div ref={container} className={`amap-container ${ready ? 'visible' : ''}`} aria-label="高德地图会合路线" />
-        {(!ready || !hasMapLocations) && <SchematicMap event={event} candidate={candidate} selectedGuest={selectedGuest} />}
+        {(!ready || !hasMapLocations) && (
+          <SchematicMap event={event} candidate={candidate} selectedGuest={selectedGuest} runs={runs} />
+        )}
         {ready && hasMapLocations && (
           <div className="amap-overlay-credit">
             <MapIcon size={13} /> 高德地图 · 路线由高德导航 API 计算
