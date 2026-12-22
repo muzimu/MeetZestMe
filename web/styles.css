@@ -307,6 +307,15 @@ p {
 .text-btn.danger {
   color: #bb493b;
 }
+.delete-action {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+}
+.delete-action:hover:not(:disabled) {
+  text-decoration: underline;
+}
 .text-link {
   border: 0;
   background: none;
@@ -2101,6 +2110,9 @@ textarea {
 }
 .org-content {
   padding: 26px 29px 31px;
+}
+.org-content > .delete-action {
+  margin: 20px 0 0 auto;
 }
 .pending-box {
   border-radius: 16px;
@@ -3957,6 +3969,15 @@ textarea {
 }
 
 /* Activity workspace */
+.activity-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 15px;
+}
+.activity-nav .back-link {
+  margin-bottom: 0;
+}
 .back-link {
   border: 0;
   background: none;
@@ -3980,6 +4001,7 @@ textarea {
 }
 .activity-title-line {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -7389,10 +7411,21 @@ textarea {
   }
   .activity-head {
     align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
     margin-bottom: 15px;
   }
   .activity-head-side {
+    width: 100%;
+    gap: 8px;
+  }
+  .activity-head-side .avatar-stack {
     display: none;
+  }
+  .activity-head-side .btn {
+    padding: 0 10px;
+    font-size: 14px;
+    gap: 5px;
   }
   .activity-head h1 {
     font-size: 37px;

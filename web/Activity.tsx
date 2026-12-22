@@ -52,7 +52,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, multipleCities, quickChatIntent, session, streamLocalChat, streamPlatformChat, syncLocalChat } from './api.ts'
 import MapView from './MapView.tsx'
-import { EventVisibilityBadge, EventVisibilityModal, formatDate, formatPlanTime } from './Events.tsx'
+import { eventOrganizationLabel, EventVisibilityBadge, EventVisibilityModal, formatDate, formatPlanTime } from './Events.tsx'
 import {
   Avatar,
   AvatarStack,
@@ -298,7 +298,7 @@ function GuestManager({
         </div>
         <div className="guest-edit-list">
           {event.Guests.map((guest) => {
-            const editable = guest.ID === state.uid || (state.admin && event.Org > 0)
+            const editable = guest.ID === state.uid || (state.admin && event.Org !== 0)
             const place = chosen[guest.ID] || guest.Place
             return (
               <article className="guest-edit-card" key={guest.ID}>
@@ -849,6 +849,8 @@ export default function Activity({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deletingEvent, setDeletingEvent] = useState(false)
   const [activePreset, setActivePreset] = useState('')
   const [selectedModel, setSelectedModel] = useState(
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
@@ -867,11 +869,10 @@ export default function Activity({
   }
   const used = Object.values<number>(me.usage || {}).reduce((sum, value) => sum + value, 0)
   const remaining = Math.max(0, (me.quota ?? 3) - used)
-  const org = state.orgs.find((item) => item.id === event?.Org)
   const models = state.ai?.Models?.length ? state.ai.Models : ['deepseek-flash']
   const prompts: Record<string, string> = { ...fallbackPresets, ...(state.ai?.Prompts || {}) }
   const result = event?.Result
-  const busy = searching || chatting || switchingPlan
+  const busy = searching || chatting || switchingPlan || deletingEvent
   const viewedPlan = event?.Plans?.find((plan) => plan.ID === event.ActivePlan)
   const lastChat = event?.Chats?.[event.Chats.length - 1]
   const turns = useMemo(() => {
@@ -974,7 +975,7 @@ export default function Activity({
     }
   }, [historyKey, localHistory])
   useEffect(() => {
-    if (!event || busy || managerOpen || settingsOpen || removePlan) return
+    if (!event || busy || managerOpen || settingsOpen || deleteOpen || removePlan) return
     let cancelled = false
     const revision = event.Revision
     let timer: ReturnType<typeof setTimeout>
@@ -998,7 +999,7 @@ export default function Activity({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [eventId, event, busy, managerOpen, settingsOpen, removePlan])
+  }, [eventId, event, busy, managerOpen, settingsOpen, deleteOpen, removePlan])
   useEffect(() => {
     const closeMenu = (clickEvent: PointerEvent) => {
       if (planMenu.current?.open && clickEvent.target instanceof Node && !planMenu.current.contains(clickEvent.target))
@@ -1042,6 +1043,22 @@ export default function Activity({
       notify(errorMessage(err), 'error')
     } finally {
       setSearching(false)
+    }
+  }
+  async function deleteEvent() {
+    if (busy || event?.Owner !== state.uid) return
+    setDeletingEvent(true)
+    try {
+      await api(`/api/event/${eventId}`, { method: 'DELETE' })
+      setLocalHistory([])
+      await refresh()
+      navigate('events')
+      notify('已删除活动')
+    } catch (err) {
+      notify(errorMessage(err), 'error')
+    } finally {
+      setDeletingEvent(false)
+      setDeleteOpen(false)
     }
   }
   async function updatePlan(body: { Plan?: number; SetCurrent?: boolean; Sort?: string }, deleting = false) {
@@ -1207,17 +1224,25 @@ export default function Activity({
     !!lastTurn.local === live.local && (!lastTurn.answer || (chatting && lastTurn.answer === live.answer))
   const visibleTurns = liveSaved ? turns.slice(0, -1) : turns
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
-  const canManage = event.Org === 0 ? event.Owner === state.uid : state.admin || event.Owner === state.uid
+  const isOwner = event.Owner === state.uid
+  const canSetVisibility = isOwner || (state.admin && event.Org !== 0)
   return (
     <div className="page-wrap activity-page">
-      <button className="back-link" onClick={() => navigate('events')}>
-        <ArrowLeft size={15} /> 返回聚会列表
-      </button>
+      <div className="activity-nav">
+        <button className="back-link" onClick={() => navigate('events')}>
+          <ArrowLeft size={15} /> 返回聚会列表
+        </button>
+        {isOwner && (
+          <button className="text-btn danger delete-action" disabled={busy} onClick={() => setDeleteOpen(true)}>
+            <Trash2 size={15} /> 删除活动
+          </button>
+        )}
+      </div>
       <header className="activity-head">
         <div className="activity-head-main">
           <div className="activity-title-line">
             <span className="event-org">
-              <i /> {org?.name || (event.Org === 0 ? '好友活动' : '组织活动')}
+              <i /> {eventOrganizationLabel(state, event.Org)}
             </span>
             <EventVisibilityBadge visibility={event.Visibility} />
             <span className="status-pill">
@@ -1241,14 +1266,14 @@ export default function Activity({
             users={event.Guests.map((guest) => ({ id: guest.ID, name: guest.Name, avatar: guest.Avatar }))}
             max={5}
           />
-          <Button variant="soft" icon={Users} onClick={() => setManagerOpen(true)}>
-            参与人与位置
-          </Button>
-          {canManage && (
+          {canSetVisibility && (
             <Button variant="soft" icon={Settings2} onClick={() => setSettingsOpen(true)}>
               公开设置
             </Button>
           )}
+          <Button variant="soft" icon={Users} onClick={() => setManagerOpen(true)}>
+            参与人及位置
+          </Button>
         </div>
       </header>
       <div className="activity-layout">
@@ -1761,7 +1786,19 @@ export default function Activity({
           if (latest) setOptions((previous) => ({ ...previous, reuse: false }))
         }}
       />
-      {canManage && (
+      {isOwner && (
+        <Confirm
+          open={deleteOpen}
+          title="删除活动？"
+          text={`「${event.Title}」及所有参与人的本次位置、选址方案和讨论记录将永久删除，无法恢复。`}
+          confirmText="删除活动"
+          danger
+          busy={deletingEvent}
+          onClose={() => !deletingEvent && setDeleteOpen(false)}
+          onConfirm={deleteEvent}
+        />
+      )}
+      {canSetVisibility && (
         <EventVisibilityModal
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}

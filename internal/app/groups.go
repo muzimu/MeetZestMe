@@ -144,7 +144,7 @@ func (a *app) publicEventViews(records []EventRow) ([]publicEventView, error) {
 			seenOwners[record.Owner] = true
 			ownerIDs = append(ownerIDs, record.Owner)
 		}
-		if record.Org != 0 && !seenOrgs[record.Org] {
+		if record.Org > 0 && !seenOrgs[record.Org] {
 			seenOrgs[record.Org] = true
 			orgIDs = append(orgIDs, record.Org)
 		}
@@ -161,7 +161,7 @@ func (a *app) publicEventViews(records []EventRow) ([]publicEventView, error) {
 	if err := a.db.Select("id", "name").Where("id IN ?", orgIDs).Find(&orgs).Error; err != nil {
 		return nil, err
 	}
-	orgNames := make(map[int]string, len(orgs))
+	orgNames := map[int]string{dissolvedOrgID: "原组织已解散"}
 	for _, org := range orgs {
 		orgNames[org.ID] = org.Name
 	}
@@ -403,7 +403,7 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			return err
 		case "apply":
 			var org Organization
-			err := tx.Where("id = ? OR name = ?", in.Org, strings.TrimSpace(in.Name)).Order("id DESC").First(&org).Error
+			err := lock(tx).Where("id = ? OR name = ?", in.Org, strings.TrimSpace(in.Name)).Order("id DESC").First(&org).Error
 			if err != nil {
 				return err
 			}
@@ -439,8 +439,22 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			return nil
 		}
 		var org Organization
-		if err := tx.First(&org, in.Org).Error; err != nil {
+		if err := lock(tx).First(&org, in.Org).Error; err != nil {
 			return err
+		}
+		if in.Action == "delete" {
+			if org.Owner != u.ID && !u.Admin {
+				return forbidden
+			}
+			if err := tx.Model(&EventRow{}).Where("org = ?", org.ID).Updates(map[string]any{
+				"org": dissolvedOrgID, "revision": gorm.Expr("revision + 1"),
+			}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("org = ?", org.ID).Delete(&Membership{}).Error; err != nil {
+				return err
+			}
+			return tx.Where("id = ?", org.ID).Delete(&Organization{}).Error
 		}
 		var membership Membership
 		err := tx.Where("org = ? AND uid = ?", in.Org, u.ID).First(&membership).Error
@@ -849,7 +863,7 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 			return nil
 		}
 		var org Organization
-		if err := tx.First(&org, in.Org).Error; err != nil {
+		if err := lock(tx).First(&org, in.Org).Error; err != nil {
 			return err
 		}
 		if err := tx.Create(&event).Error; err != nil {
@@ -881,6 +895,30 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	return event.ID, err
 }
 
+func (a *app) deleteEvent(r *http.Request, u actor) (any, error) {
+	id := integer(r.PathValue("id"))
+	err := a.transaction(func(tx *gorm.DB) error {
+		event, _, err := eventForUser(tx, id, u, true)
+		if err != nil {
+			return err
+		}
+		if event.Owner != u.ID {
+			return forbidden
+		}
+		plans := tx.Model(&EventPlan{}).Select("id").Where("event = ?", id)
+		if err := tx.Where("plan IN (?)", plans).Delete(&PlanSort{}).Error; err != nil {
+			return err
+		}
+		for _, model := range []any{&ChatLog{}, &EventViewState{}, &EventPlan{}, &EventGuest{}} {
+			if err := tx.Where("event = ?", id).Delete(model).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Where("id = ?", id).Delete(&EventRow{}).Error
+	})
+	return true, err
+}
+
 func (a *app) updateEventVisibility(r *http.Request, u actor) (any, error) {
 	var in struct {
 		Visibility        string
@@ -909,6 +947,7 @@ func (a *app) updateEventVisibility(r *http.Request, u actor) (any, error) {
 		}
 	}
 	if err := a.db.Model(&record).Updates(map[string]any{
+		"revision":   gorm.Expr("revision + 1"),
 		"visibility": visibility,
 		"details":    details,
 		"location":   location,
@@ -1153,13 +1192,13 @@ func (a *app) guest(r *http.Request, u actor) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	event, err := a.loadEvent(integer(r.PathValue("id")), u)
-	if err != nil {
-		return nil, err
-	}
 	return true, a.transaction(func(tx *gorm.DB) error {
+		event, _, err := eventForUser(tx, integer(r.PathValue("id")), u, true)
+		if err != nil {
+			return err
+		}
 		if in.Place == nil {
-			if !u.Admin && event.Owner != u.ID {
+			if event.Org <= 0 || (!u.Admin && event.Owner != u.ID) {
 				return forbidden
 			}
 			if err := addGuest(tx, event.ID, event.Org, in.User); err != nil {

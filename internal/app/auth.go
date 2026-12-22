@@ -159,7 +159,7 @@ func (a *app) verify(email, code string) error {
 
 func joinInvite(tx *gorm.DB, uid int, invite string) (int, error) {
 	var org Organization
-	err := tx.Where("invite = ? AND expires > ?", digest(invite), time.Now().Unix()).First(&org).Error
+	err := lock(tx).Where("invite = ? AND expires > ?", digest(invite), time.Now().Unix()).First(&org).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, bad("邀请已失效，请联系组织管理员")
 	}

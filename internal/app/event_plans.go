@@ -185,8 +185,14 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 	}
 	// 首次查看或原方案被删除时记住回退结果，避免并发读取覆盖刚做出的选择。
 	if view.Event == 0 {
-		initial := EventViewState{Event: event.ID, UID: uid, Plan: event.ActivePlan}
-		return a.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error
+		return a.transaction(func(tx *gorm.DB) error {
+			// 读取方案后活动可能已被删除，写入前与删除操作串行。
+			if err := lock(tx).Select("id").First(&EventRow{}, event.ID).Error; err != nil {
+				return err
+			}
+			initial := EventViewState{Event: event.ID, UID: uid, Plan: event.ActivePlan}
+			return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error
+		})
 	}
 	return a.db.Model(&view).Where("plan = ?", view.Plan).Update("plan", event.ActivePlan).Error
 }

@@ -43,6 +43,12 @@ export function formatPlanTime(unix: number, today: Date) {
   return date.getFullYear() === today.getFullYear() ? monthDay : `${date.getFullYear()}-${monthDay}`
 }
 
+export function eventOrganizationLabel(state: AppState, orgId: number) {
+  if (orgId === 0) return '好友活动'
+  if (orgId < 0) return '原组织已解散'
+  return state.orgs.find((org) => org.id === orgId)?.name || '组织活动'
+}
+
 export function eventVisibilityLabel(value: string) {
   return value === 'public' ? '公开活动' : '未公开活动'
 }
@@ -546,7 +552,6 @@ export function EventCard({
   onOpen: (id: number) => void
   featured?: boolean
 }) {
-  const org = state.orgs.find((item) => item.id === event.org)
   const owner = state.users.find((item) => item.id === event.owner)
   const date = event.starts ? new Date(event.starts) : null
   return (
@@ -558,7 +563,7 @@ export function EventCard({
       <div className="event-card-main">
         <span className="event-card-labels">
           <span className="event-org">
-            <i /> {org?.name || (event.org === 0 ? '好友活动' : '组织活动')}
+            <i /> {eventOrganizationLabel(state, event.org)}
           </span>
           <EventVisibilityBadge visibility={event.visibility} />
         </span>

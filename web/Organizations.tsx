@@ -1,6 +1,6 @@
 import type { PageProps, Organization, Member, InviteCandidate, DialogProps, Notify } from './types.ts'
 import React, { useEffect, useState } from 'react'
-import { Check, ChevronRight, Clock3, Copy, Link2, Pencil, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react'
+import { Check, ChevronRight, Clock3, Copy, Link2, Pencil, Plus, Search, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
 import { api, errorMessage } from './api.ts'
 import {
   Avatar,
@@ -185,6 +185,7 @@ export default function Organizations({
   const [invite, setInvite] = useState<{ url: string; org: string; expires: number } | null>(null)
   const [inviteOpen, setInviteOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Organization | null>(null)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameName, setRenameName] = useState('')
   useEffect(() => {
@@ -277,12 +278,17 @@ export default function Organizations({
     }
   }
   async function action(
-    kind: 'approve' | 'reject' | 'cancel_invite' | 'accept_invite' | 'decline_invite' | 'promote' | 'demote' | 'remove',
+    kind: 'approve' | 'reject' | 'cancel_invite' | 'accept_invite' | 'decline_invite' | 'promote' | 'demote' | 'remove' | 'delete',
     user: { id?: number } = {},
   ) {
+    if (kind === 'delete' && (!isOwner || deleteTarget?.id !== org.id)) return
     setBusy(true)
     try {
       await api('/api/org', { method: 'POST', body: { Action: kind, Org: org.id, User: user.id || 0 } })
+      if (kind === 'delete') {
+        setDeleteTarget(null)
+        setInvite(null)
+      }
       await refresh()
       notify(
         {
@@ -294,6 +300,7 @@ export default function Organizations({
           promote: '已设为组织管理员',
           demote: '已调整为普通成员',
           remove: '已移除组织成员',
+          delete: '已删除组织',
         }[kind],
       )
       if (kind === 'demote' || kind === 'reject' || kind === 'cancel_invite') setInvite(null)
@@ -577,6 +584,11 @@ export default function Organizations({
                       </article>
                     ))}
                   </div>
+                  {isOwner && (
+                    <button className="text-btn danger delete-action" disabled={busy} onClick={() => setDeleteTarget(org)}>
+                      <Trash2 size={15} /> 删除组织
+                    </button>
+                  )}
                   {!canManage && (
                     <div className="org-permission-note">
                       <ShieldCheck size={18} />
@@ -711,6 +723,16 @@ export default function Organizations({
           </div>
         </form>
       </Modal>
+      <Confirm
+        open={!!deleteTarget && deleteTarget.id === org?.id && !!isOwner}
+        title="删除组织？"
+        text={`删除「${deleteTarget?.name || ''}」后，成员关系、加入申请和邀请将永久清除。已有活动及其公开状态会保留，无法再通过该组织添加参与人。`}
+        confirmText="删除组织"
+        danger
+        busy={busy}
+        onConfirm={() => action('delete')}
+        onClose={() => !busy && setDeleteTarget(null)}
+      />
       <Confirm
         open={!!removeTarget}
         title="移除组织成员"

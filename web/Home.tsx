@@ -24,7 +24,7 @@ import {
   UtensilsCrossed,
   Waves,
 } from 'lucide-react'
-import { EventVisibilityBadge, formatDate } from './Events.tsx'
+import { eventOrganizationLabel, EventVisibilityBadge, formatDate } from './Events.tsx'
 import { PublicEventsSection } from './Public.tsx'
 import { Avatar, AvatarStack, Button, EmptyState, isActiveRole } from './ui.tsx'
 
@@ -318,7 +318,6 @@ export default function Home({
             {recent.length ? (
               <div className="home-event-list">
                 {recent.map((event) => {
-                  const org = state.orgs.find((item) => item.id === event.org)
                   return (
                     <button key={event.id} className="home-event-row" onClick={() => navigate('activity', event.id)}>
                       <span className="event-mini-icon">
@@ -326,7 +325,7 @@ export default function Home({
                       </span>
                       <span className="event-mini-main">
                         <small>
-                          {org?.name || (event.org === 0 ? '好友活动' : '组织活动')} · {formatDate(event.starts)}
+                          {eventOrganizationLabel(state, event.org)} · {formatDate(event.starts)}
                         </small>
                         <span className="home-event-title-line">
                           <b>{event.title}</b>

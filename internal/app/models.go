@@ -194,6 +194,9 @@ type Membership struct {
 
 func (Membership) TableName() string { return "members" }
 
+// 组织解散后保留原活动的访问规则。Org 为 0 专用于双人好友活动。
+const dissolvedOrgID = -1
+
 type EventRow struct {
 	ID                int    `gorm:"primaryKey"`
 	Org               int    `gorm:"not null;index"`
