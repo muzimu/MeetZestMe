@@ -330,29 +330,14 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		count := len(participants)
-		if event.Org == 0 {
-			var mine int64
-			a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&mine)
-			if mine > 0 {
-				eventViews = append(eventViews, eventView{
-					ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts,
-					Visibility: normalizeEventVisibility(event.Visibility), Count: count, Participants: participants,
-				})
-			}
+		participating := slices.ContainsFunc(participants, func(p eventParticipantView) bool { return p.ID == u.ID })
+		if event.Owner != u.ID && !participating && (event.Org == 0 || !u.Admin) {
 			continue
 		}
-		if u.Admin || count > 0 {
-			var mine int64
-			a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&mine)
-			if !u.Admin && mine == 0 {
-				continue
-			}
-			eventViews = append(eventViews, eventView{
-				ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts,
-				Visibility: normalizeEventVisibility(event.Visibility), Count: count, Participants: participants,
-			})
-		}
+		eventViews = append(eventViews, eventView{
+			ID: event.ID, Org: event.Org, Title: event.Title, Owner: event.Owner, Starts: event.Starts,
+			Visibility: normalizeEventVisibility(event.Visibility), Count: len(participants), Participants: participants,
+		})
 	}
 	publicEvents, err := a.listPublicEvents()
 	if err != nil {
@@ -806,6 +791,7 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 		Contact           string
 		Guests            []int
 		Friends           []int
+		OwnerParticipates *bool
 		AllowGuestSetPlan *bool
 	}
 	if err := decode(r, &in); err != nil {
@@ -823,6 +809,8 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 旧客户端未传此字段时，发起人仍默认参加。
+	includeOwner := in.OwnerParticipates == nil || *in.OwnerParticipates
 	event := EventRow{
 		Org: in.Org, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts,
 		Visibility: visibility, Details: details, Location: location, Contact: contact,
@@ -857,6 +845,9 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 				return err
 			}
 			for _, participant := range participants {
+				if participant.ID == u.ID && !includeOwner {
+					continue
+				}
 				if err := insertGuest(tx, event.ID, participant.ID); err != nil {
 					return err
 				}
@@ -879,17 +870,14 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 		if !memberExists && !u.Admin {
 			return forbidden
 		}
-		if memberExists {
-			if err := addGuest(tx, event.ID, in.Org, u.ID); err != nil {
-				return err
-			}
-		} else if len(in.Guests) == 0 {
-			return bad("请选择参与人")
+		guests := slices.DeleteFunc(in.Guests, func(id int) bool { return id == u.ID })
+		if memberExists && includeOwner {
+			guests = append(guests, u.ID)
 		}
-		for _, uid := range in.Guests {
-			if uid == u.ID {
-				continue
-			}
+		if len(guests) == 0 {
+			return bad("请至少选择一位参与人")
+		}
+		for _, uid := range guests {
 			if err := addGuest(tx, event.ID, in.Org, uid); err != nil {
 				return err
 			}
@@ -916,17 +904,15 @@ func (a *app) updateEventVisibility(r *http.Request, u actor) (any, error) {
 	if err := a.db.First(&record, integer(r.PathValue("id"))).Error; err != nil {
 		return nil, err
 	}
-	if record.Org == 0 {
-		var count int64
-		a.db.Model(&EventGuest{}).Where("event = ? AND uid = ?", record.ID, u.ID).Count(&count)
-		if count == 0 {
-			return nil, gorm.ErrRecordNotFound
+	if record.Owner != u.ID {
+		if record.Org == 0 {
+			if _, err := eventPermissions(a.db, record, u); err != nil {
+				return nil, err
+			}
 		}
-		if record.Owner != u.ID {
+		if record.Org == 0 || !u.Admin {
 			return nil, forbidden
 		}
-	} else if !u.Admin && record.Owner != u.ID {
-		return nil, forbidden
 	}
 	if err := a.db.Model(&record).Updates(map[string]any{
 		"visibility": visibility,

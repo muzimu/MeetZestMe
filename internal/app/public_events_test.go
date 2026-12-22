@@ -169,6 +169,83 @@ func TestStateEventParticipantsMatchGuestsNotOrganizationMembers(t *testing.T) {
 	}
 }
 
+func TestOrganizerCanSkipAttendance(t *testing.T) {
+	a := openPrivacyTestApp(t)
+	owner := createPrivacyTestUser(t, a, "host", "发起人", placeVisibilityActivity)
+	first := createPrivacyTestUser(t, a, "first", "参与人甲", placeVisibilityActivity)
+	second := createPrivacyTestUser(t, a, "second", "参与人乙", placeVisibilityActivity)
+	makeAcceptedFriends(t, a, owner, first)
+	makeAcceptedFriends(t, a, owner, second)
+	host := actor{ID: owner.ID}
+	create := func(body object) int {
+		t.Helper()
+		body["OwnerParticipates"] = false
+		body["Title"] = "代大家组织聚会"
+		value, err := a.newEvent(publicEventRequest(t, "/api/event", encode(body)), host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.(int)
+	}
+	pair := create(object{"Friends": []int{first.ID}})
+	group := create(object{"Friends": []int{first.ID, second.ID}})
+	detail, err := a.loadEvent(group, host)
+	if err != nil || detail.Org == 0 || len(detail.Guests) != 2 {
+		t.Fatalf("friend group = %+v, %v", detail, err)
+	}
+	org := create(object{"Org": detail.Org, "Guests": []int{owner.ID, first.ID, second.ID}})
+	listed := statePayload(t, a, host)["events"].([]eventView)
+	if len(listed) != 3 {
+		t.Fatalf("organizer sees %d events, want 3", len(listed))
+	}
+	for _, event := range listed {
+		want := 2
+		if event.ID == pair {
+			want = 1
+		}
+		if event.Count != want || len(event.Participants) != want {
+			t.Fatalf("unexpected participants: %+v", event)
+		}
+		plan := EventPlan{Event: event.ID, Creator: owner.ID, Title: "方案", Result: encode(Result{})}
+		if err := a.db.Create(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, viewer := range append(event.Participants, eventParticipantView{ID: owner.ID}) {
+			req := publicEventRequest(t, "/api/event/plan", encode(object{"Plan": plan.ID, "SetCurrent": true}))
+			req.SetPathValue("id", strconv.Itoa(event.ID))
+			result, err := a.selectPlan(req, actor{ID: viewer.ID})
+			if err != nil {
+				t.Fatalf("user %d setting plan for event %d: %v", viewer.ID, event.ID, err)
+			}
+			loaded := result.(Event)
+			if !loaded.CanSetCurrentPlan || loaded.CurrentPlan != plan.ID || len(loaded.Guests) != want || loaded.Guests[0].ID == owner.ID {
+				t.Fatalf("unexpected event after setting plan: %+v", loaded)
+			}
+		}
+	}
+	if _, err := a.loadEvent(pair, actor{ID: second.ID, Admin: true}); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("outsider accessed friend event: %v", err)
+	}
+	req := publicEventRequest(t, "/api/event/visibility", encode(object{"Visibility": "private"}))
+	req.SetPathValue("id", strconv.Itoa(pair))
+	if _, err := a.updateEventVisibility(req, host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.newEvent(publicEventRequest(t, "/api/event", encode(object{
+		"Title": "空活动", "Org": detail.Org, "OwnerParticipates": false, "Guests": []int{owner.ID},
+	})), host); err == nil {
+		t.Fatal("accepted an event without participants")
+	}
+	restricted := create(object{"Org": detail.Org, "Guests": []int{first.ID}, "AllowGuestSetPlan": false})
+	guestView, err := a.loadEvent(restricted, actor{ID: first.ID})
+	if err != nil || guestView.CanSetCurrentPlan {
+		t.Fatalf("explicit owner-only option ignored: %+v, %v", guestView, err)
+	}
+	if view, err := a.loadEvent(org, actor{ID: 999, Admin: true}); err != nil || view.CanSetCurrentPlan {
+		t.Fatalf("unexpected non-participant administrator permission: %v, %v", view.CanSetCurrentPlan, err)
+	}
+}
+
 func TestPublicEventUpdateAuthorizationAndHTTPRoutes(t *testing.T) {
 	a := openPrivacyTestApp(t)
 	owner := createPrivacyTestUser(t, a, "update-owner", "Owner", placeVisibilityActivity)

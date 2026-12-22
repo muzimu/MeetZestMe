@@ -27,6 +27,9 @@ func eventForUser(db *gorm.DB, id int, u actor, forUpdate bool) (EventRow, bool,
 }
 
 func eventPermissions(db *gorm.DB, event EventRow, u actor) (bool, error) {
+	if event.Owner == u.ID {
+		return true, nil
+	}
 	var guests int64
 	if err := db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&guests).Error; err != nil {
 		return false, err
@@ -35,7 +38,7 @@ func eventPermissions(db *gorm.DB, event EventRow, u actor) (bool, error) {
 		return false, gorm.ErrRecordNotFound
 	}
 	allowed := event.AllowGuestSetPlan == nil || *event.AllowGuestSetPlan
-	return event.Owner == u.ID || guests > 0 && allowed, nil
+	return guests > 0 && allowed, nil
 }
 
 func findEventPlan(tx *gorm.DB, event, id int) (EventPlan, error) {

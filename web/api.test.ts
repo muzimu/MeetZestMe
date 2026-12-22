@@ -204,6 +204,9 @@ test('parseIntentContent strictly validates the structured schema', () => {
     '{} trailing',
     '[]',
     '{"unknown":true}',
+    '{"intent":"oops"}',
+    '{"preferences":{"phone":"123"}}',
+    '{"preferences":{"area":false}}',
     '{"minCost":60}',
     '{"constraints":{"minRating":{"value":5.1}}}',
     '{"constraints":{"minRating":{"value":0}}}',
@@ -394,4 +397,45 @@ test('invalid local model JSON does not call MCP', async () => {
     ApiError,
   )
   assert.equal(state.mcp.length, 0)
+})
+
+test('new plans default to five despite a legacy two-place plan and respect manual counts', async () => {
+  const event = { ...testEvent({ count: 2 }), Preferences: { avoid: '花生' } }
+  const venues = ['甲店', '乙店', '丙店', '丁店', '戊店', '己店']
+  const state = mockChat({
+    intents: ['{"intent":"search","keyword":"自助餐","reuse":true,"preferences":{"area":"西单"}}'],
+    venues,
+    answer: '我会选「甲店」。',
+  })
+  const plans: number[] = []
+  const result = await streamLocalChat(event, '自助餐', baseOptions({ count: 2 }), (packet) => {
+    if (packet.plan) plans.push(Number(packet.plan))
+  }, {})
+  assert.deepEqual(plans, [18])
+  assert.equal(toolCall(state).arguments.count, 5)
+  assert.deepEqual(result.preferences, { area: '西单' })
+  assert.deepEqual(result.venueOrder, venues.slice(0, 5))
+  assert.equal(result.answer, '我会选「甲店」。\n还可以看看「乙店」、「丙店」、「丁店」、「戊店」。')
+
+  const manual = mockChat({ intents: ['{"intent":"search","keyword":"江西菜"}'] })
+  await streamLocalChat(event, '江西菜', baseOptions({ count: 3 }), () => {}, { count: true })
+  assert.equal(toolCall(manual).arguments.count, 3)
+})
+
+test('sorting keeps the two-place plan, while refreshing requests five new candidates', async () => {
+  const event = { ...testEvent({ count: 2 }), Preferences: { facilities: '无障碍' } }
+  const sort = mockChat({ intents: [] })
+  const sorted = await streamLocalChat(event, '按评分排序', baseOptions(), () => {}, {})
+  assert.equal(sort.provider.length, 0)
+  assert.equal(sorted.plan, 17)
+  assert.equal(toolCall(sort).arguments.count, 2)
+  assert.equal(toolCall(sort).arguments.reuse, true)
+
+  const refresh = mockChat({ intents: [] })
+  const refreshed = await streamLocalChat(event, '换一批', baseOptions(), () => {}, {})
+  assert.equal(refresh.provider.length, 1)
+  assert.equal(refreshed.plan, 18)
+  assert.deepEqual(refreshed.preferences, event.Preferences)
+  assert.equal(toolCall(refresh).arguments.refresh, true)
+  assert.equal(toolCall(refresh).arguments.count, 5)
 })

@@ -2867,9 +2867,6 @@ textarea {
   background: var(--forest);
   border-color: var(--forest);
 }
-.member-option.disabled {
-  opacity: 0.85;
-}
 
 /* Place editor */
 .places-editor {
@@ -4964,7 +4961,6 @@ textarea {
   gap: 4px;
   color: var(--muted);
   font-size: 11.5px;
-  white-space: nowrap;
 }
 .plan-menu {
   position: relative;

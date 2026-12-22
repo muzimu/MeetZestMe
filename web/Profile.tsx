@@ -45,7 +45,7 @@ const visibilityOptions = [
   {
     value: 'activity',
     title: '仅活动内可见',
-    description: '组织成员列表不显示默认位置；同一场活动的参与者仍能看到你本次活动使用的位置。',
+    description: '组织成员列表隐藏默认位置。活动发起人和参与者可见本次位置，组织活动的平台管理员也可查看。',
     icon: CalendarDays,
     tone: 'platform',
   },
@@ -730,7 +730,7 @@ export default function Profile({ state, refresh, notify }: PageProps) {
                     {!friendPlaceVisible &&
                       placeVisibility === 'public' &&
                       ' 但上方范围仍设为“公开”，好友依然可以在公开出发地列表中看到。'}
-                    活动中的本次出发位置仍按参与人范围共享。
+                    本次出发位置会与活动发起人和参与者共享。
                   </span>
                 </div>
                 <div className="privacy-divider" />

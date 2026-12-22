@@ -299,7 +299,7 @@ function GuestManager({
           <p>
             这里修改的只是<strong>本次活动</strong>
             的出发位置，不会自动改动成员的个人默认位置，保存后可选择把本次位置设为你的默认位置。
-            {event.Org === 0 ? '双人好友活动里，只有本人可以修改自己的本次位置。' : '只有你自己和平台管理员可以修改你的本次位置。'}
+            {event.Org === 0 ? '好友活动里，只有本人可以修改自己的本次位置。' : '只有你自己和平台管理员可以修改你的本次位置。'}
           </p>
         </div>
         <div className="guest-edit-list">
@@ -1410,8 +1410,13 @@ export default function Activity({
                     {switchingPlan && <LoaderCircle size={12} className="spin" />}
                   </div>
                   <div className="plan-actions">
-                    {!event.CanSetCurrentPlan && event.Guests.some((guest) => guest.ID === state.uid) && (
-                      <span className="plan-permission-hint"><LockKeyhole size={12} /> 仅发起人可设当前方案</span>
+                    {!event.CanSetCurrentPlan && (
+                      <span className="plan-permission-hint">
+                        <LockKeyhole size={12} />
+                        {event.Guests.some((guest) => guest.ID === state.uid)
+                          ? '仅发起人可设当前方案'
+                          : '仅发起人和获授权的参与者可设当前方案'}
+                      </span>
                     )}
                     <PlanScrollButtons tabs={planTabs} plans={event.Plans} active={event.ActivePlan} />
                     {viewedPlan &&
@@ -1683,8 +1688,8 @@ export default function Activity({
         <span>
           <LockKeyhole size={14} />{' '}
           {event.Org === 0
-            ? '双人好友活动不归属任何组织，参与人与内部选址仅你们两人可见'
-            : '默认位置按成员隐私范围与好友可见性设置显示；本次活动使用的位置仅活动参与者可见'}
+            ? '好友活动的本次位置和内部选址仅你们两人可见'
+            : '本次活动使用的位置对发起人、参与者和平台管理员可见'}
         </span>
       </div>
       <Modal open={legacyOpen} onClose={() => setLegacyOpen(false)} title="旧版活动对话">

@@ -94,7 +94,7 @@ function EventVisibilityFields({
             </span>
             <i>
               <b>未公开活动</b>
-              <small>仅活动参与者可以查看和参与选址</small>
+              <small>发起人和参与者可以查看并参与选址</small>
             </i>
             <em>{visibility === 'private' && <Check size={13} />}</em>
           </button>
@@ -182,6 +182,7 @@ export function CreateEventModal({
   const [contact, setContact] = useState('')
   const [guests, setGuests] = useState(new Set<number>())
   const [friendGuests, setFriendGuests] = useState(new Set<number>())
+  const [ownerParticipates, setOwnerParticipates] = useState(true)
   const [allowGuestSetPlan, setAllowGuestSetPlan] = useState(true)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -202,6 +203,7 @@ export function CreateEventModal({
     setContact(state.users.find((user) => user.id === state.uid)?.email || '')
     setGuests(new Set())
     setFriendGuests(new Set(presetFriends))
+    setOwnerParticipates(true)
     setAllowGuestSetPlan(true)
   }, [open, preset, friendPresetKey])
   const friendMode = orgId === 'friends'
@@ -209,6 +211,7 @@ export function CreateEventModal({
   const org = orgs.find((item) => String(item.id) === orgId)
   const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
   const selfMember = members.some((member) => member.id === state.uid)
+  const canParticipate = friendMode || selfMember
   const selfUser = state.users.find((item) => item.id === state.uid)
   const toggle = (id: number) =>
     setGuests((previous) => {
@@ -236,7 +239,7 @@ export function CreateEventModal({
       notify('请至少选择一位好友', 'error')
       return
     }
-    if (!friendMode && !selfMember && guests.size === 0) {
+    if (!friendMode && !(selfMember && ownerParticipates) && guests.size === 0) {
       notify('请至少选择一位参与人', 'error')
       return
     }
@@ -266,6 +269,7 @@ export function CreateEventModal({
         Contact: contact.trim(),
         Guests: friendMode ? [] : [...guests],
         Friends: friendMode ? [...friendGuests] : [],
+        OwnerParticipates: canParticipate && ownerParticipates,
         AllowGuestSetPlan: allowGuestSetPlan,
       }
       const id = await api<number>('/api/event', {
@@ -345,27 +349,27 @@ export function CreateEventModal({
             <span className="field-label">
               谁会来参加？
               <small>
-                {friendMode
-                  ? friendPair
-                    ? '只选 1 位好友，创建不归属组织的双人活动'
-                    : '选择多位好友，将自动创建新组织'
-                  : selfMember
-                    ? '你已自动加入，可再添加组织伙伴'
-                    : '平台管理员请选择活动成员'}
+                {canParticipate ? '只为勾选的人计算路线和用时' : '平台管理员请选择活动成员'}
               </small>
             </span>
             <div className="member-select-grid">
-              {(friendMode || selfMember) && (
-                <div className="member-option checked disabled">
+              {canParticipate && (
+                <button
+                  type="button"
+                  className={`member-option ${ownerParticipates ? 'checked' : ''}`}
+                  onClick={() => {
+                    if (ownerParticipates) setAllowGuestSetPlan(true)
+                    setOwnerParticipates(!ownerParticipates)
+                  }}
+                  aria-pressed={ownerParticipates}
+                >
                   <Avatar name={selfUser?.name} id={state.uid} avatar={selfUser?.avatar} />
                   <span>
                     <b>我（发起人）</b>
-                    <small>必选</small>
+                    <small>{ownerParticipates ? '参加活动' : '仅组织，可设当前方案'}</small>
                   </span>
-                  <i>
-                    <Check size={13} />
-                  </i>
-                </div>
+                  <i>{ownerParticipates && <Check size={13} />}</i>
+                </button>
               )}
               {friendMode
                 ? friends.map((friend) => (
@@ -409,8 +413,8 @@ export function CreateEventModal({
           </div>
           {friendMode && (
             <div className={`hint-box friend-event-rule ${friendPair ? 'pair' : ''}`}>
-              {friendGuests.size === 0 && '选 1 位好友：创建不归属组织的双人活动；选 2 位及以上：自动创建以大家用户名命名的组织。'}
-              {friendGuests.size === 1 && '这是双人活动：不创建组织，也不能再添加其他人；参与人与内部选址始终仅你和这位好友可见。'}
+              {friendGuests.size === 0 && '选 1 位好友时，活动仅限你和这位好友。选 2 位及以上时会自动创建组织。'}
+              {friendPair && '仅你和这位好友可查看内部选址。创建后无法追加其他人。'}
               {friendGuests.size > 1 &&
                 `将自动创建新组织「${[
                   selfUser?.username,
