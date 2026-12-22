@@ -958,7 +958,6 @@ type PlanView struct {
 }
 type Event struct {
 	Preferences       map[string]string `json:"Preferences,omitempty"`
-	LegacyChats       []ChatView        `json:"LegacyChats,omitempty"`
 	guestRevision     int
 	ID                int        `json:"ID"`
 	Org               int        `json:"Org"`
@@ -1003,15 +1002,11 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	if err := a.loadPlans(&event, record, plans, u.ID); err != nil {
 		return event, err
 	}
-	var chats, legacy []ChatLog
+	var chats []ChatLog
 	if event.ActivePlan > 0 {
 		if err := a.db.Where("event = ? AND plan = ?", id, event.ActivePlan).Order("id DESC").Limit(25).Find(&chats).Error; err != nil {
 			return event, err
 		}
-	}
-	// 旧版聊天没有方案标识，单独显示，不作为任何方案的模型上下文。
-	if err := a.db.Where("event = ? AND plan = 0", id).Order("id DESC").Limit(25).Find(&legacy).Error; err != nil {
-		return event, err
 	}
 
 	// 方案和讨论也可能来自未列入参与人名单的组织活动管理员。
@@ -1023,9 +1018,6 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 		ids = append(ids, plan.Creator)
 	}
 	for _, chat := range chats {
-		ids = append(ids, chat.UID)
-	}
-	for _, chat := range legacy {
 		ids = append(ids, chat.UID)
 	}
 	var users []eventParticipantView
@@ -1050,7 +1042,6 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 		}
 	}
 	event.Chats = chatViews(chats, people)
-	event.LegacyChats = chatViews(legacy, people)
 	return event, nil
 }
 

@@ -128,9 +128,6 @@ func TestVenueToolsRespectPlanSelection(t *testing.T) {
 
 func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	a, post := chatTestApp(t)
-	if err := a.db.Create(&ChatLog{UID: 1, Event: 1, Question: "旧版问题", Answer: "旧版回答"}).Error; err != nil {
-		t.Fatal(err)
-	}
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Stream   bool
@@ -178,7 +175,7 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(e.Chats) == 0 || e.Chats[len(e.Chats)-1].Question != question || len(e.LegacyChats) != 1 {
+		if len(e.Chats) == 0 || e.Chats[len(e.Chats)-1].Question != question {
 			t.Fatalf("unexpected chats: %+v", e.Chats)
 		}
 		return e

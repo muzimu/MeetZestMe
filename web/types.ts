@@ -217,7 +217,6 @@ export interface EventDetail {
   Plans: Plan[]
   Stale: boolean
   Chats: ChatTurn[]
-  LegacyChats?: ChatTurn[]
   Preferences?: ChatPreferences
 }
 

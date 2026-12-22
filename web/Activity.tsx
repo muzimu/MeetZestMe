@@ -828,7 +828,6 @@ export default function Activity({
   const [live, setLive] = useState<LiveChat | null>(null)
   const historyKey = `mezm_chats_${state.uid}_${eventId}`
   const [localHistory, setLocalHistory] = useState(() => readLocalChats(historyKey))
-  const [legacyOpen, setLegacyOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -1250,27 +1249,6 @@ export default function Activity({
                 <b>用一句话，把聚会交给我们</b>
                 <p>会调用高德查地点、算每个人的路线，再告诉你为什么推荐这里。</p>
               </div>
-            </div>
-          )}
-          {(event.Plans.length > 0 || !!event.LegacyChats?.length) && (
-            <div className="chat-plan-picker">
-              {!!event.Plans.length && (
-                <Select
-                  aria-label="切换方案对话"
-                  value={event.ActivePlan}
-                  disabled={busy}
-                  onChange={(ev) => updatePlan({ Plan: Number(ev.target.value) })}
-                >
-                  {event.Plans.map((plan) => (
-                    <option value={plan.ID} key={plan.ID}>
-                      {plan.Stale && '已过期 · '}{plan.Title} · {plan.Preview || plan.Creator.name} · #{plan.ID}
-                    </option>
-                  ))}
-                </Select>
-              )}
-              {!!event.LegacyChats?.length && (
-                <button type="button" className="text-btn" onClick={() => setLegacyOpen(true)}>旧版对话</button>
-              )}
             </div>
           )}
           <div className="planner-body">
@@ -1699,14 +1677,6 @@ export default function Activity({
             : '本次活动使用的位置对发起人、参与者和平台管理员可见'}
         </span>
       </div>
-      <Modal open={legacyOpen} onClose={() => setLegacyOpen(false)} title="旧版活动对话">
-        {event.LegacyChats?.map((turn) => (
-          <div className="chat-turn" key={turn.id}>
-            <ChatQuestion turn={turn} me={me} />
-            <div className="chat-answer"><div><p>{turn.answer}</p></div></div>
-          </div>
-        ))}
-      </Modal>
       <GuestManager
         open={managerOpen}
         onClose={() => setManagerOpen(false)}

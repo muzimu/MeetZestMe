@@ -4040,23 +4040,6 @@ textarea {
   max-height: calc(100vh - 34px);
   min-height: 620px;
 }
-.chat-plan-picker {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px 10px;
-}
-.chat-plan-picker .select-wrap {
-  flex: 1;
-  min-width: 0;
-}
-.chat-plan-picker select {
-  text-overflow: ellipsis;
-  font-size: 13px;
-}
-.chat-plan-picker button {
-  white-space: nowrap;
-}
 .planner-head {
   padding: 17px 17px 13px;
   display: flex;
