@@ -1,3 +1,4 @@
+import type { PageProps, Friend, DialogProps, FriendCandidate, Account } from './types.ts'
 import React, { useEffect, useState } from 'react'
 import {
   CalendarPlus,
@@ -10,19 +11,10 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react'
-import { api } from './api.js'
-import {
-  Avatar,
-  Button,
-  Confirm,
-  EmptyState,
-  Modal,
-  ModeIcon,
-  placeTitle,
-  transportLabel,
-} from './ui.jsx'
+import { api, errorMessage } from './api.ts'
+import { Avatar, Button, Confirm, EmptyState, Modal, ModeIcon, placeTitle, transportLabel } from './ui.tsx'
 
-function FriendPlace({ friend, compact = false }) {
+function FriendPlace({ friend, compact = false }: { friend: Friend; compact?: boolean }) {
   if (!friend.place) {
     const hidden = friend.has_place && friend.friend_place_visible === false
     return (
@@ -54,12 +46,17 @@ function FriendPlace({ friend, compact = false }) {
   )
 }
 
-function FriendPickerModal({ open, friends, onClose, onConfirm }) {
-  const [selected, setSelected] = useState(new Set())
+function FriendPickerModal({
+  open,
+  friends,
+  onClose,
+  onConfirm,
+}: DialogProps & { friends: Friend[]; onConfirm: (ids: number[]) => void }) {
+  const [selected, setSelected] = useState(new Set<number>())
   useEffect(() => {
     if (open) setSelected(new Set())
   }, [open])
-  function toggle(id) {
+  function toggle(id: number) {
     setSelected((previous) => {
       const next = new Set(previous)
       next.has(id) ? next.delete(id) : next.add(id)
@@ -122,20 +119,25 @@ function FriendPickerModal({ open, friends, onClose, onConfirm }) {
   )
 }
 
-export default function Friends({ state, refresh, notify, onStartActivity }) {
+export default function Friends({
+  state,
+  refresh,
+  notify,
+  onStartActivity,
+}: PageProps & { onStartActivity: (ids: number[]) => void }) {
   const friends = state.friends || []
   const requests = state.friend_requests || { incoming: [], outgoing: [] }
   const incoming = requests.incoming || []
   const outgoing = requests.outgoing || []
   const [query, setQuery] = useState('')
-  const [candidate, setCandidate] = useState(null)
+  const [candidate, setCandidate] = useState<FriendCandidate | null>(null)
   const [searchMessage, setSearchMessage] = useState('')
   const [searching, setSearching] = useState(false)
   const [busyKey, setBusyKey] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [removeTarget, setRemoveTarget] = useState(null)
+  const [removeTarget, setRemoveTarget] = useState<Friend | null>(null)
 
-  async function search(event) {
+  async function search(event: React.FormEvent) {
     event.preventDefault()
     const username = query.trim()
     if (!username || searching) return
@@ -143,22 +145,22 @@ export default function Friends({ state, refresh, notify, onStartActivity }) {
     setCandidate(null)
     setSearchMessage('')
     try {
-      const data = await api('/api/friend', {
+      const data = await api<{ user: FriendCandidate }>('/api/friend', {
         method: 'POST',
         body: { Action: 'search', Username: username },
       })
       setCandidate(data.user)
     } catch (error) {
-      setSearchMessage(error.message)
+      setSearchMessage(errorMessage(error))
     } finally {
       setSearching(false)
     }
   }
 
-  async function act(action, user, key, successMessage) {
+  async function act(action: string, user: Account, key: string, successMessage?: string) {
     setBusyKey(key)
     try {
-      const result = await api('/api/friend', {
+      const result = await api<{ status: string }>('/api/friend', {
         method: 'POST',
         body: { Action: action, User: user.id },
       })
@@ -189,7 +191,7 @@ export default function Friends({ state, refresh, notify, onStartActivity }) {
       }
       return result
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
       return null
     } finally {
       setBusyKey('')

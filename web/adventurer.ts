@@ -1,6 +1,6 @@
 import { createAvatar } from '@dicebear/core'
 import { create as createAdventurer, meta as adventurerMeta, schema as adventurerSchema } from '@dicebear/adventurer'
-import { sanitizeAvatarSVG } from './avatar.js'
+import { sanitizeAvatarSVG } from './avatar.ts'
 
 const adventurerStyle = { meta: adventurerMeta, schema: adventurerSchema, create: createAdventurer }
 const avatarAttribution =
@@ -17,7 +17,7 @@ const adventurerBackgrounds = [
 ]
 const adventurerSkinColors = ['f2d3b1']
 
-function batchSeed(seed, nonce, index) {
+function batchSeed(seed: string, nonce: string, index: number) {
   return `${String(seed).trim().slice(0, 48)}::${nonce}::${index}`
 }
 
@@ -26,7 +26,7 @@ function randomToken() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
 
-export function renderAdventurerAvatars(seeds = [], nonce = Date.now().toString(36)) {
+export function renderAdventurerAvatars(seeds: string[] = [], nonce = Date.now().toString(36)) {
   const avatars = []
   const seen = new Set()
   for (const [index, seed] of [...seeds].slice(0, 6).entries()) {

@@ -1,3 +1,4 @@
+import type { Navigate, PublicEvent } from './types.ts'
 import React, { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -16,11 +17,11 @@ import {
   Sparkles,
   UserRound,
 } from 'lucide-react'
-import { api } from './api.js'
-import { formatDate } from './Events.jsx'
-import { Button, EmptyState, Logo, Spinner } from './ui.jsx'
+import { api, errorMessage } from './api.ts'
+import { formatDate } from './Events.tsx'
+import { Button, EmptyState, Logo, Spinner } from './ui.tsx'
 
-export function upcomingPublicEvents(events = []) {
+export function upcomingPublicEvents(events: PublicEvent[] = []) {
   const now = Date.now()
   return [...events]
     .filter((event) => !event.starts || new Date(event.starts).getTime() >= now - 7200000)
@@ -31,7 +32,7 @@ export function upcomingPublicEvents(events = []) {
     })
 }
 
-export function PublicEventCard({ event, onOpen }) {
+export function PublicEventCard({ event, onOpen }: { event: PublicEvent; onOpen: (id: number) => void }) {
   const date = event.starts ? new Date(event.starts) : null
   const validDate = date && !Number.isNaN(date.getTime())
   return (
@@ -65,7 +66,17 @@ export function PublicEventCard({ event, onOpen }) {
   )
 }
 
-export function PublicEventsSection({ events = [], onOpen, onBrowse, limit = 3 }) {
+export function PublicEventsSection({
+  events = [],
+  onOpen,
+  onBrowse,
+  limit = 3,
+}: {
+  events?: PublicEvent[]
+  onOpen: (id: number) => void
+  onBrowse: () => void
+  limit?: number
+}) {
   const upcoming = upcomingPublicEvents(events)
   const visible = upcoming.slice(0, limit)
   return (
@@ -102,7 +113,21 @@ export function PublicEventsSection({ events = [], onOpen, onBrowse, limit = 3 }
   )
 }
 
-export function PublicExplorePage({ events = [], loading = false, error = '', onRetry, onOpen, navigate }) {
+export function PublicExplorePage({
+  events = [],
+  loading = false,
+  error = '',
+  onRetry,
+  onOpen,
+  navigate,
+}: {
+  events?: PublicEvent[]
+  loading?: boolean
+  error?: string
+  onRetry?: () => void
+  onOpen: (id: number) => void
+  navigate: Navigate
+}) {
   const upcoming = upcomingPublicEvents(events)
   return (
     <div className="page-wrap public-page">
@@ -150,7 +175,7 @@ export function PublicExplorePage({ events = [], loading = false, error = '', on
   )
 }
 
-function contactLink(contact) {
+function contactLink(contact: string) {
   const value = String(contact || '').trim()
   const email = value.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)
   if (email) return { href: `mailto:${email[0]}`, label: '发送邮件', icon: Mail }
@@ -159,7 +184,7 @@ function contactLink(contact) {
   return null
 }
 
-async function copyText(value) {
+async function copyText(value: string) {
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(value)
     return
@@ -175,8 +200,18 @@ async function copyText(value) {
   if (!copied) throw new Error('copy failed')
 }
 
-export function PublicActivity({ eventId, navigate, onLogin, authenticated = false }) {
-  const [event, setEvent] = useState(null)
+export function PublicActivity({
+  eventId,
+  navigate,
+  onLogin,
+  authenticated = false,
+}: {
+  eventId: number
+  navigate: Navigate
+  onLogin: () => void
+  authenticated?: boolean
+}) {
+  const [event, setEvent] = useState<PublicEvent | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
@@ -185,9 +220,9 @@ export function PublicActivity({ eventId, navigate, onLogin, authenticated = fal
     setLoading(true)
     setError('')
     try {
-      setEvent(await api(`/api/public/events/${eventId}`, { auth: false }))
+      setEvent(await api<PublicEvent>(`/api/public/events/${eventId}`, { auth: false }))
     } catch (issue) {
-      setError(issue.message)
+      setError(errorMessage(issue))
     } finally {
       setLoading(false)
     }
@@ -311,7 +346,9 @@ export function PublicActivity({ eventId, navigate, onLogin, authenticated = fal
   )
 }
 
-function GuestShell({ children, navigate, onLogin, onCreate }) {
+type GuestActions = { navigate: Navigate; onLogin: () => void; onCreate: () => void }
+
+function GuestShell({ children, navigate, onLogin, onCreate }: GuestActions & { children: React.ReactNode }) {
   return (
     <div className="public-shell">
       <header className="public-nav">
@@ -337,7 +374,15 @@ function GuestShell({ children, navigate, onLogin, onCreate }) {
   )
 }
 
-function PublicLanding({ events, loading, error, onRetry, navigate, onLogin, onCreate }) {
+function PublicLanding({
+  events,
+  loading,
+  error,
+  onRetry,
+  navigate,
+  onLogin,
+  onCreate,
+}: GuestActions & { events: PublicEvent[]; loading: boolean; error: string; onRetry: () => void }) {
   const upcoming = upcomingPublicEvents(events)
   return (
     <main className="public-landing">
@@ -458,8 +503,13 @@ function PublicLanding({ events, loading, error, onRetry, navigate, onLogin, onC
   )
 }
 
-export function GuestPortal({ route, navigate, onLogin, onCreate }) {
-  const [events, setEvents] = useState([])
+export function GuestPortal({
+  route,
+  navigate,
+  onLogin,
+  onCreate,
+}: GuestActions & { route: { name: string; id: string | number } }) {
+  const [events, setEvents] = useState<PublicEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const detailRoute = route.name === 'public' && route.id
@@ -468,9 +518,9 @@ export function GuestPortal({ route, navigate, onLogin, onCreate }) {
     setLoading(true)
     setError('')
     try {
-      setEvents(await api('/api/public/events', { auth: false }))
+      setEvents(await api<PublicEvent[]>('/api/public/events', { auth: false }))
     } catch (issue) {
-      setError(issue.message)
+      setError(errorMessage(issue))
     } finally {
       setLoading(false)
     }

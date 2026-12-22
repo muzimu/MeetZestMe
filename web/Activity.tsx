@@ -1,3 +1,18 @@
+import type {
+  PageProps,
+  Navigate,
+  Place,
+  Guest,
+  Participant,
+  Candidate,
+  Route as TravelRoute,
+  Plan,
+  ChatTurn,
+  DialogProps,
+  EventDetail,
+  SearchOptions,
+  ManualOptions,
+} from './types.ts'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -32,9 +47,9 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { api, ApiError, session, streamLocalChat, streamPlatformChat } from './api.js'
-import MapView from './MapView.jsx'
-import { EventVisibilityBadge, EventVisibilityModal, formatDate, timeAgo } from './Events.jsx'
+import { api, ApiError, type ChatPacket, errorMessage, session, streamLocalChat, streamPlatformChat } from './api.ts'
+import MapView from './MapView.tsx'
+import { EventVisibilityBadge, EventVisibilityModal, formatDate, timeAgo } from './Events.tsx'
 import {
   Avatar,
   AvatarStack,
@@ -51,7 +66,7 @@ import {
   Select,
   Spinner,
   transportLabel,
-} from './ui.jsx'
+} from './ui.tsx'
 
 const sortOptions = [
   { value: 'mean', title: '平均最快', subtitle: '大家平均用时最少', tip: '按所有参与者的平均到达时间从短到长排序' },
@@ -69,7 +84,7 @@ const sortOptions = [
     tip: '先比较用时最远的成员，再比较平均用时、评分和方差；不把评分与分钟硬相加',
   },
 ]
-const defaultOptions = {
+const defaultOptions: SearchOptions = {
   keyword: '',
   count: 5,
   sort: 'balanced',
@@ -91,9 +106,16 @@ const fallbackPresets = {
   江西菜: '找评分好的江西菜馆',
   电影院: '找方便大家集合的电影院',
 }
-const categoryIcons = { KTV: '🎤', 羽毛球: '🏸', 汤泉: '♨️', 自助餐: '🍱', 江西菜: '🌶️', 电影院: '🎬' }
+const categoryIcons: Record<string, string> = {
+  KTV: '🎤',
+  羽毛球: '🏸',
+  汤泉: '♨️',
+  自助餐: '🍱',
+  江西菜: '🌶️',
+  电影院: '🎬',
+}
 
-function normalizeOptions(raw) {
+function normalizeOptions(raw: Partial<SearchOptions>) {
   if (!raw) return { ...defaultOptions }
   return {
     ...defaultOptions,
@@ -113,12 +135,17 @@ function normalizeOptions(raw) {
   }
 }
 
-function ratingLabel(value, exclusive = false) {
+function ratingLabel(value: number | undefined, exclusive = false) {
   if (!(Number(value) > 0)) return ''
   return `评分 ${exclusive ? '>' : '≥'} ${value}`
 }
 
-function budgetLabel(minimum, maximum, minimumExclusive = false, maximumExclusive = false) {
+function budgetLabel(
+  minimum: number | undefined,
+  maximum: number | undefined,
+  minimumExclusive = false,
+  maximumExclusive = false,
+) {
   const min = Number(minimum) || 0
   const max = Number(maximum) || 0
   if (min > 0 && max > 0) {
@@ -129,11 +156,11 @@ function budgetLabel(minimum, maximum, minimumExclusive = false, maximumExclusiv
   if (min > 0) return `人均 ${minimumExclusive ? '>' : '≥'} ¥${min}`
   return ''
 }
-function transportName(mode) {
+function transportName(mode: string) {
   return transportLabel(mode)
 }
 
-function ModeChooser({ place, onChange }) {
+function ModeChooser({ place, onChange }: { place: Place; onChange: (place: Place) => void }) {
   const modes = [
     ['transit', '公交地铁'],
     ['driving', '驾车'],
@@ -178,14 +205,22 @@ function ModeChooser({ place, onChange }) {
   )
 }
 
-function GuestManager({ open, onClose, event, state, notify, onChanged, refresh }) {
-  const [chosen, setChosen] = useState({})
+function GuestManager({
+  open,
+  onClose,
+  event,
+  state,
+  notify,
+  onChanged,
+  refresh,
+}: PageProps & DialogProps & { event: EventDetail; onChanged: () => void }) {
+  const [chosen, setChosen] = useState<Record<number, Place>>({})
   const [saving, setSaving] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
-  const [defaultPrompt, setDefaultPrompt] = useState(null)
+  const [defaultPrompt, setDefaultPrompt] = useState<Place | null>(null)
   const [defaultSaving, setDefaultSaving] = useState(false)
   const org = state.orgs.find((item) => item.id === event.Org)
-  const savedPlacesOf = (id) =>
+  const savedPlacesOf = (id: number) =>
     (state.users.find((user) => user.id === id)?.places || []).filter((item) => item?.Location)
   const candidates =
     org?.members?.filter(
@@ -198,10 +233,10 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
       setAddOpen(false)
     }
   }, [open, event.Revision])
-  function updatePlace(id, patch) {
+  function updatePlace(id: number, patch: Partial<Place>) {
     setChosen((previous) => ({ ...previous, [id]: { ...previous[id], ...patch } }))
   }
-  async function saveGuest(id) {
+  async function saveGuest(id: number) {
     const place = chosen[id]
     if (!place?.Location) {
       notify('请先从高德搜索结果选择地点', 'error')
@@ -217,7 +252,7 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
       onClose()
       if (id === state.uid && place.Location !== defaultLocation) setDefaultPrompt(place)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSaving(false)
     }
@@ -231,19 +266,19 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
       await refresh()
       setDefaultPrompt(null)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setDefaultSaving(false)
     }
   }
-  async function addGuest(id) {
+  async function addGuest(id: number) {
     setSaving(true)
     try {
       await api(`/api/event/${event.ID}/guest`, { method: 'POST', body: { User: id } })
       notify('已添加参与人，将默认使用对方的默认位置')
       await onChanged()
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSaving(false)
       setAddOpen(false)
@@ -390,7 +425,15 @@ function GuestManager({ open, onClose, event, state, notify, onChanged, refresh 
   )
 }
 
-function SortSelector({ value, onChange, disabled }) {
+function SortSelector({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string
+  onChange: (value: string) => void
+  disabled: boolean
+}) {
   return (
     <div className="sort-selector" role="radiogroup" aria-label="地点排序策略">
       {sortOptions.map((option) => (
@@ -414,7 +457,19 @@ function SortSelector({ value, onChange, disabled }) {
   )
 }
 
-function RouteRow({ guest, route, index, active, onSelect }) {
+function RouteRow({
+  guest,
+  route,
+  index,
+  active,
+  onSelect,
+}: {
+  guest: Guest
+  route?: TravelRoute
+  index: number
+  active: boolean
+  onSelect: () => void
+}) {
   const color = ['#ef704c', '#2a8a74', '#9970c4', '#dba332', '#3186b5', '#cf5f8d'][index % 6]
   return (
     <button
@@ -450,7 +505,23 @@ function RouteRow({ guest, route, index, active, onSelect }) {
   )
 }
 
-function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGuest, setHighlightGuest }) {
+function CandidateCard({
+  candidate,
+  rank,
+  event,
+  selected,
+  onSelect,
+  highlightGuest,
+  setHighlightGuest,
+}: {
+  candidate: Candidate
+  rank: number
+  event: EventDetail
+  selected: boolean
+  onSelect: () => void
+  highlightGuest: number | null
+  setHighlightGuest: (id: number | null) => void
+}) {
   const [open, setOpen] = useState(rank === 0)
   const complete = candidate.Missing === 0
   const score = candidate.Place.Rating
@@ -573,7 +644,13 @@ function CandidateCard({ candidate, rank, event, selected, onSelect, highlightGu
   )
 }
 
-function ChatQuestion({ turn, me }) {
+function ChatQuestion({
+  turn,
+  me,
+}: {
+  turn: { uid: number; question: string; name?: string; avatar?: string }
+  me: Participant
+}) {
   const mine = turn.uid === me.id
   const sender = mine ? me : turn
   const name = sender.name || (mine ? '我' : '活动成员')
@@ -588,7 +665,19 @@ function ChatQuestion({ turn, me }) {
   )
 }
 
-function PlanTab({ plan, active, current, disabled, onSelect }) {
+function PlanTab({
+  plan,
+  active,
+  current,
+  disabled,
+  onSelect,
+}: {
+  plan: Plan
+  active: boolean
+  current: boolean
+  disabled: boolean
+  onSelect: () => void
+}) {
   const { Creator: creator, Options: options = {} } = plan
   const title = plan.Title || '未命名方案'
   const filters = [
@@ -627,22 +716,36 @@ function PlanTab({ plan, active, current, disabled, onSelect }) {
   )
 }
 
-export default function Activity({ state, eventId, navigate, refresh, notify }) {
-  const [event, setEvent] = useState(null)
+interface LiveChat {
+  question: string
+  answer: string
+  status: string
+  error: string
+  local: boolean
+}
+
+export default function Activity({
+  state,
+  eventId,
+  navigate,
+  refresh,
+  notify,
+}: PageProps & { eventId: number; navigate: Navigate }) {
+  const [event, setEvent] = useState<EventDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [options, setOptions] = useState({ ...defaultOptions })
-  const [manualOptions, setManualOptions] = useState({})
+  const [manualOptions, setManualOptions] = useState<ManualOptions>({})
   const [question, setQuestion] = useState('')
   const [selectedCandidate, setSelectedCandidate] = useState('')
-  const [highlightGuest, setHighlightGuest] = useState(null)
+  const [highlightGuest, setHighlightGuest] = useState<number | null>(null)
   const [searching, setSearching] = useState(false)
   const [switchingPlan, setSwitchingPlan] = useState(false)
-  const [removePlan, setRemovePlan] = useState(null)
+  const [removePlan, setRemovePlan] = useState<Plan | null>(null)
   const [searchError, setSearchError] = useState('')
   const [chatting, setChatting] = useState(false)
-  const [live, setLive] = useState(null)
-  const [localHistory, setLocalHistory] = useState([])
+  const [live, setLive] = useState<LiveChat | null>(null)
+  const [localHistory, setLocalHistory] = useState<ChatTurn[]>([])
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -650,15 +753,21 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const [selectedModel, setSelectedModel] = useState(
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
   )
-  const chatScroll = useRef(null)
-  const planMenu = useRef(null)
+  const chatScroll = useRef<HTMLDivElement | null>(null)
+  const planMenu = useRef<HTMLDetailsElement | null>(null)
   const localAI = session.localAI
-  const me = state.users.find((user) => user.id === state.uid) || { id: state.uid, name: '', quota: 3, usage: {} }
-  const used = Object.values(me.usage || {}).reduce((sum, value) => sum + value, 0)
+  const me = state.users.find((user) => user.id === state.uid) || {
+    id: state.uid,
+    name: '',
+    avatar: '',
+    quota: 3,
+    usage: {},
+  }
+  const used = Object.values<number>(me.usage || {}).reduce((sum, value) => sum + value, 0)
   const remaining = Math.max(0, (me.quota ?? 3) - used)
   const org = state.orgs.find((item) => item.id === event?.Org)
   const models = state.ai?.Models?.length ? state.ai.Models : ['deepseek-flash']
-  const prompts = { ...fallbackPresets, ...(state.ai?.Prompts || {}) }
+  const prompts: Record<string, string> = { ...fallbackPresets, ...(state.ai?.Prompts || {}) }
   const result = event?.Result
   const busy = searching || chatting || switchingPlan
   const viewedPlan = event?.Plans?.find((plan) => plan.ID === event.ActivePlan)
@@ -666,12 +775,16 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   const selected =
     result?.Candidates?.find((candidate) => candidate.Place.ID === selectedCandidate) || result?.Candidates?.[0]
 
-  function editOption(field, value, extra = {}) {
+  function editOption<K extends keyof SearchOptions>(
+    field: K,
+    value: SearchOptions[K],
+    extra: Partial<SearchOptions> = {},
+  ) {
     setOptions((previous) => ({ ...previous, [field]: value, ...extra }))
     setManualOptions((previous) => ({ ...previous, [field]: true }))
   }
 
-  function displayEvent(data, resetOptions = false) {
+  function displayEvent(data: EventDetail, resetOptions = false) {
     const changedPlan = data.ActivePlan !== event?.ActivePlan
     const changedSort = data.Sort !== event?.Sort
     setEvent(data)
@@ -689,13 +802,13 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
 
   async function fetchEvent(useResultOptions = false) {
     try {
-      const data = await api(`/api/event/${eventId}`)
+      const data = await api<EventDetail>(`/api/event/${eventId}`)
       displayEvent(data, useResultOptions)
       setError('')
       return data
     } catch (err) {
-      setError(err.message)
-      if (err.status === 404 || err.status === 401) refresh()
+      setError(errorMessage(err))
+      if (err instanceof ApiError && (err.status === 404 || err.status === 401)) refresh()
       return null
     } finally {
       setLoading(false)
@@ -711,16 +824,17 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
   useEffect(() => {
     if (!event || busy || managerOpen || settingsOpen || removePlan) return
     let cancelled = false
-    let timer
+    const revision = event.Revision
+    let timer: ReturnType<typeof setTimeout>
     async function checkUpdates() {
       try {
         if (document.hidden) return
-        const data = await api(`/api/event/${eventId}?revision=${event.Revision}`)
+        const data = await api<EventDetail | null>(`/api/event/${eventId}?revision=${revision}`)
         if (!cancelled && data) displayEvent(data)
       } catch (err) {
-        if (!cancelled && (err.status === 401 || err.status === 404)) {
+        if (!cancelled && err instanceof ApiError && (err.status === 401 || err.status === 404)) {
           setEvent(null)
-          setError(err.message)
+          setError(errorMessage(err))
           refresh()
         }
       } finally {
@@ -734,10 +848,11 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     }
   }, [eventId, event, busy, managerOpen, settingsOpen, removePlan])
   useEffect(() => {
-    const closeMenu = (clickEvent) => {
-      if (planMenu.current?.open && !planMenu.current.contains(clickEvent.target)) planMenu.current.open = false
+    const closeMenu = (clickEvent: PointerEvent) => {
+      if (planMenu.current?.open && clickEvent.target instanceof Node && !planMenu.current.contains(clickEvent.target))
+        planMenu.current.open = false
     }
-    const closeOnEscape = (keyEvent) => {
+    const closeOnEscape = (keyEvent: KeyboardEvent) => {
       if (keyEvent.key === 'Escape' && planMenu.current?.open) planMenu.current.open = false
     }
     document.addEventListener('pointerdown', closeMenu)
@@ -755,7 +870,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     if (scroll) scroll.scrollTop = scroll.scrollHeight
   }, [lastChat?.id, localHistory.length, live?.error, chatting])
 
-  function pickPreset(key) {
+  function pickPreset(key: string) {
     setActivePreset(key)
     editOption('keyword', key)
     setQuestion(prompts[key] || key)
@@ -767,38 +882,38 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
     setSearchError('')
     setHighlightGuest(null)
     try {
-      const data = await api(`/api/event/${eventId}/search`, { method: 'POST', body: payload })
+      const data = await api<EventDetail>(`/api/event/${eventId}/search`, { method: 'POST', body: payload })
       displayEvent(data, true)
       notify(`已按「${sortOptions.find((item) => item.value === data.Sort)?.title || '最远优先'}」完成比较`)
     } catch (err) {
-      setSearchError(err.message)
-      notify(err.message, 'error')
+      setSearchError(errorMessage(err))
+      notify(errorMessage(err), 'error')
     } finally {
       setSearching(false)
     }
   }
-  async function updatePlan(body, deleting = false) {
+  async function updatePlan(body: { Plan?: number; SetCurrent?: boolean; Sort?: string }, deleting = false) {
     if (busy) return
     setSwitchingPlan(true)
     setSearchError('')
     try {
       const path = `/api/event/${eventId}/plan`
       const data = deleting
-        ? await api(`${path}/${body.Plan}`, { method: 'DELETE' })
-        : await api(path, { method: 'POST', body })
+        ? await api<EventDetail>(`${path}/${body.Plan}`, { method: 'DELETE' })
+        : await api<EventDetail>(path, { method: 'POST', body })
       displayEvent(data)
       if (deleting) notify('已删除方案')
       if (body.SetCurrent) notify('已为大家设置当前方案')
     } catch (err) {
-      notify(err.message, 'error')
-      if (err.status === 400 || err.status === 403) await fetchEvent()
+      notify(errorMessage(err), 'error')
+      if (err instanceof ApiError && (err.status === 400 || err.status === 403)) await fetchEvent()
     } finally {
       if (planMenu.current) planMenu.current.open = false
       setRemovePlan(null)
       setSwitchingPlan(false)
     }
   }
-  function changeSort(sort) {
+  function changeSort(sort: string) {
     if (sort === options.sort || busy) return
     setOptions((previous) => ({ ...previous, sort }))
     if (event?.Result) updatePlan({ Sort: sort })
@@ -809,7 +924,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       notify('先说说想去哪里，或者点一个活动灵感', 'error')
       return
     }
-    if (chatting || switchingPlan) return
+    if (!event || chatting || switchingPlan) return
     if (!Object.values(options).includes('__never__') && event.Guests.some((guest) => !guest.Place?.Location)) {
       notify('有参与人还没有设置出发位置，请先点「参与人」补充', 'error')
       setManagerOpen(true)
@@ -831,22 +946,19 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       local: localAI.enabled,
     })
     let streamError = ''
+    let finished = false
+    function handlePacket({ status, text, done, error }: ChatPacket) {
+      if (status) setLive((previous) => previous && { ...previous, status })
+      if (text) setLive((previous) => previous && { ...previous, answer: previous.answer + text, status: '' })
+      if (done) finished = true
+      if (error) {
+        streamError = error
+        setLive((previous) => previous && { ...previous, error, status: '' })
+      }
+    }
     try {
       if (localAI.enabled) {
-        const response = await streamLocalChat(
-          event,
-          content,
-          payload.Options,
-          (packet) => {
-            if (packet.status) setLive((previous) => ({ ...previous, status: packet.status }))
-            if (packet.text) setLive((previous) => ({ ...previous, answer: previous.answer + packet.text, status: '' }))
-            if (packet.error) {
-              streamError = packet.error
-              setLive((previous) => ({ ...previous, error: packet.error }))
-            }
-          },
-          manualOptions,
-        )
+        const response = await streamLocalChat(event, content, payload.Options, handlePacket, manualOptions)
         if (streamError) throw new ApiError(streamError)
         setLocalHistory((previous) => [
           ...previous,
@@ -863,16 +975,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
         ])
         await fetchEvent(true)
       } else {
-        let finished = false
-        await streamPlatformChat(eventId, payload, (packet) => {
-          if (packet.status) setLive((previous) => ({ ...previous, status: packet.status }))
-          if (packet.text) setLive((previous) => ({ ...previous, answer: previous.answer + packet.text, status: '' }))
-          if (packet.done) finished = true
-          if (packet.error) {
-            streamError = packet.error
-            setLive((previous) => ({ ...previous, error: packet.error, status: '' }))
-          }
-        })
+        await streamPlatformChat(eventId, payload, handlePacket)
         if (streamError) throw new ApiError(streamError)
         if (!finished) throw new ApiError('选址连接中断，请稍后重试')
         await fetchEvent(true)
@@ -880,12 +983,15 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
       await refresh()
       setLive(null)
     } catch (err) {
-      setLive((previous) => ({ ...previous, status: '', error: err.message || 'AI 暂时无法回答，请稍后重试' }))
+      setLive(
+        (previous) =>
+          previous && { ...previous, status: '', error: errorMessage(err) || 'AI 暂时无法回答，请稍后重试' },
+      )
     } finally {
       setChatting(false)
     }
   }
-  function handleModel(value) {
+  function handleModel(value: string) {
     setSelectedModel(value)
     session.model = value
   }
@@ -1168,7 +1274,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                                 className="danger"
                                 disabled={busy}
                                 onClick={() => {
-                                  planMenu.current.open = false
+                                  if (planMenu.current) planMenu.current.open = false
                                   setRemovePlan(viewedPlan)
                                 }}
                               >
@@ -1323,7 +1429,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
                       variant="dark"
                       loading={searching}
                       disabled={chatting || switchingPlan || !options.keyword.trim()}
-                      onClick={() => runSearch({ reuse: false })}
+                      onClick={() => runSearch()}
                     >
                       用当前条件搜索地点
                     </Button>
@@ -1450,7 +1556,7 @@ export default function Activity({ state, eventId, navigate, refresh, notify }) 
         danger
         busy={switchingPlan}
         onClose={() => !switchingPlan && setRemovePlan(null)}
-        onConfirm={() => updatePlan({ Plan: removePlan.ID }, true)}
+        onConfirm={() => removePlan && updatePlan({ Plan: removePlan.ID }, true)}
       />
     </div>
   )

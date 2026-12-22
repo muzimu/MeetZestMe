@@ -1,3 +1,4 @@
+import type { PageProps, Place, Notify, User, Refresh } from './types.ts'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Bot,
@@ -23,9 +24,9 @@ import {
   UserPlus,
   UserRound,
 } from 'lucide-react'
-import { api, session } from './api.js'
-import AvatarStudio from './AvatarStudio.jsx'
-import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole } from './ui.jsx'
+import { api, errorMessage, session } from './api.ts'
+import AvatarStudio from './AvatarStudio.tsx'
+import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole } from './ui.tsx'
 
 const emptyPlace = () => ({
   ID: '',
@@ -39,7 +40,7 @@ const emptyPlace = () => ({
   Rating: 0,
   Cost: 0,
 })
-const aq = (p) => ({ ...p, Mode: p.Mode || 'transit', Strategy: p.Strategy ?? 7 })
+const aq = (p: Place): Place => ({ ...p, Mode: p.Mode || 'transit', Strategy: p.Strategy ?? 7 })
 const visibilityOptions = [
   {
     value: 'activity',
@@ -112,14 +113,24 @@ const friendRequestModeOptions = [
   },
 ]
 
-export function PlacesEditor({ places, setPlaces, max = 5, notify }) {
-  function update(index, next) {
+export function PlacesEditor({
+  places,
+  setPlaces,
+  max = 5,
+  notify,
+}: {
+  places: Place[]
+  setPlaces: React.Dispatch<React.SetStateAction<Place[]>>
+  max?: number
+  notify: Notify
+}) {
+  function update(index: number, next: Place) {
     setPlaces((previous) => previous.map((place, i) => (i === index ? aq(next) : place)))
   }
-  function remove(index) {
+  function remove(index: number) {
     setPlaces((previous) => previous.filter((_, i) => i !== index))
   }
-  function makeDefault(index) {
+  function makeDefault(index: number) {
     setPlaces((previous) => {
       const next = [...previous]
       const [selected] = next.splice(index, 1)
@@ -182,8 +193,18 @@ export function PlacesEditor({ places, setPlaces, max = 5, notify }) {
   )
 }
 
-export function Onboarding({ user, refresh, notify, onClose }) {
-  const [places, setPlaces] = useState([emptyPlace()])
+export function Onboarding({
+  user,
+  refresh,
+  notify,
+  onClose,
+}: {
+  user: User
+  refresh: Refresh
+  notify: Notify
+  onClose: () => void
+}) {
+  const [places, setPlaces] = useState<Place[]>([emptyPlace()])
   const [busy, setBusy] = useState(false)
   async function save() {
     if (!places[0]?.Location) {
@@ -201,7 +222,7 @@ export function Onboarding({ user, refresh, notify, onClose }) {
       notify('出发位置已保存，现在可以一起选址了')
       onClose()
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
@@ -249,11 +270,13 @@ export function Onboarding({ user, refresh, notify, onClose }) {
   )
 }
 
-export default function Profile({ state, refresh, notify }) {
+export default function Profile({ state, refresh, notify }: PageProps) {
   const me = state.users.find((user) => user.id === state.uid) || {
     id: state.uid,
     name: '',
     username: '',
+    avatar: '',
+    caps: {},
     email: '',
     places: [],
     place_visibility: 'activity',
@@ -275,8 +298,8 @@ export default function Profile({ state, refresh, notify }) {
   const [placesSave, setPlacesSave] = useState('idle')
   const placesRef = useRef(places)
   const savedPlacesRef = useRef(JSON.stringify((me.places || []).map(aq)))
-  const autoSaveRef = useRef({ timer: null, running: false })
-  const [localAI, setLocalAI] = useState({ enabled: false, url: '', key: '', model: '', ...session.localAI })
+  const autoSaveRef = useRef<{ timer?: ReturnType<typeof setTimeout>; running: boolean }>({ running: false })
+  const [localAI, setLocalAI] = useState(session.localAI)
   const [showKey, setShowKey] = useState(false)
   const [selectedModel, setSelectedModel] = useState(
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
@@ -361,7 +384,7 @@ export default function Profile({ state, refresh, notify }) {
       }
     } catch (error) {
       setPlacesSave('error')
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       auto.running = false
     }
@@ -396,7 +419,7 @@ export default function Profile({ state, refresh, notify }) {
       await refresh()
       notify('个人信息、常用地点与隐私设置已保存')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSaving(false)
     }
@@ -425,7 +448,7 @@ export default function Profile({ state, refresh, notify }) {
     setLocalAI(session.localAI)
     notify('已切换为平台 AI，对话会按次使用每日额度')
   }
-  function chooseModel(value) {
+  function chooseModel(value: string) {
     setSelectedModel(value)
     session.model = value
     if (localAI.enabled) {
@@ -441,12 +464,12 @@ export default function Profile({ state, refresh, notify }) {
       setCountdown(60)
       notify('验证码已发送到你的邮箱')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSendingCode(false)
     }
   }
-  async function changePassword(event) {
+  async function changePassword(event: React.FormEvent) {
     event.preventDefault()
     if (password.next.length < 8 || password.next.length > 72) {
       notify('新密码需为 8–72 个字符', 'error')
@@ -466,7 +489,7 @@ export default function Profile({ state, refresh, notify }) {
       setPassword({ next: '', confirm: '', code: '' })
       notify('密码已更新，其他设备上的登录已退出')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setChangingPassword(false)
     }

@@ -1,3 +1,4 @@
+import type { AppState, CreateEvent, Navigate, Notify, DialogProps, EventDetail, EventSummary } from './types.ts'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
@@ -12,19 +13,26 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react'
-import { api } from './api.js'
-import { Avatar, AvatarStack, Button, EmptyState, Field, Modal, Select, isActiveRole, memberPlaceLabel } from './ui.jsx'
+import { api, errorMessage } from './api.ts'
+import { Avatar, AvatarStack, Button, EmptyState, Field, Modal, Select, isActiveRole, memberPlaceLabel } from './ui.tsx'
 
-export function formatDate(value, withYear = false) {
+export function formatDate(value: string, withYear = false) {
   if (!value) return '时间待定'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   const now = new Date()
-  const options = { month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }
+  const options: Intl.DateTimeFormatOptions = {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }
   if (withYear || date.getFullYear() !== now.getFullYear()) options.year = 'numeric'
   return new Intl.DateTimeFormat('zh-CN', options).format(date)
 }
-export function timeAgo(unix) {
+export function timeAgo(unix: number) {
   if (!unix) return ''
   const seconds = Math.max(0, Math.floor(Date.now() / 1000 - unix))
   if (seconds < 60) return '刚刚'
@@ -33,11 +41,11 @@ export function timeAgo(unix) {
   return formatDate(new Date(unix * 1000).toISOString())
 }
 
-export function eventVisibilityLabel(value) {
+export function eventVisibilityLabel(value: string) {
   return value === 'public' ? '公开活动' : '未公开活动'
 }
 
-export function EventVisibilityBadge({ visibility }) {
+export function EventVisibilityBadge({ visibility }: { visibility: string }) {
   const isPublic = visibility === 'public'
   return (
     <span className={`event-visibility-badge ${isPublic ? 'public' : 'private'}`}>
@@ -56,6 +64,15 @@ function EventVisibilityFields({
   onLocation,
   contact,
   onContact,
+}: {
+  visibility: string
+  onVisibility: (value: string) => void
+  details: string
+  onDetails: (value: string) => void
+  location: string
+  onLocation: (value: string) => void
+  contact: string
+  onContact: (value: string) => void
 }) {
   return (
     <>
@@ -138,7 +155,21 @@ function EventVisibilityFields({
   )
 }
 
-export function CreateEventModal({ open, onClose, state, onCreated, notify, preset = '', friendPreset = [] }) {
+export function CreateEventModal({
+  open,
+  onClose,
+  state,
+  onCreated,
+  notify,
+  preset = '',
+  friendPreset = [],
+}: DialogProps & {
+  state: AppState
+  onCreated: (id: number) => void
+  notify: Notify
+  preset?: string
+  friendPreset?: number[]
+}) {
   const orgs = state.orgs.filter((org) => isActiveRole(org.role))
   const friends = state.friends || []
   const friendPresetKey = friendPreset.join('|')
@@ -149,8 +180,8 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   const [details, setDetails] = useState('')
   const [location, setLocation] = useState('')
   const [contact, setContact] = useState('')
-  const [guests, setGuests] = useState(new Set())
-  const [friendGuests, setFriendGuests] = useState(new Set())
+  const [guests, setGuests] = useState(new Set<number>())
+  const [friendGuests, setFriendGuests] = useState(new Set<number>())
   const [allowGuestSetPlan, setAllowGuestSetPlan] = useState(true)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -179,19 +210,19 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   const members = org?.members?.filter((member) => isActiveRole(member.role)) || []
   const selfMember = members.some((member) => member.id === state.uid)
   const selfUser = state.users.find((item) => item.id === state.uid)
-  const toggle = (id) =>
+  const toggle = (id: number) =>
     setGuests((previous) => {
       const next = new Set(previous)
       next.has(id) ? next.delete(id) : next.add(id)
       return next
     })
-  const toggleFriend = (id) =>
+  const toggleFriend = (id: number) =>
     setFriendGuests((previous) => {
       const next = new Set(previous)
       next.has(id) ? next.delete(id) : next.add(id)
       return next
     })
-  async function submit(event) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (!orgId) {
       notify('请先添加好友，或创建、加入一个组织', 'error')
@@ -237,13 +268,13 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
         Friends: friendMode ? [...friendGuests] : [],
         AllowGuestSetPlan: allowGuestSetPlan,
       }
-      const id = await api('/api/event', {
+      const id = await api<number>('/api/event', {
         method: 'POST',
         body,
       })
       onCreated(id)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
@@ -416,7 +447,13 @@ export function CreateEventModal({ open, onClose, state, onCreated, notify, pres
   )
 }
 
-export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) {
+export function EventVisibilityModal({
+  open,
+  onClose,
+  event,
+  notify,
+  onSaved,
+}: DialogProps & { event: EventDetail; notify: Notify; onSaved: () => void }) {
   const [visibility, setVisibility] = useState('private')
   const [details, setDetails] = useState('')
   const [location, setLocation] = useState('')
@@ -429,7 +466,7 @@ export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) 
     setLocation(event.Location || '')
     setContact(event.Contact || '')
   }, [open, event?.ID])
-  async function submit(submitEvent) {
+  async function submit(submitEvent: React.FormEvent) {
     submitEvent.preventDefault()
     if (visibility === 'public' && (!details.trim() || !location.trim() || !contact.trim())) {
       notify('公开活动需要填写活动详情、活动地点和组织者联系方式', 'error')
@@ -454,7 +491,7 @@ export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) 
       )
       onClose()
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
@@ -492,7 +529,17 @@ export function EventVisibilityModal({ open, onClose, event, notify, onSaved }) 
   )
 }
 
-export function EventCard({ event, state, onOpen, featured = false }) {
+export function EventCard({
+  event,
+  state,
+  onOpen,
+  featured = false,
+}: {
+  event: EventSummary
+  state: AppState
+  onOpen: (id: number) => void
+  featured?: boolean
+}) {
   const org = state.orgs.find((item) => item.id === event.org)
   const owner = state.users.find((item) => item.id === event.owner)
   const date = event.starts ? new Date(event.starts) : null
@@ -531,7 +578,15 @@ export function EventCard({ event, state, onOpen, featured = false }) {
   )
 }
 
-export default function EventsPage({ state, navigate, onCreate }) {
+export default function EventsPage({
+  state,
+  navigate,
+  onCreate,
+}: {
+  state: AppState
+  navigate: Navigate
+  onCreate: CreateEvent
+}) {
   const [scope, setScope] = useState('all')
   const now = Date.now()
   const events = state.events.filter(

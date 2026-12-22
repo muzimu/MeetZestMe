@@ -1,3 +1,4 @@
+import type { User, AISettings, AppState, Navigate, CreateEvent } from './types.ts'
 import React from 'react'
 import {
   ArrowRight,
@@ -23,9 +24,9 @@ import {
   UtensilsCrossed,
   Waves,
 } from 'lucide-react'
-import { EventVisibilityBadge, formatDate } from './Events.jsx'
-import { PublicEventsSection } from './Public.jsx'
-import { Avatar, AvatarStack, Button, EmptyState, isActiveRole } from './ui.jsx'
+import { EventVisibilityBadge, formatDate } from './Events.tsx'
+import { PublicEventsSection } from './Public.tsx'
+import { Avatar, AvatarStack, Button, EmptyState, isActiveRole } from './ui.tsx'
 
 const presets = [
   { keyword: 'KTV', title: 'KTV', subtitle: '麦霸集合', className: 'preset-coral', icon: MicVocal },
@@ -131,7 +132,7 @@ function HeroMap() {
   )
 }
 
-function QuotaCard({ user, ai }) {
+function QuotaCard({ user, ai }: { user?: User; ai: AISettings }) {
   const used = Object.values(user?.usage || {}).reduce((sum, value) => sum + value, 0)
   const remaining = Math.max(0, (user?.quota ?? 3) - used)
   const ratio = user?.quota ? Math.min(1, used / user.quota) : 1
@@ -190,8 +191,16 @@ function QuotaCard({ user, ai }) {
   )
 }
 
-export default function Home({ state, navigate, onCreate }) {
-  const me = state.users.find((user) => user.id === state.uid) || { name: '朋友', id: state.uid }
+export default function Home({
+  state,
+  navigate,
+  onCreate,
+}: {
+  state: AppState
+  navigate: Navigate
+  onCreate: CreateEvent
+}) {
+  const me = state.users.find((user) => user.id === state.uid)
   const hour = new Date().getHours()
   const greeting = hour < 6 ? '夜深了' : hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
   const upcoming = [...state.events]
@@ -209,7 +218,7 @@ export default function Home({ state, navigate, onCreate }) {
         <div>
           <span className="eyebrow">{dateLine}</span>
           <h1>
-            {greeting}，{me.name}
+            {greeting}，{me?.name ?? '朋友'}
             <span className="hello-dot">。</span>
           </h1>
           <p>

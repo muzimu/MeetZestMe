@@ -1,6 +1,7 @@
+import type { PageProps, Organization, Member, InviteCandidate, DialogProps, Notify } from './types.ts'
 import React, { useEffect, useState } from 'react'
 import { Check, ChevronRight, Clock3, Copy, Link2, Pencil, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react'
-import { api } from './api.js'
+import { api, errorMessage } from './api.ts'
 import {
   Avatar,
   AvatarStack,
@@ -12,14 +13,22 @@ import {
   isActiveRole,
   transportLabel,
   visibilityLabel,
-} from './ui.jsx'
+} from './ui.tsx'
 
-function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, linkBusy }) {
+function InviteMemberModal({
+  open,
+  onClose,
+  org,
+  notify,
+  onChanged,
+  onLink,
+  linkBusy,
+}: DialogProps & { org: Organization; notify: Notify; onChanged: () => void; onLink: () => void; linkBusy: boolean }) {
   const [username, setUsername] = useState('')
-  const [results, setResults] = useState([])
+  const [results, setResults] = useState<InviteCandidate[]>([])
   const [searched, setSearched] = useState(false)
   const [searching, setSearching] = useState(false)
-  const [invitingId, setInvitingId] = useState(null)
+  const [invitingId, setInvitingId] = useState<number | null>(null)
   const [message, setMessage] = useState('')
 
   useEffect(() => {
@@ -32,7 +41,7 @@ function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, link
     }
   }, [open, org?.id])
 
-  async function lookup(event) {
+  async function lookup(event: React.FormEvent) {
     event.preventDefault()
     const value = username.trim()
     if (!value) return
@@ -41,24 +50,24 @@ function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, link
     setSearched(false)
     setMessage('')
     try {
-      const data = await api('/api/org', {
+      const data = await api<{ users: InviteCandidate[] }>('/api/org', {
         method: 'POST',
         body: { Action: 'find_user', Org: org.id, Username: value },
       })
       setResults(data.users || [])
       setSearched(true)
     } catch (error) {
-      setMessage(error.message)
+      setMessage(errorMessage(error))
     } finally {
       setSearching(false)
     }
   }
 
-  async function invite(user) {
+  async function invite(user: InviteCandidate) {
     if (!user || user.status || invitingId) return
     setInvitingId(user.id)
     try {
-      const result = await api('/api/org', {
+      const result = await api<{ joined: boolean }>('/api/org', {
         method: 'POST',
         body: { Action: 'invite_user', Org: org.id, User: user.id },
       })
@@ -70,7 +79,7 @@ function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, link
       )
       onClose()
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setInvitingId(null)
     }
@@ -160,17 +169,22 @@ function InviteMemberModal({ open, onClose, org, notify, onChanged, onLink, link
   )
 }
 
-export default function Organizations({ state, refresh, notify, initialId }) {
+export default function Organizations({
+  state,
+  refresh,
+  notify,
+  initialId,
+}: PageProps & { initialId: number | string }) {
   const orgs = state.orgs
-  const [selectedId, setSelectedId] = useState(initialId ? Number(initialId) : orgs[0]?.id)
+  const [selectedId, setSelectedId] = useState<number | undefined>(initialId ? Number(initialId) : orgs[0]?.id)
   const [createOpen, setCreateOpen] = useState(false)
   const [joinOpen, setJoinOpen] = useState(false)
   const [name, setName] = useState('')
   const [target, setTarget] = useState('')
   const [busy, setBusy] = useState(false)
-  const [invite, setInvite] = useState(null)
+  const [invite, setInvite] = useState<{ url: string; org: string; expires: number } | null>(null)
   const [inviteOpen, setInviteOpen] = useState(false)
-  const [removeTarget, setRemoveTarget] = useState(null)
+  const [removeTarget, setRemoveTarget] = useState<Member | null>(null)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameName, setRenameName] = useState('')
   useEffect(() => {
@@ -182,34 +196,37 @@ export default function Organizations({ state, refresh, notify, initialId }) {
   const org = orgs.find((item) => item.id === selectedId) || orgs[0]
   const canManage = org && (state.admin || org.role === 'admin')
   const isOwner = org && (state.admin || org.owner === state.uid)
-  function canRemove(member) {
+  function canRemove(member: Member) {
     if (!canManage || member.id === state.uid || !isActiveRole(member.role)) return false
     if (state.admin || org.owner === state.uid) return true
     return member.role === 'member'
   }
-  async function create(event) {
+  async function create(event: React.FormEvent) {
     event.preventDefault()
     if (!name.trim()) return
     setBusy(true)
     try {
-      const result = await api('/api/org', { method: 'POST', body: { Action: 'create', Name: name.trim() } })
+      const result = await api<{ org: number }>('/api/org', {
+        method: 'POST',
+        body: { Action: 'create', Name: name.trim() },
+      })
       await refresh()
       setSelectedId(result.org)
       setCreateOpen(false)
       setName('')
       notify('组织创建成功，你已成为组织管理员')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
   }
-  async function apply(event) {
+  async function apply(event: React.FormEvent) {
     event.preventDefault()
     if (!target.trim()) return
     setBusy(true)
     try {
-      const result = await api('/api/org', {
+      const result = await api<{ org: number }>('/api/org', {
         method: 'POST',
         body: { Action: 'apply', Name: target.trim(), Org: /^\d+$/.test(target.trim()) ? Number(target.trim()) : 0 },
       })
@@ -219,7 +236,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
       setTarget('')
       notify('申请已发送，等待组织管理员通过')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
@@ -228,17 +245,20 @@ export default function Organizations({ state, refresh, notify, initialId }) {
     if (!org) return
     setBusy(true)
     try {
-      const result = await api('/api/org', { method: 'POST', body: { Action: 'invite', Org: org.id } })
+      const result = await api<{ invite: string; expires: number }>('/api/org', {
+        method: 'POST',
+        body: { Action: 'invite', Org: org.id },
+      })
       const url = `${window.location.origin}/?invite=${result.invite}`
       setInviteOpen(false)
       setInvite({ url, org: org.name, expires: result.expires })
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
   }
-  async function rename(event) {
+  async function rename(event: React.FormEvent) {
     event.preventDefault()
     if (!org || !renameName.trim()) return
     setBusy(true)
@@ -251,12 +271,15 @@ export default function Organizations({ state, refresh, notify, initialId }) {
       setRenameOpen(false)
       notify('组织名已更新')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
   }
-  async function action(kind, user = {}) {
+  async function action(
+    kind: 'approve' | 'reject' | 'cancel_invite' | 'accept_invite' | 'decline_invite' | 'promote' | 'demote' | 'remove',
+    user: { id?: number } = {},
+  ) {
     setBusy(true)
     try {
       await api('/api/org', { method: 'POST', body: { Action: kind, Org: org.id, User: user.id || 0 } })
@@ -276,12 +299,13 @@ export default function Organizations({ state, refresh, notify, initialId }) {
       if (kind === 'demote' || kind === 'reject' || kind === 'cancel_invite') setInvite(null)
       if (kind === 'remove') setRemoveTarget(null)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
   }
   async function copy() {
+    if (!invite) return
     try {
       await navigator.clipboard.writeText(invite.url)
       notify('邀请链接已复制')
@@ -694,7 +718,7 @@ export default function Organizations({ state, refresh, notify, initialId }) {
         confirmText="移除成员"
         danger
         busy={busy}
-        onConfirm={() => action('remove', removeTarget)}
+        onConfirm={() => removeTarget && action('remove', removeTarget)}
         onClose={() => !busy && setRemoveTarget(null)}
       />
       <Modal open={!!invite} onClose={() => setInvite(null)} title="邀请链接已生成">

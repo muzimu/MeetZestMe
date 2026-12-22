@@ -22,7 +22,7 @@
 
 ## 技术栈
 
-- 前端：React 19、Vite 8、Lucide、原生 CSS
+- 前端：TypeScript、React 19、Vite 8、Lucide、原生 CSS
 - 后端：Go 标准库 HTTP 服务、GORM、SQLite / PostgreSQL
 - 地图：高德地图 JS API v2（后端代理）+ Web 服务 API（地点搜索、路线规划）
 - AI：Magpie 或任意 OpenAI 兼容接口，SSE 流式输出
@@ -155,6 +155,7 @@ docker exec space-ludo-caddy-1 caddy reload --config /etc/caddy/Caddyfile
 ```bash
 go test ./...
 go vet ./...
+npm --prefix web test
 npm --prefix web run build
 
 # 可选：额外对 PostgreSQL 执行并发额度测试

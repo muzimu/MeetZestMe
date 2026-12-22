@@ -1,8 +1,9 @@
+import type { SearchOptions } from './types.ts'
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
 Object.defineProperty(globalThis, 'localStorage', { value: null, writable: true, configurable: true })
-const { ApiError, parseIntentContent, session, streamLocalChat } = await import('./api.js')
+const { ApiError, parseIntentContent, session, streamLocalChat } = await import('./api.ts')
 
 const originalFetch = globalThis.fetch
 
@@ -10,11 +11,20 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-function installBrowser(handler) {
-  const store = new Map()
+function installBrowser(handler: typeof fetch) {
+  const store = new Map<string, string>()
   globalThis.localStorage = {
+    get length() {
+      return store.size
+    },
+    clear() {
+      store.clear()
+    },
+    key(index) {
+      return [...store.keys()][index] ?? null
+    },
     getItem(key) {
-      return store.has(key) ? store.get(key) : null
+      return store.get(key) ?? null
     },
     setItem(key, value) {
       store.set(key, String(value))
@@ -33,7 +43,7 @@ function installBrowser(handler) {
   globalThis.fetch = handler
 }
 
-function providerJSON(content, finishReason = 'stop') {
+function providerJSON(content: string, finishReason = 'stop') {
   return new Response(
     JSON.stringify({
       choices: [{ finish_reason: finishReason, message: { role: 'assistant', content } }],
@@ -53,7 +63,7 @@ function mcpOutput() {
   )
 }
 
-function sseAnswer(answer) {
+function sseAnswer(answer: string) {
   const packet = JSON.stringify({ choices: [{ delta: { content: answer } }] })
   return new Response(`data: ${packet}\n\ndata: [DONE]\n\n`, {
     status: 200,
@@ -61,16 +71,36 @@ function sseAnswer(answer) {
   })
 }
 
-function mockChat({ intents, fallbackOnResponseFormat = false, answer = '推荐测试地点' }) {
+interface MockRequest {
+  url: string
+  headers: Headers
+  body: {
+    stream?: boolean
+    response_format?: { type: string }
+    method?: string
+    params?: { name: string; arguments: Partial<SearchOptions> }
+  }
+}
+
+function mockChat({
+  intents,
+  fallbackOnResponseFormat = false,
+  answer = '推荐测试地点',
+}: {
+  intents: string[]
+  fallbackOnResponseFormat?: boolean
+  answer?: string
+}) {
   const state = {
-    provider: [],
-    mcp: [],
+    provider: [] as MockRequest[],
+    mcp: [] as MockRequest[],
     intents: [...intents],
   }
   installBrowser(async (url, init = {}) => {
     const target = String(url)
-    const headers = init.headers || {}
-    const body = init.body ? JSON.parse(init.body) : null
+    const headers = new Headers(init.headers)
+    assert.equal(typeof init.body, 'string')
+    const body: MockRequest['body'] = JSON.parse(String(init.body))
     if (target.includes('/chat/completions')) {
       state.provider.push({ url: target, headers, body })
       if (body.stream) return sseAnswer(answer)
@@ -95,7 +125,7 @@ function mockChat({ intents, fallbackOnResponseFormat = false, answer = '推荐�
   return state
 }
 
-function testEvent(options = {}) {
+function testEvent(options: Partial<SearchOptions> = {}) {
   return {
     ID: 42,
     Title: '测试聚会',
@@ -118,7 +148,7 @@ function testEvent(options = {}) {
   }
 }
 
-function baseOptions(overrides = {}) {
+function baseOptions(overrides: Partial<SearchOptions> = {}) {
   return {
     keyword: '美食',
     count: 5,
@@ -135,8 +165,10 @@ function baseOptions(overrides = {}) {
   }
 }
 
-function toolCall(state) {
-  return state.mcp.find((request) => request.body.method === 'tools/call')?.body.params
+function toolCall(state: ReturnType<typeof mockChat>) {
+  const params = state.mcp.find((request) => request.body.method === 'tools/call')?.body.params
+  assert(params, 'expected a tools/call request')
+  return params
 }
 
 test('parseIntentContent strictly validates the structured schema', () => {
@@ -154,8 +186,8 @@ test('parseIntentContent strictly validates the structured schema', () => {
     }),
   )
   assert.equal(patch.keyword, '美食')
-  assert.equal(patch.constraints.minCost.exclusive, true)
-  assert.equal(patch.constraints.maxCost.clear, true)
+  assert.equal(patch.constraints.minCost?.exclusive, true)
+  assert.equal(patch.constraints.maxCost?.clear, true)
   assert.equal(patch.inferred.minRating, 4)
 
   const invalid = [
@@ -203,7 +235,7 @@ test('local model sends JSON mode and cannot current_venues around new filters',
   const planner = state.provider[0]
   assert.deepEqual(planner.body.response_format, { type: 'json_object' })
   assert.equal('tools' in planner.body, false)
-  assert.equal(planner.headers.Authorization, 'Bearer personal-secret-key')
+  assert.equal(planner.headers.get('Authorization'), 'Bearer personal-secret-key')
 
   const call = toolCall(state)
   assert.equal(call.name, 'find_venues')
@@ -214,7 +246,7 @@ test('local model sends JSON mode and cannot current_venues around new filters',
 
   const serializedMCP = JSON.stringify(state.mcp)
   assert.equal(serializedMCP.includes('personal-secret-key'), false)
-  assert(state.mcp.every((request) => request.headers.Authorization === 'Bearer server-login-token'))
+  assert(state.mcp.every((request) => request.headers.get('Authorization') === 'Bearer server-login-token'))
 })
 
 test('local model preserves manual settings over model inference', async () => {
@@ -282,7 +314,7 @@ test('local JSON mode falls back once when response_format is rejected', async (
     intents: [JSON.stringify({ keyword: '美食', constraints: { minCost: { value: 60 } } })],
     fallbackOnResponseFormat: true,
   })
-  const calls = []
+  const calls: string[] = []
   await streamLocalChat(testEvent(), '人均60以上', baseOptions(), (packet) => {
     if (packet.text) calls.push(packet.text)
   })

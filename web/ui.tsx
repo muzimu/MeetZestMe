@@ -1,3 +1,5 @@
+import type { LucideIcon } from 'lucide-react'
+import type { Place, Toast, Participant, Guest, SharedPlace, DialogProps } from './types.ts'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
@@ -15,8 +17,8 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { api } from './api.js'
-import { avatarURL } from './avatar.js'
+import { api, errorMessage } from './api.ts'
+import { avatarURL } from './avatar.ts'
 
 export function Logo({ light = false, compact = false }) {
   return (
@@ -48,12 +50,26 @@ export function avatarSrc(name = '友', id = 0, avatar = '') {
   const seed = Math.abs(Number(id) || [...name].reduce((sum, char) => sum + char.charCodeAt(0), 0))
   return `/avatars/friend${seed % 8}.svg`
 }
-export function Avatar({ name = '友', id = 0, size = '', avatar = '', photo, className = '' }) {
+export function Avatar({
+  name = '友',
+  id = 0,
+  size = '',
+  avatar = '',
+  photo,
+  className = '',
+}: {
+  name?: string
+  id?: number
+  size?: string
+  avatar?: string
+  photo?: string
+  className?: string
+}) {
   const src = photo || avatarSrc(name, id, avatar)
   return <img className={`avatar avatar-photo ${size} ${className}`} src={src} alt="" aria-hidden="true" />
 }
 
-export function AvatarStack({ users = [], max = 4 }) {
+export function AvatarStack({ users = [], max = 4 }: { users?: Partial<Participant & Guest>[]; max?: number }) {
   const visible = users.slice(0, max)
   return (
     <span className="avatar-stack">
@@ -79,6 +95,11 @@ export function Button({
   className = '',
   type = 'button',
   ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: string
+  size?: string
+  icon?: LucideIcon
+  loading?: boolean
 }) {
   return (
     <button
@@ -93,10 +114,22 @@ export function Button({
   )
 }
 
-export function Modal({ open, onClose, title, children, size = '' }) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  size = '',
+}: {
+  open: boolean
+  onClose?: () => void
+  title: string
+  children: React.ReactNode
+  size?: string
+}) {
   useEffect(() => {
     if (!open) return
-    const onKey = (event) => {
+    const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose?.()
     }
     document.addEventListener('keydown', onKey)
@@ -134,7 +167,7 @@ export function Modal({ open, onClose, title, children, size = '' }) {
   )
 }
 
-export function Toasts({ items, dismiss }) {
+export function Toasts({ items, dismiss }: { items: Toast[]; dismiss: (id: number) => void }) {
   return (
     <div className="toast-stack" aria-live="polite">
       {items.map((item) => (
@@ -150,7 +183,18 @@ export function Toasts({ items, dismiss }) {
   )
 }
 
-export function EmptyState({ icon: Icon = MapPin, title, text, action }) {
+export function EmptyState({
+  icon: Icon = MapPin,
+  title,
+  text,
+  action,
+}: {
+  icon?: LucideIcon
+  title: string
+  text?: string
+  action?: React.ReactNode
+  children?: React.ReactNode
+}) {
   return (
     <div className="empty">
       <span className="empty-icon">
@@ -172,7 +216,17 @@ export function Spinner({ label = '正在准备…' }) {
   )
 }
 
-export function Field({ label, hint, children, className = '' }) {
+export function Field({
+  label,
+  hint,
+  children,
+  className = '',
+}: {
+  label: React.ReactNode
+  hint?: React.ReactNode
+  children: React.ReactNode
+  className?: string
+}) {
   return (
     <label className={`field ${className}`}>
       <span className="field-label">
@@ -184,7 +238,7 @@ export function Field({ label, hint, children, className = '' }) {
   )
 }
 
-export function Select({ children, ...props }) {
+export function Select({ children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <span className="select-wrap">
       <select {...props}>{children}</select>
@@ -200,16 +254,16 @@ const modeOptions = [
   { value: 'walking', label: '步行', detail: '步行路线', icon: Footprints },
   { value: 'auto', label: '最快', detail: '自动比较', icon: Zap },
 ]
-export const transportLabel = (mode) => modeOptions.find((item) => item.value === mode)?.label || '公交地铁'
-export function ModeIcon({ mode, size = 15 }) {
+export const transportLabel = (mode: string) => modeOptions.find((item) => item.value === mode)?.label || '公交地铁'
+export function ModeIcon({ mode, size = 15 }: { mode: string; size?: number }) {
   const Icon = modeOptions.find((item) => item.value === mode)?.icon || BusFront
   return <Icon size={size} />
 }
-export const placeTitle = (place) => place?.Label || place?.Name || '未选择地点'
-export const isActiveRole = (role) => role === 'member' || role === 'admin'
-export const visibilityLabel = (value) =>
+export const placeTitle = (place?: Place) => place?.Label || place?.Name || '未选择地点'
+export const isActiveRole = (role: string) => role === 'member' || role === 'admin'
+export const visibilityLabel = (value = '') =>
   ({ activity: '仅活动内可见', org: '组织内可见', public: '公开' })[value] || '仅活动内可见'
-export function memberPlaceLabel(member) {
+export function memberPlaceLabel(member: SharedPlace) {
   if (member?.place) return placeTitle(member.place)
   if (member?.has_place && member?.friend_place_visible === false) return '默认位置对好友隐藏'
   if (member?.has_place && member?.place_visibility === 'activity') return '位置仅活动内可见'
@@ -224,9 +278,16 @@ export function PlacePicker({
   compact = false,
   savedPlaces = [],
   savedTitle = '我的常用地点',
+}: {
+  value: Place | null
+  onChange: (place: Place | null) => void
+  placeholder?: string
+  compact?: boolean
+  savedPlaces?: Place[]
+  savedTitle?: string
 }) {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState([])
+  const [results, setResults] = useState<Place[]>([])
   const [searching, setSearching] = useState(false)
   const [open, setOpen] = useState(false)
   const [message, setMessage] = useState('')
@@ -247,7 +308,7 @@ export function PlacePicker({
       setSearching(true)
       setMessage('')
       try {
-        const data = await api(`/api/map?q=${encodeURIComponent(q)}`)
+        const data = await api<Place[]>(`/api/map?q=${encodeURIComponent(q)}`)
         if (marker !== seq.current) return
         setResults(data || [])
         setOpen(true)
@@ -255,7 +316,7 @@ export function PlacePicker({
       } catch (error) {
         if (marker === seq.current) {
           setResults([])
-          setMessage(error.message)
+          setMessage(errorMessage(error))
         }
       } finally {
         if (marker === seq.current) setSearching(false)
@@ -263,14 +324,14 @@ export function PlacePicker({
     }, 320)
     return () => clearTimeout(handle)
   }, [query])
-  const choose = (item) => {
-    const current = value || {}
+  const choose = (item: Place) => {
+    const current: Partial<Place> = value || {}
     onChange({ ...item, Mode: current.Mode || 'transit', Strategy: current.Strategy ?? 7, Label: current.Label || '' })
     setQuery('')
     setResults([])
     setOpen(false)
   }
-  const chooseSaved = (item) => {
+  const chooseSaved = (item: Place) => {
     onChange({ ...item, Mode: item.Mode || 'transit', Strategy: item.Strategy ?? 7 })
     setQuery('')
     setResults([])
@@ -353,8 +414,22 @@ export function PlacePicker({
   )
 }
 
-export function PlaceFields({ place, onChange, onRemove, isDefault, onDefault, index }) {
-  const update = (patch) => onChange({ ...place, ...patch })
+export function PlaceFields({
+  place,
+  onChange,
+  onRemove,
+  isDefault,
+  onDefault,
+  index,
+}: {
+  place: Place
+  onChange: (place: Place) => void
+  onRemove: () => void
+  isDefault: boolean
+  onDefault: () => void
+  index: number
+}) {
+  const update = (patch: Partial<Place>) => onChange({ ...place, ...patch })
   const [expanded, setExpanded] = useState(!place.Location)
   return (
     <div className={`place-card ${isDefault ? 'place-default' : ''}`}>
@@ -455,6 +530,14 @@ export function Confirm({
   onConfirm,
   onClose,
   busy,
+}: DialogProps & {
+  title: string
+  text: React.ReactNode
+  confirmText?: string
+  cancelText?: string
+  danger?: boolean
+  onConfirm: () => void
+  busy?: boolean
 }) {
   return (
     <Modal open={open} onClose={onClose} title={title} size="small">

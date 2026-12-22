@@ -1,3 +1,4 @@
+import type { AppState, Toast, CreateEvent, Navigate } from './types.ts'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Bot,
@@ -14,17 +15,17 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { api, session } from './api.js'
-import Auth, { SetPasswordModal } from './Auth.jsx'
-import HomePage from './Home.jsx'
-import Organizations from './Organizations.jsx'
-import EventsPage, { CreateEventModal } from './Events.jsx'
-import Activity from './Activity.jsx'
-import Profile, { Onboarding } from './Profile.jsx'
-import Friends from './Friends.jsx'
-import Admin from './Admin.jsx'
-import { GuestPortal, PublicActivity, PublicExplorePage } from './Public.jsx'
-import { Avatar, Button, Logo, Spinner, Toasts } from './ui.jsx'
+import { api, ApiError, errorMessage, session } from './api.ts'
+import Auth, { SetPasswordModal } from './Auth.tsx'
+import HomePage from './Home.tsx'
+import Organizations from './Organizations.tsx'
+import EventsPage, { CreateEventModal } from './Events.tsx'
+import Activity from './Activity.tsx'
+import Profile, { Onboarding } from './Profile.tsx'
+import Friends from './Friends.tsx'
+import Admin from './Admin.tsx'
+import { GuestPortal, PublicActivity, PublicExplorePage } from './Public.tsx'
+import { Avatar, Button, Logo, Spinner, Toasts } from './ui.tsx'
 
 function parseRoute() {
   const raw = window.location.hash.replace(/^#\/?/, '')
@@ -33,11 +34,8 @@ function parseRoute() {
   return { name: known.includes(name) ? name : 'home', id: id ? Number(id) || id : '' }
 }
 
-class ScreenBoundary extends React.Component {
-  constructor(props) {
-    super(props)
-    this.state = { failed: false }
-  }
+class ScreenBoundary extends React.Component<React.PropsWithChildren, { failed: boolean }> {
+  state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
   }
@@ -59,9 +57,23 @@ class ScreenBoundary extends React.Component {
   }
 }
 
-function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
+function AppShell({
+  state,
+  route,
+  navigate,
+  onCreate,
+  onLogout,
+  children,
+}: {
+  state: AppState
+  route: ReturnType<typeof parseRoute>
+  navigate: Navigate
+  onCreate: CreateEvent
+  onLogout: () => void
+  children: React.ReactNode
+}) {
   const [mobileMenu, setMobileMenu] = useState(false)
-  const me = state.users.find((user) => user.id === state.uid) || { id: state.uid, name: '' }
+  const me = state.users.find((user) => user.id === state.uid) || { id: state.uid, name: '', avatar: '' }
   const nav = [
     { key: 'home', label: '首页', icon: Home },
     { key: 'events', label: '我们的聚会', icon: CalendarDays },
@@ -200,12 +212,12 @@ function AppShell({ state, route, navigate, onCreate, onLogout, children }) {
 
 export default function App() {
   const [ready, setReady] = useState(false)
-  const [state, setState] = useState(null)
+  const [state, setState] = useState<AppState | null>(null)
   const [route, setRoute] = useState(parseRoute)
-  const [toasts, setToasts] = useState([])
+  const [toasts, setToasts] = useState<Toast[]>([])
   const [createOpen, setCreateOpen] = useState(false)
   const [createPreset, setCreatePreset] = useState('')
-  const [createFriendIds, setCreateFriendIds] = useState([])
+  const [createFriendIds, setCreateFriendIds] = useState<number[]>([])
   const [onboardingClosed, setOnboardingClosed] = useState(false)
   const [passwordSetupDismissed, setPasswordSetupDismissed] = useState(false)
   const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') || '')
@@ -214,24 +226,24 @@ export default function App() {
   )
   const inviteHandled = useRef(false)
   const toastId = useRef(0)
-  function dismiss(id) {
+  function dismiss(id: number) {
     setToasts((items) => items.filter((item) => item.id !== id))
   }
-  function notify(message, type = 'success') {
+  function notify(message: string, type = 'success') {
     const id = ++toastId.current
     setToasts((items) => [...items.slice(-3), { id, message: String(message), type }])
     setTimeout(() => dismiss(id), type === 'error' ? 5200 : 3400)
   }
   async function refresh(silent = false) {
     try {
-      const data = await api('/api/state')
+      const data = await api<AppState>('/api/state')
       setState(data)
       return data
     } catch (error) {
-      if (error.status === 401) {
+      if (error instanceof ApiError && error.status === 401) {
         session.token = ''
         setState(null)
-      } else if (!silent) notify(error.message, 'error')
+      } else if (!silent) notify(errorMessage(error), 'error')
       return null
     }
   }
@@ -264,11 +276,11 @@ export default function App() {
         window.history.replaceState({}, '', window.location.pathname + window.location.hash)
         setInvite('')
       } catch (error) {
-        notify(error.message, 'error')
+        notify(errorMessage(error), 'error')
       }
     })()
   }, [state?.uid, invite])
-  function navigate(name, id = '') {
+  function navigate(name: string, id: string | number = '') {
     const next = `#/${name}${id ? `/${id}` : ''}`
     if (window.location.hash === next) setRoute(parseRoute())
     else window.location.hash = next
@@ -292,13 +304,13 @@ export default function App() {
     setRoute(parseRoute())
     notify('已安全退出登录')
   }
-  async function eventCreated(id) {
+  async function eventCreated(id: number) {
     setCreateOpen(false)
     await refresh(true)
     navigate('activity', id)
     notify('聚会创建成功，开始选个大家都方便的地方吧')
   }
-  function openCreate(preset = '', friendIds = []) {
+  function openCreate(preset = '', friendIds: number[] = []) {
     setCreatePreset(preset)
     setCreateFriendIds(friendIds)
     setCreateOpen(true)

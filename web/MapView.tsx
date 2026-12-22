@@ -1,21 +1,72 @@
+import type { Candidate, EventDetail } from './types.ts'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { LocateFixed, Map as MapIcon, Navigation } from 'lucide-react'
-import { session } from './api.js'
-import { Avatar, ModeIcon, avatarSrc, transportLabel } from './ui.jsx'
+import { session } from './api.ts'
+import { Avatar, ModeIcon, avatarSrc, transportLabel } from './ui.tsx'
+
+type MapProps = { event: EventDetail; candidate?: Candidate; selectedGuest: number | null }
+type Position = [number, number]
+type Rect = { left: number; top: number; right: number; bottom: number }
+type Pixel = { x: number; y: number; getX?: () => number; getY?: () => number }
+type Marker = { setOffset: (offset: Pixel) => void }
+type PersonMarker = { marker: Marker; content: HTMLElement; position: Position }
+
+interface MapInstance {
+  getZoom(): number
+  lngLatToContainer(position: Position): Pixel | null
+  clearMap(): void
+  destroy(): void
+  add(overlays: object[]): void
+  setFitView(overlays: object[], immediately: boolean, padding: number[], maxZoom: number): void
+  setZoomAndCenter(zoom: number, center: Position): void
+  setZoom(zoom: number): void
+  on(event: string, handler: () => void): void
+  off(event: string, handler: () => void): void
+}
+
+interface MapSDK {
+  Map: new (
+    container: HTMLElement,
+    options: { zoom: number; resizeEnable: boolean; mapStyle: string; features: string[] },
+  ) => MapInstance
+  Marker: new (options: { position: Position; content: HTMLElement; offset: Pixel; zIndex?: number }) => Marker
+  Pixel: new (x: number, y: number) => Pixel
+  Polyline: new (options: {
+    path: Position[]
+    strokeColor: string
+    strokeOpacity: number
+    strokeWeight: number
+    lineJoin: string
+    showDir: boolean
+  }) => object
+}
+
+declare global {
+  interface Window {
+    AMap?: MapSDK
+    _AMapSecurityConfig?: { serviceHost: string }
+  }
+}
+
+declare module 'react' {
+  interface CSSProperties {
+    '--route-color'?: string
+  }
+}
 
 const routeColors = ['#ef704c', '#2a8a74', '#9970c4', '#dba332', '#3186b5', '#cf5f8d']
 
-function parseLocation(value) {
+function parseLocation(value?: string): Position | null {
   const [lng, lat] = String(value || '')
     .split(',')
     .map(Number)
   return Number.isFinite(lng) && Number.isFinite(lat) ? [lng, lat] : null
 }
-function parsePath(value) {
+function parsePath(value?: string) {
   return String(value || '')
     .split(';')
     .map((point) => parseLocation(point))
-    .filter(Boolean)
+    .filter((point) => point !== null)
 }
 
 const markerAnchor = 14
@@ -23,27 +74,33 @@ const destinationAnchor = 18
 const markerGap = 4
 const edgeRevealMargin = 32
 
-function overlapArea(first, second) {
+function overlapArea(first: Rect, second: Rect) {
   const width = Math.min(first.right, second.right) - Math.max(first.left, second.left)
   const height = Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top)
   return width > 0 && height > 0 ? width * height : 0
 }
 
-function isBetterRank(rank, current) {
+function isBetterRank(rank: number[], current: number[]) {
   if (rank[0] !== current[0]) return rank[0] < current[0]
   if (rank[1] !== current[1]) return rank[1] < current[1]
   if (Math.abs(rank[2] - current[2]) > 0.5) return rank[2] < current[2]
   return rank[3] < current[3] - 0.5
 }
 
-function markerSizeClass(zoom) {
+function markerSizeClass(zoom: number) {
   if (zoom < 9.5) return 'tiny'
   if (zoom < 11.5) return 'mini'
   if (zoom < 13.5) return 'compact'
   return ''
 }
 
-function layoutPersonMarkers(AMap, mapInstance, entries, destination, container) {
+function layoutPersonMarkers(
+  AMap: MapSDK,
+  mapInstance: MapInstance,
+  entries: PersonMarker[],
+  destination: PersonMarker | null,
+  container: HTMLElement | null,
+) {
   if (!entries.length) return
   const zoom = typeof mapInstance.getZoom === 'function' ? mapInstance.getZoom() : 14
   const sizeClass = markerSizeClass(zoom)
@@ -55,8 +112,8 @@ function layoutPersonMarkers(AMap, mapInstance, entries, destination, container)
     destination.content.classList.remove('compact', 'mini', 'tiny')
     if (sizeClass) destination.content.classList.add(sizeClass)
   }
-  const placed = []
-  const pointOf = (position) => {
+  const placed: Rect[] = []
+  const pointOf = (position: Position) => {
     const point = mapInstance.lngLatToContainer(position)
     if (!point) return null
     return {
@@ -99,13 +156,13 @@ function layoutPersonMarkers(AMap, mapInstance, entries, destination, container)
     const stepY = height + markerGap
     const originX = point.x - anchor
     const originY = point.y - anchor
-    const buildRect = (deltaX, deltaY) => ({
+    const buildRect = (deltaX: number, deltaY: number) => ({
       left: originX + deltaX,
       top: originY + deltaY,
       right: originX + deltaX + width,
       bottom: originY + deltaY + height,
     })
-    const fitsInside = (rect) =>
+    const fitsInside = (rect: Rect) =>
       !mapWidth ||
       !mapHeight ||
       (rect.left >= markerGap &&
@@ -147,12 +204,15 @@ function layoutPersonMarkers(AMap, mapInstance, entries, destination, container)
   }
 }
 
-function SchematicMap({ event, candidate, selectedGuest }) {
+function SchematicMap({ event, candidate, selectedGuest }: MapProps) {
   const guests = event.Guests || []
-  const locatedGuests = guests.filter((guest) => parseLocation(guest.Place?.Location))
+  const locatedGuests = guests.flatMap((guest) => {
+    const position = parseLocation(guest.Place?.Location)
+    return position ? [{ guest, position }] : []
+  })
   const destinationLocation = candidate ? parseLocation(candidate.Place?.Location) : null
   const allPoints = [
-    ...locatedGuests.map((guest) => parseLocation(guest.Place?.Location)),
+    ...locatedGuests.map(({ position }) => position),
     ...(destinationLocation ? [destinationLocation] : []),
   ]
   if (!allPoints.length)
@@ -175,15 +235,15 @@ function SchematicMap({ event, candidate, selectedGuest }) {
   maxX += dx * 0.32
   minY -= dy * 0.32
   maxY += dy * 0.32
-  const project = (point) => ({
+  const project = (point: Position) => ({
     x: 6 + ((point[0] - minX) / (maxX - minX)) * 88,
     y: 92 - ((point[1] - minY) / (maxY - minY)) * 84,
   })
   const destination = destinationLocation ? project(destinationLocation) : null
   const centerPoint = locatedGuests.length
     ? project([
-        locatedGuests.reduce((sum, guest) => sum + parseLocation(guest.Place.Location)[0], 0) / locatedGuests.length,
-        locatedGuests.reduce((sum, guest) => sum + parseLocation(guest.Place.Location)[1], 0) / locatedGuests.length,
+        locatedGuests.reduce((sum, { position }) => sum + position[0], 0) / locatedGuests.length,
+        locatedGuests.reduce((sum, { position }) => sum + position[1], 0) / locatedGuests.length,
       ])
     : null
   return (
@@ -222,11 +282,11 @@ function SchematicMap({ event, candidate, selectedGuest }) {
           <path d="M128 545c-18-153 80-233 128-350S289 37 330-26" />
           <path d="M527 550c-42-125 28-217 36-337s25-162-20-241" />
         </g>
-        {locatedGuests.map((guest, index) => {
-          const from = project(parseLocation(guest.Place.Location))
+        {locatedGuests.map(({ guest, position }, index) => {
+          const from = project(position)
           const route = candidate?.Routes?.find((item) => item.User === guest.ID)
           const points = route?.Error ? [] : parsePath(route?.Path).map(project)
-          const to = destination || centerPoint
+          const to = destination || centerPoint || from
           const curve =
             points.length > 1
               ? points.map((point, i) => `${i ? 'L' : 'M'} ${point.x * 8} ${point.y * 5.2}`).join(' ')
@@ -249,8 +309,8 @@ function SchematicMap({ event, candidate, selectedGuest }) {
           <circle cx={centerPoint.x * 8} cy={centerPoint.y * 5.2} r="15" fill="#f36f4b" opacity=".18" />
         )}
       </svg>
-      {locatedGuests.map((guest, index) => {
-        const point = project(parseLocation(guest.Place.Location))
+      {locatedGuests.map(({ guest, position }, index) => {
+        const point = project(position)
         const route = candidate?.Routes?.find((item) => item.User === guest.ID)
         return (
           <div
@@ -271,7 +331,7 @@ function SchematicMap({ event, candidate, selectedGuest }) {
           </div>
         )
       })}
-      {destination && (
+      {destination && candidate && (
         <div
           className="schema-marker schema-destination"
           style={{ left: `${destination.x}%`, top: `${destination.y}%` }}
@@ -290,10 +350,10 @@ function SchematicMap({ event, candidate, selectedGuest }) {
   )
 }
 
-export default function MapView({ event, candidate, selectedGuest }) {
-  const container = useRef(null)
-  const map = useRef(null)
-  const amap = useRef(null)
+export default function MapView({ event, candidate, selectedGuest }: MapProps) {
+  const container = useRef<HTMLDivElement | null>(null)
+  const map = useRef<MapInstance | null>(null)
+  const amap = useRef<MapSDK | null>(null)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -343,13 +403,13 @@ export default function MapView({ event, candidate, selectedGuest }) {
     }
   }, [])
   useEffect(() => {
-    if (!ready || !map.current) return
+    if (!ready || !map.current || !amap.current) return
     const AMap = amap.current
     const mapInstance = map.current
     mapInstance.clearMap()
     const overlays = []
-    const people = []
-    let destinationOverlay = null
+    const people: PersonMarker[] = []
+    let destinationOverlay: PersonMarker | null = null
     for (const [index, guest] of (event.Guests || []).entries()) {
       const position = parseLocation(guest.Place?.Location)
       if (!position) continue
@@ -357,8 +417,8 @@ export default function MapView({ event, candidate, selectedGuest }) {
       content.className = `amap-person ${selectedGuest !== null && selectedGuest !== guest.ID ? 'dimmed' : ''}`
       content.style.setProperty('--route-color', routeColors[index % routeColors.length])
       content.innerHTML = `<img class="avatar avatar-photo" alt="" aria-hidden="true" /><span></span>`
-      content.querySelector('img').src = avatarSrc(guest.Name, guest.ID, guest.Avatar)
-      content.querySelector('span').textContent = guest.Name
+      content.querySelector('img')!.src = avatarSrc(guest.Name, guest.ID, guest.Avatar)
+      content.querySelector('span')!.textContent = guest.Name
       const marker = new AMap.Marker({
         position,
         content,
@@ -388,8 +448,8 @@ export default function MapView({ event, candidate, selectedGuest }) {
         const dest = document.createElement('div')
         dest.className = 'amap-destination'
         dest.innerHTML = `<span>★</span><div><b></b><small></small></div>`
-        dest.querySelector('b').textContent = candidate.Place.Name
-        dest.querySelector('small').textContent = candidate.Missing
+        dest.querySelector('b')!.textContent = candidate.Place.Name
+        dest.querySelector('small')!.textContent = candidate.Missing
           ? '部分路线缺失'
           : `平均 ${candidate.Mean.toFixed(1)} 分钟`
         const destMarker = new AMap.Marker({

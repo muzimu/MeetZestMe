@@ -1,22 +1,23 @@
+import type { Participant, DialogProps, Refresh, Notify } from './types.ts'
 import React, { useEffect, useState } from 'react'
 import { Check, Shuffle, Trash2 } from 'lucide-react'
-import { api } from './api.js'
-import { avatarURL, sanitizeAvatarSVG } from './avatar.js'
-import { Avatar, Button, Modal } from './ui.jsx'
+import { api, errorMessage } from './api.ts'
+import { avatarURL, sanitizeAvatarSVG } from './avatar.ts'
+import { Avatar, Button, Modal } from './ui.tsx'
 
 const AVATAR_BATCH_SIZE = 6
 const AVATAR_STYLE_NAME = 'DiceBear Adventurer'
 const AVATAR_STYLE_URL = 'https://www.dicebear.com/styles/adventurer/'
 const AVATAR_STYLE_CREDIT = 'Lisa Wischofsky · CC BY 4.0'
-const draftsKey = (uid) => `mezm_avatar_drafts_${uid}`
-const selectedKey = (uid) => `mezm_avatar_selected_${uid}`
+const draftsKey = (uid: number) => `mezm_avatar_drafts_${uid}`
+const selectedKey = (uid: number) => `mezm_avatar_selected_${uid}`
 
 function newDraftId() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-function loadDrafts(uid) {
+function loadDrafts(uid: number) {
   try {
     const raw = JSON.parse(localStorage.getItem(draftsKey(uid)) || '[]')
     if (!Array.isArray(raw)) return []
@@ -38,7 +39,13 @@ function loadDrafts(uid) {
   }
 }
 
-export default function AvatarStudio({ open, onClose, me, refresh, notify }) {
+export default function AvatarStudio({
+  open,
+  onClose,
+  me,
+  refresh,
+  notify,
+}: DialogProps & { me: Participant; refresh: Refresh; notify: Notify }) {
   const [drafts, setDrafts] = useState(() => loadDrafts(me.id))
   const [selectedId, setSelectedId] = useState(() => {
     try {
@@ -69,7 +76,7 @@ export default function AvatarStudio({ open, onClose, me, refresh, notify }) {
     if (generating || saving) return
     setGenerating(true)
     try {
-      const { renderRandomAdventurerAvatars } = await import('./adventurer.js')
+      const { renderRandomAdventurerAvatars } = await import('./adventurer.ts')
       const generated = renderRandomAdventurerAvatars(me.name, AVATAR_BATCH_SIZE)
       const existing = new Set()
       const fresh = []
@@ -86,7 +93,7 @@ export default function AvatarStudio({ open, onClose, me, refresh, notify }) {
       setSelectedId(fresh[0].id)
       notify(`已生成 ${fresh.length} 个新方案，上一组方案已替换`)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setGenerating(false)
     }
@@ -100,7 +107,7 @@ export default function AvatarStudio({ open, onClose, me, refresh, notify }) {
       await refresh()
       notify('头像已更新，所有页面都会显示新头像')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSaving(false)
     }
@@ -114,7 +121,7 @@ export default function AvatarStudio({ open, onClose, me, refresh, notify }) {
       await refresh()
       notify('已恢复预设头像，生成过的方案仍保留在下方')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSaving(false)
     }

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Gift, KeyRound, LoaderCircle, Mail, ShieldCheck, Sparkles } from 'lucide-react'
-import { api, session } from './api.js'
-import { Button, Field, Logo, Modal } from './ui.jsx'
+import { api, errorMessage, session } from './api.ts'
+import { Button, Field, Logo, Modal } from './ui.tsx'
 
 export function AuthVisual() {
   return (
@@ -89,7 +89,15 @@ export function AuthVisual() {
   )
 }
 
-export function SetPasswordModal({ open, onComplete, onDismiss }) {
+export function SetPasswordModal({
+  open,
+  onComplete,
+  onDismiss,
+}: {
+  open: boolean
+  onComplete: () => void
+  onDismiss: () => void
+}) {
   const [form, setForm] = useState({ password: '', confirm: '' })
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -102,11 +110,11 @@ export function SetPasswordModal({ open, onComplete, onDismiss }) {
       setError('')
     }
   }, [open])
-  const update = (key) => (event) => {
+  const update = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) => {
     setForm((prev) => ({ ...prev, [key]: event.target.value }))
     setError('')
   }
-  async function save(event) {
+  async function save(event: React.FormEvent) {
     event.preventDefault()
     setError('')
     if (form.password.length < 8 || form.password.length > 72) {
@@ -122,7 +130,7 @@ export function SetPasswordModal({ open, onComplete, onDismiss }) {
       await api('/api/password/setup', { method: 'POST', body: { Password: form.password } })
       onComplete()
     } catch (err) {
-      setError(err.message)
+      setError(errorMessage(err))
     } finally {
       setBusy(false)
     }
@@ -135,7 +143,7 @@ export function SetPasswordModal({ open, onComplete, onDismiss }) {
       await api('/api/password/setup/dismiss', { method: 'POST', body: {} })
       onDismiss()
     } catch (err) {
-      setError(err.message)
+      setError(errorMessage(err))
     } finally {
       setSkipping(false)
     }
@@ -203,7 +211,13 @@ export function SetPasswordModal({ open, onComplete, onDismiss }) {
   )
 }
 
-export default function Auth({ onAuthenticated, onBack }) {
+export default function Auth({
+  onAuthenticated,
+  onBack,
+}: {
+  onAuthenticated: (result: { token: string }) => void
+  onBack: () => void
+}) {
   const invite = new URLSearchParams(window.location.search).get('invite') || ''
   const [mode, setMode] = useState('email')
   const [form, setForm] = useState({ account: '', password: '', code: '', remember: true })
@@ -217,11 +231,11 @@ export default function Auth({ onAuthenticated, onBack }) {
     const timer = setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000)
     return () => clearInterval(timer)
   }, [countdown > 0])
-  const set = (key) => (event) => {
+  const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) => {
     setForm((prev) => ({ ...prev, [key]: event.target.value }))
     setError('')
   }
-  const changeMode = (next) => {
+  const changeMode = (next: string) => {
     setMode(next)
     setError('')
     setForm((prev) => ({ ...prev, password: '', code: '' }))
@@ -238,12 +252,12 @@ export default function Auth({ onAuthenticated, onBack }) {
       await api('/api/code', { method: 'POST', body: { Email: form.account.trim() }, auth: false })
       setCountdown(60)
     } catch (err) {
-      setError(err.message)
+      setError(errorMessage(err))
     } finally {
       setSending(false)
     }
   }
-  async function submit(event) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault()
     setError('')
     if (!form.account.trim()) {
@@ -264,7 +278,7 @@ export default function Auth({ onAuthenticated, onBack }) {
     }
     setBusy(true)
     try {
-      const result = await api('/api/login', {
+      const result = await api<{ token: string }>('/api/login', {
         method: 'POST',
         auth: false,
         body: {
@@ -277,7 +291,7 @@ export default function Auth({ onAuthenticated, onBack }) {
       session.token = result.token
       onAuthenticated(result)
     } catch (err) {
-      setError(err.message)
+      setError(errorMessage(err))
     } finally {
       setBusy(false)
     }

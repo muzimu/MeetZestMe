@@ -1,3 +1,4 @@
+import type { PageProps, User, Place, Refresh, Notify, AISettings, UsageRecord } from './types.ts'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   Bot,
@@ -22,8 +23,8 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react'
-import { api } from './api.js'
-import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole, visibilityLabel } from './ui.jsx'
+import { api, errorMessage } from './api.ts'
+import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole, visibilityLabel } from './ui.tsx'
 
 const emptyPlace = () => ({
   ID: '',
@@ -37,7 +38,7 @@ const emptyPlace = () => ({
   Rating: 0,
   Cost: 0,
 })
-const normalized = (model) => (model === 'deepseek/deepseek-flash' ? 'deepseek-flash' : model)
+const normalized = (model: string) => (model === 'deepseek/deepseek-flash' ? 'deepseek-flash' : model)
 const usageTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
   year: 'numeric',
@@ -48,15 +49,17 @@ const usageTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   second: '2-digit',
   hourCycle: 'h23',
 })
-const formatUsageTime = (unix) => {
+const formatUsageTime = (unix: number) => {
   const date = new Date(Number(unix) * 1000)
   if (Number.isNaN(date.getTime())) return '—'
   return usageTimeFormat.format(date).replaceAll('/', '-')
 }
 
-function EditPlaces({ user, onClose, refresh, notify }) {
+type UserEditorProps = { user: User; onClose: () => void; refresh: Refresh; notify: Notify }
+
+function EditPlaces({ user, onClose, refresh, notify }: UserEditorProps) {
   const [name, setName] = useState(user.name)
-  const [places, setPlaces] = useState(
+  const [places, setPlaces] = useState<Place[]>(
     (user.places || []).map((place) => ({ ...place, Mode: place.Mode || 'transit', Strategy: place.Strategy ?? 7 })),
   )
   const [busy, setBusy] = useState(false)
@@ -83,12 +86,12 @@ function EditPlaces({ user, onClose, refresh, notify }) {
       notify(`已更新 ${user.name} 的资料与地点`)
       onClose()
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
   }
-  function update(index, next) {
+  function update(index: number, next: Place) {
     setPlaces((previous) => previous.map((place, i) => (i === index ? { ...place, ...next } : place)))
   }
   return (
@@ -150,9 +153,9 @@ function EditPlaces({ user, onClose, refresh, notify }) {
   )
 }
 
-function QuotaEditor({ user, aiModels, onClose, refresh, notify }) {
-  const [quota, setQuota] = useState(user.quota)
-  const [caps, setCaps] = useState(() =>
+function QuotaEditor({ user, aiModels, onClose, refresh, notify }: UserEditorProps & { aiModels: string[] }) {
+  const [quota, setQuota] = useState<number | string>(user.quota)
+  const [caps, setCaps] = useState<Record<string, number | string>>(() =>
     Object.fromEntries(aiModels.map((model) => [normalized(model), user.caps?.[normalized(model)] ?? ''])),
   )
   const [busy, setBusy] = useState(false)
@@ -162,7 +165,7 @@ function QuotaEditor({ user, aiModels, onClose, refresh, notify }) {
       notify('总次数需为 0–100000 的整数', 'error')
       return
     }
-    const payloadCaps = {}
+    const payloadCaps: Record<string, number> = {}
     for (const [model, value] of Object.entries(caps)) {
       if (value === '' || value === null) continue
       const count = Number(value)
@@ -179,7 +182,7 @@ function QuotaEditor({ user, aiModels, onClose, refresh, notify }) {
       notify(`已更新 ${user.name} 的 AI 每日额度`)
       onClose()
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setBusy(false)
     }
@@ -245,20 +248,20 @@ function QuotaEditor({ user, aiModels, onClose, refresh, notify }) {
   )
 }
 
-export default function Admin({ state, refresh, notify }) {
+export default function Admin({ state, refresh, notify }: PageProps) {
   const [tab, setTab] = useState('users')
   const [query, setQuery] = useState('')
-  const [editingPlaces, setEditingPlaces] = useState(null)
-  const [editingQuota, setEditingQuota] = useState(null)
+  const [editingPlaces, setEditingPlaces] = useState<User | null>(null)
+  const [editingQuota, setEditingQuota] = useState<User | null>(null)
   const [newUserOpen, setNewUserOpen] = useState(false)
   const [newUser, setNewUser] = useState({ Username: '', Password: '' })
   const [creatingUser, setCreatingUser] = useState(false)
-  const [settings, setSettings] = useState({ URL: '', Key: '', Model: '', Models: [], Prompts: {} })
-  const [syncModels, setSyncModels] = useState([])
+  const [settings, setSettings] = useState<AISettings>({ URL: '', Key: '', Model: '', Models: [], Prompts: {} })
+  const [syncModels, setSyncModels] = useState<string[]>([])
   const [syncing, setSyncing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [showKey, setShowKey] = useState(false)
-  const [usageRecords, setUsageRecords] = useState([])
+  const [usageRecords, setUsageRecords] = useState<UsageRecord[]>([])
   const [usageTotal, setUsageTotal] = useState(0)
   const [usageLoaded, setUsageLoaded] = useState(false)
   const [usageLoading, setUsageLoading] = useState(false)
@@ -282,22 +285,22 @@ export default function Admin({ state, refresh, notify }) {
       ),
     [state.users, query],
   )
-  async function createUser(event) {
+  async function createUser(event: React.FormEvent) {
     event.preventDefault()
     setCreatingUser(true)
     try {
-      const id = await api('/api/admin/user', { method: 'POST', body: newUser })
+      const id = await api<number>('/api/admin/user', { method: 'POST', body: newUser })
       await refresh()
       setNewUserOpen(false)
       setNewUser({ Username: '', Password: '' })
       notify(`用户创建成功，ID：${id}`)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setCreatingUser(false)
     }
   }
-  function changeOpen(model) {
+  function changeOpen(model: string) {
     setSettings((previous) => {
       const opened = previous.Models.includes(model)
         ? previous.Models.filter((item) => item !== model)
@@ -312,7 +315,7 @@ export default function Admin({ state, refresh, notify }) {
     }
     setSyncing(true)
     try {
-      const list = await api('/api/admin/models', {
+      const list = await api<string[]>('/api/admin/models', {
         method: 'POST',
         body: {
           URL: settings.URL.trim(),
@@ -330,12 +333,12 @@ export default function Admin({ state, refresh, notify }) {
       }))
       notify(`已从模型服务同步 ${list.length} 个模型，请勾选要开放的模型`)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSyncing(false)
     }
   }
-  async function saveSettings(event) {
+  async function saveSettings(event: React.FormEvent) {
     event.preventDefault()
     if (!settings.URL.trim()) {
       notify('模型接口地址不能为空', 'error')
@@ -370,7 +373,7 @@ export default function Admin({ state, refresh, notify }) {
       await refresh()
       notify('平台 AI 设置与预设提示词已保存')
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setSaving(false)
     }
@@ -380,14 +383,16 @@ export default function Admin({ state, refresh, notify }) {
     try {
       const query = new URLSearchParams({ limit: '100' })
       if (before > 0) query.set('before', String(before))
-      const data = await api(`/api/admin/usage?${query}`)
+      const data = await api<{ records: UsageRecord[]; total: number; has_more: boolean; next_before: number }>(
+        `/api/admin/usage?${query}`,
+      )
       setUsageRecords((previous) => (before > 0 ? [...previous, ...(data.records || [])] : data.records || []))
       setUsageTotal(data.total || 0)
       setUsageHasMore(Boolean(data.has_more))
       setUsageNextBefore(data.next_before || 0)
       setUsageLoaded(true)
     } catch (error) {
-      notify(error.message, 'error')
+      notify(errorMessage(error), 'error')
     } finally {
       setUsageLoading(false)
     }

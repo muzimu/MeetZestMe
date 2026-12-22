@@ -73,7 +73,7 @@ const ATTR_NAMES = new Map([
   ['style', 'style'],
 ])
 
-function normalizeViewBox(raw) {
+function normalizeViewBox(raw: string) {
   const parts = String(raw).trim().split(/[\s,]+/)
   if (parts.length !== 4) return ''
   const values = parts.map((part) => Number(part))
@@ -82,14 +82,14 @@ function normalizeViewBox(raw) {
   return values.map((value) => String(value)).join(' ')
 }
 
-function parseDimension(raw) {
+function parseDimension(raw: string) {
   const value = String(raw).trim().toLowerCase().replace(/px$/, '')
   if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(value)) return 0
   const number = Number(value)
   return number > 0 && number <= 10000 ? number : 0
 }
 
-function sanitizeAttrValue(name, raw) {
+function sanitizeAttrValue(name: string, raw: string) {
   const value = String(raw ?? '').trim()
   if (!value) return null
   const limit = name === 'd' || name === 'points' ? 20000 : name === 'style' ? 500 : 1000
@@ -103,7 +103,7 @@ function sanitizeAttrValue(name, raw) {
   return value
 }
 
-export function sanitizeAvatarSVG(raw) {
+export function sanitizeAvatarSVG(raw: unknown) {
   if (typeof raw !== 'string') return ''
   const source = raw.trim()
   if (!source || source.length > MAX_SVG_SOURCE_LENGTH) return ''
@@ -118,7 +118,7 @@ export function sanitizeAvatarSVG(raw) {
   if (!sourceRoot || String(sourceRoot.localName || '').toLowerCase() !== 'svg') return ''
 
   const state = { count: 0 }
-  function cloneElement(sourceElement, tag, depth, isRoot) {
+  function cloneElement(sourceElement: Element, tag: string, depth: number, isRoot: boolean): Element | null {
     if (depth > MAX_DEPTH || ++state.count > MAX_ELEMENTS) return null
     const element = document.createElementNS(SVG_NS, tag)
     let rootViewBox = ''
@@ -154,7 +154,7 @@ export function sanitizeAvatarSVG(raw) {
       element.setAttribute('height', '120')
     }
     for (const child of Array.from(sourceElement.childNodes || [])) {
-      if (child.nodeType === 1) {
+      if (child instanceof Element) {
         const childTag = TAG_NAMES.get(String(child.localName || '').toLowerCase())
         if (!childTag || childTag === 'svg') continue
         const cloned = cloneElement(child, childTag, depth + 1, false)
@@ -179,15 +179,15 @@ export function sanitizeAvatarSVG(raw) {
   return output
 }
 
-const avatarURLCache = new Map()
+const avatarURLCache = new Map<string, string>()
 
-export function avatarURL(svg) {
+export function avatarURL(svg: string) {
   if (!svg) return ''
   const cached = avatarURLCache.get(svg)
   if (cached) return cached
   const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
   if (avatarURLCache.size >= 120) {
-    avatarURLCache.delete(avatarURLCache.keys().next().value)
+    avatarURLCache.delete(avatarURLCache.keys().next().value!)
   }
   avatarURLCache.set(svg, url)
   return url
