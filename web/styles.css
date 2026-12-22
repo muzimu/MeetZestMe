@@ -3210,7 +3210,8 @@ textarea {
   padding: 4px 5px;
   font-size: 12.5px;
 }
-.mode-select-row button.active {
+.mode-select-row button.active,
+.mode-select-row button[aria-pressed='true'] {
   background: #e3f0e6;
   border-color: #aac8b3;
   color: var(--forest);
@@ -3240,6 +3241,27 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+.intercity-preferences {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 18px;
+  margin-top: 10px;
+  border-top: 1px dashed var(--line);
+  padding-top: 9px;
+}
+.intercity-preferences .mode-select-row {
+  gap: 5px;
+}
+.intercity-preferences button {
+  padding: 6px 8px;
+  min-height: 32px;
+}
+.intercity-preferences small {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .fold-btn {
   border: 0;
@@ -5752,6 +5774,10 @@ textarea {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.route-person .route-preference-note {
+  color: var(--coral-dark);
+  margin-top: 3px;
 }
 .route-time {
   display: flex;

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 )
 
 type Place struct {
+	CityCode                                       string `json:"CityCode,omitempty"`
 	BusinessArea                                   string `json:"BusinessArea,omitempty"`
 	Features                                       string `json:"Features,omitempty"`
 	OpenHours                                      string `json:"OpenHours,omitempty"`
@@ -33,6 +35,7 @@ type Place struct {
 }
 
 var adcode = regexp.MustCompile(`^\d{6}$`)
+var citycode = regexp.MustCompile(`^0[0-9]{2,3}$`)
 
 var genericPOICategories = map[string]bool{
 	"其他": true, "其它": true, "地名地址信息": true, "道路附属设施": true,
@@ -92,6 +95,9 @@ func (p *Place) validate() error {
 		return bad("请从高德搜索结果或地图中选择位置")
 	}
 	p.Location = fmt.Sprintf("%.6f,%.6f", lng, lat)
+	if !citycode.MatchString(p.CityCode) {
+		p.CityCode = ""
+	}
 	if p.Mode == "" {
 		p.Mode = "transit"
 	}
@@ -293,8 +299,9 @@ func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([
 		category, group := poiCategories(p)
 		x := Place{
 			ID: p.Get("id").String(), Name: p.Get("name").String(), Location: p.Get("location").String(), City: p.Get("adcode").String(),
-			Address: p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(),
-			Rating:  p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float(), Category: category, CategoryGroup: group,
+			CityCode: p.Get("citycode").String(),
+			Address:  p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(),
+			Rating:   p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float(), Category: category, CategoryGroup: group,
 			BusinessArea: poiText(p, "business.business_area"), Features: poiText(p, "business.tag"),
 			OpenHours: poiText(p, "business.opentime_week"), Floor: poiText(p, "indoor.truefloor"), Facilities: poiFacilities(p),
 		}
@@ -316,12 +323,23 @@ func (a *app) lookup(r *http.Request, u actor) (any, error) {
 	if _, _, ok := coordinates(point); !ok {
 		return nil, bad("请在国内选择地点")
 	}
-	res, err := a.maps.get(r.Context(), "v3/geocode/regeo", url.Values{"location": {point}})
+	p, err := a.maps.reversePlace(r.Context(), point)
 	if err != nil {
 		return nil, err
 	}
-	p := Place{Location: point, Name: res.Get("regeocode.formatted_address").String(), City: res.Get("regeocode.addressComponent.adcode").String()}
 	return p, p.validate()
+}
+
+func (m *mapClient) reversePlace(ctx context.Context, point string) (Place, error) {
+	res, err := m.get(ctx, "v3/geocode/regeo", url.Values{"location": {point}})
+	if err != nil {
+		return Place{}, err
+	}
+	return Place{
+		Location: point, Name: res.Get("regeocode.formatted_address").String(),
+		City:     res.Get("regeocode.addressComponent.adcode").String(),
+		CityCode: poiText(res, "regeocode.addressComponent.citycode"),
+	}, nil
 }
 func (a *app) mapProxy(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/sdk" {
@@ -403,8 +421,13 @@ type Route struct {
 	Seconds              int
 	Meters               int
 	Summary, Path, Error string
+	Intercity            string `json:"Intercity,omitempty"`
+	PreferenceNote       string `json:"PreferenceNote,omitempty"`
 	legs                 []routeLeg
 	stops                []transitStop
+	via                  []transitStop
+	arrival              transitStop
+	priority             int
 }
 
 type routeLeg struct {
@@ -412,8 +435,8 @@ type routeLeg struct {
 }
 
 type transitStop struct {
-	ID, Name, Location string
-	Rail               bool
+	ID, Name, Location, City, CityCode string
+	Rail                               bool
 }
 
 func line(p gjson.Result) string {
@@ -428,7 +451,44 @@ func duration(p gjson.Result) int {
 	}
 	return int(p.Get("duration").Int())
 }
-func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure string) Route {
+
+func (m *mapClient) transitRoutes(ctx context.Context, from routeOrigin, to Place, departure string) ([]transitOption, error) {
+	strategy := 7
+	if from.Strategy != nil {
+		strategy = *from.Strategy
+	}
+	// 旧地点只有区县 adcode。新版地点优先用高德的城市区号，另传起终点行政区。
+	city1, city2 := cmp.Or(from.CityCode, from.City), cmp.Or(to.CityCode, to.City)
+	crossCity := cityKey(from.City) != cityKey(to.City)
+	if !crossCity {
+		city1 = cmp.Or(from.CityCode, to.CityCode, from.City)
+		city2 = city1
+	}
+	params := url.Values{
+		"origin": {from.Location}, "destination": {to.Location}, "show_fields": {"cost,polyline"},
+		"city1": {city1}, "city2": {city2}, "ad1": {from.City}, "ad2": {to.City},
+		"strategy": {strconv.Itoa(strategy)}, "time": {cmp.Or(departure, "12:00")}, "AlternativeRoute": {"1"},
+	}
+	if date, hour, ok := strings.Cut(departure, "T"); ok {
+		params.Set("date", date)
+		params.Set("time", hour)
+	}
+	if strategy == 6 {
+		params.Set("originpoi", from.ID)
+		params.Set("destinationpoi", to.ID)
+	} else if crossCity {
+		// 高德的首条跨城方案可能是普客，后面才有高铁。经停站需显式请求。
+		params.Set("AlternativeRoute", "10")
+		params.Set("extensions", "all")
+	}
+	res, err := m.get(ctx, "v5/direction/transit/integrated", params)
+	if err != nil {
+		return nil, err
+	}
+	return transitOptions(res.Get("route.transits"), from, crossCity && strategy != 6), nil
+}
+
+func (m *mapClient) route(ctx context.Context, from routeOrigin, to Place, mode, departure string) Route {
 	if mode == "auto" {
 		best := Route{Mode: mode, Error: "暂无可用路线"}
 		for _, option := range []string{"transit", "driving", "walking", "bicycling"} {
@@ -443,30 +503,27 @@ func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure s
 	if from.Location == to.Location {
 		return r
 	}
-	params := url.Values{"origin": {from.Location}, "destination": {to.Location}, "show_fields": {"cost,polyline"}}
-	path := "v5/direction/" + mode
-	key := "route.paths.0"
+	var item gjson.Result
+	var legs []intercityLeg
+	var err error
 	if mode == "transit" {
-		path += "/integrated"
-		key = "route.transits.0"
-		params.Set("city1", from.City)
-		params.Set("city2", to.City)
-		params.Set("strategy", strconv.Itoa(*from.Strategy))
-		params.Set("AlternativeRoute", "1")
-		if *from.Strategy == 6 {
-			if from.ID == "" || to.ID == "" {
-				r.Error = "地铁图需要起终点 POI"
-				return r
-			}
-			params.Set("originpoi", from.ID)
-			params.Set("destinationpoi", to.ID)
+		if from.Strategy != nil && *from.Strategy == 6 && (from.ID == "" || to.ID == "") {
+			r.Error = "地铁图需要起终点 POI"
+			return r
 		}
-		if departure == "" {
-			departure = "12:00"
+		var routes []transitOption
+		routes, err = m.transitRoutes(ctx, from, to, departure)
+		if len(routes) > 0 {
+			item, legs = routes[0].item, routes[0].legs
+			r.priority = routes[0].priority()
+			r.PreferenceNote = routes[0].preferenceNote(from)
 		}
-		params.Set("time", departure)
+	} else {
+		params := url.Values{"origin": {from.Location}, "destination": {to.Location}, "show_fields": {"cost,polyline"}}
+		var res gjson.Result
+		res, err = m.get(ctx, "v5/direction/"+mode, params)
+		item = res.Get("route.paths.0")
 	}
-	res, err := m.get(ctx, path, params)
 	if err != nil {
 		var issue problem
 		if errors.As(err, &issue) && issue.status == http.StatusBadGateway {
@@ -476,14 +533,13 @@ func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure s
 		}
 		return r
 	}
-	item := res.Get(key)
-	if !item.Exists() || duration(item) == 0 {
+	if !item.Exists() || duration(item) <= 0 {
 		r.Error = "暂无该方式路线"
 		return r
 	}
 	r.Seconds = duration(item)
 	r.Meters = int(item.Get("distance").Int())
-	var paths, names []string
+	var paths, names, intercity []string
 	addSteps := func(steps gjson.Result) {
 		for _, step := range steps.Array() {
 			if s := line(step); s != "" {
@@ -499,11 +555,30 @@ func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure s
 		}
 	}
 	addSteps(item.Get("steps"))
-	for _, seg := range item.Get("segments").Array() {
+	for index, seg := range item.Get("segments").Array() {
 		walk := seg.Get("walking")
 		addSteps(walk.Get("steps"))
 		if sec := duration(walk); sec >= 60 {
 			names = append(names, fmt.Sprintf("步行%d分钟", (sec+30)/60))
+		}
+		if taxi := seg.Get("taxi"); hasTaxi(taxi) {
+			names = append(names, "打车")
+			if path := line(taxi); path != "" {
+				paths = append(paths, path)
+			}
+		}
+		if len(legs) > 0 && legs[0].index == index {
+			leg := legs[0]
+			legs = legs[1:]
+			label := leg.label()
+			names = append(names, label)
+			intercity = append(intercity, label)
+			r.arrival = leg.arrival
+			r.via = append(r.via, leg.via...)
+			if path := leg.path(); path != "" {
+				paths = append(paths, path)
+			}
+			continue
 		}
 		bus := seg.Get("bus.buslines.0")
 		if bus.Exists() {
@@ -530,6 +605,7 @@ func (m *mapClient) route(ctx context.Context, from, to Place, mode, departure s
 			addStop(bus.Get("arrival_stop"))
 		}
 	}
+	r.Intercity = strings.Join(intercity, " → ")
 	r.Summary = strings.Join(names, " → ")
 	r.Path = strings.Join(paths, ";")
 	return r

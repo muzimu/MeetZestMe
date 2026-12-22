@@ -17,7 +17,10 @@ func guestHash(guests []Guest) string {
 	type origin struct {
 		Location, Mode, City, POI string
 		Strategy                  int
+		IntercityMode             string `json:",omitempty"`
+		TransferMode              string `json:",omitempty"`
 	}
+	crossCity := multipleCities(guests)
 	origins := make(map[int]origin, len(guests))
 	for _, guest := range guests {
 		p := guest.Place
@@ -30,6 +33,16 @@ func guestHash(guests []Guest) string {
 			input.City, input.Strategy = p.City, *p.Strategy
 			if input.Strategy == 6 {
 				input.POI = p.ID
+			}
+			// 默认偏好省略，保持升级前已保存方案的哈希。
+			if crossCity && canTakeIntercity(p) {
+				prefs := guest.origin().IntercityPreferences
+				if prefs.IntercityMode != "highspeed" {
+					input.IntercityMode = prefs.IntercityMode
+				}
+				if prefs.TransferMode != "transit" {
+					input.TransferMode = prefs.TransferMode
+				}
 			}
 		}
 		origins[guest.ID] = input

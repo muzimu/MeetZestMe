@@ -534,7 +534,7 @@ func transitCandidates(directions [][]transitStop) []transitStop {
 	return candidates
 }
 
-func (m *mapClient) balancedTransitStops(ctx context.Context, first, second Place, candidates []transitStop, departure string) []string {
+func (m *mapClient) balancedTransitStops(ctx context.Context, first, second routeOrigin, candidates []transitStop, departure string) []string {
 	city := first.City
 	if city == "" {
 		city = second.City
@@ -545,6 +545,13 @@ func (m *mapClient) balancedTransitStops(ctx context.Context, first, second Plac
 			break
 		}
 		to := Place{ID: stop.ID, Name: stop.Name, Location: stop.Location, City: city}
+		if cityKey(first.City) != cityKey(second.City) {
+			area, err := m.reversePlace(ctx, stop.Location)
+			if err != nil || !adcode.MatchString(area.City) {
+				continue
+			}
+			to.City, to.CityCode = area.City, area.CityCode
+		}
 		fromA := m.route(ctx, first, to, "transit", departure)
 		fromB := m.route(ctx, second, to, "transit", departure)
 		if fromA.Error != "" || fromB.Error != "" {
@@ -581,12 +588,12 @@ func (m *mapClient) balancedTransitStops(ctx context.Context, first, second Plac
 	return out
 }
 
-func (m *mapClient) transitAreas(ctx context.Context, first, second Place, center, departure string) (string, []string) {
+func (m *mapClient) transitAreas(ctx context.Context, first, second routeOrigin, center, departure string) (string, []string) {
 	var directions [][]transitStop
 	var corridors []routeCorridor
 	var middles []string
-	for _, pair := range [][2]Place{{first, second}, {second, first}} {
-		route := m.route(ctx, pair[0], pair[1], "transit", departure)
+	for _, pair := range [][2]routeOrigin{{first, second}, {second, first}} {
+		route := m.route(ctx, pair[0], pair[1].Place, "transit", departure)
 		if route.Error != "" {
 			continue
 		}
@@ -722,7 +729,20 @@ func extraAnchors(chosen []string) []string {
 	return slices.Clone(chosen[1:])
 }
 
+type searchRegion struct {
+	center  string
+	radius  int
+	anchors []string
+	hubs    []Candidate
+}
+
 func (m *mapClient) searchAreas(ctx context.Context, e Event, opts Options) (string, int, []string, error) {
+	opts.Departure = e.routeDeparture(opts.Departure)
+	region, err := m.searchRegion(ctx, e, opts)
+	return region.center, region.radius, region.anchors, err
+}
+
+func (m *mapClient) searchRegion(ctx context.Context, e Event, opts Options) (searchRegion, error) {
 	var lng, lat float64
 	for _, g := range e.Guests {
 		x, y, _ := coordinates(g.Place.Location)
@@ -739,17 +759,31 @@ func (m *mapClient) searchAreas(ctx context.Context, e Event, opts Options) (str
 		radius = max(radius, distance(x, y, lng, lat))
 	}
 	meters := int(min(25000, max(2500, radius*.75)))
+	region := searchRegion{center: center, radius: meters}
 	if !opts.Traffic || count == 1 {
-		return center, meters, nil, nil
+		return region, nil
 	}
-	a, b := e.Guests[0].Place, e.Guests[1].Place
+	if hubs, crossCity := m.intercityAreas(ctx, e, center, opts.Departure); crossCity {
+		if ctx.Err() != nil {
+			return searchRegion{}, bad("路线计算超时，请减少候选数重试")
+		}
+		// 没有可核验的枢纽时保留地理中心，避免从两端的市内接驳折线取样。
+		if len(hubs) > 0 {
+			region.center, region.radius, region.hubs = hubs[0].Place.Location, 2500, hubs
+			for _, hub := range hubs[1:] {
+				region.anchors = append(region.anchors, hub.Place.Location)
+			}
+		}
+		return region, nil
+	}
+	a, b := e.Guests[0].origin(), e.Guests[1].origin()
 	if count == 2 {
 		if a.Mode == "transit" && b.Mode == "transit" {
 			if primary, anchors := m.transitAreas(ctx, a, b, center, opts.Departure); primary != "" {
-				return primary, meters, anchors, nil
+				return searchRegion{center: primary, radius: meters, anchors: anchors}, nil
 			}
 		} else if a.Mode == b.Mode {
-			route := m.route(ctx, a, b, a.Mode, opts.Departure)
+			route := m.route(ctx, a, b.Place, a.Mode, opts.Departure)
 			if middle := middlePoint(route.Path); middle != "" {
 				corridor := routeCorridor{mode: a.Mode, path: route.Path, stops: route.stops}
 				primary := middle
@@ -758,18 +792,18 @@ func (m *mapClient) searchAreas(ctx context.Context, e Event, opts Options) (str
 						chosen := addAnchor(nil, anchor)
 						chosen = addAnchor(chosen, middle)
 						chosen = appendCorridorSamples(chosen, []routeCorridor{corridor}, []float64{0.25, 0.75})
-						return anchor, meters, extraAnchors(chosen), nil
+						return searchRegion{center: anchor, radius: meters, anchors: extraAnchors(chosen)}, nil
 					}
 				}
 				chosen := addAnchor(nil, primary)
 				chosen = appendCorridorSamples(chosen, []routeCorridor{corridor}, []float64{0.25, 0.75})
-				return primary, meters, extraAnchors(chosen), nil
+				return searchRegion{center: primary, radius: meters, anchors: extraAnchors(chosen)}, nil
 			}
 		} else {
 			var corridors []routeCorridor
 			for i, guest := range e.Guests {
 				other := e.Guests[1-i].Place
-				if route := m.route(ctx, guest.Place, other, guest.Place.Mode, opts.Departure); route.Path != "" {
+				if route := m.route(ctx, guest.origin(), other, guest.Place.Mode, opts.Departure); route.Path != "" {
 					corridors = append(corridors, routeCorridor{mode: guest.Place.Mode, path: route.Path, stops: route.stops})
 				}
 			}
@@ -780,16 +814,21 @@ func (m *mapClient) searchAreas(ctx context.Context, e Event, opts Options) (str
 				chosen := addAnchor(nil, center)
 				chosen = appendCorridorSamples(chosen, corridors, []float64{0.5, 0.25, 0.75})
 				chosen = appendTransitStopAnchors(chosen, corridors, center)
-				return center, meters, extraAnchors(chosen), nil
+				return searchRegion{center: center, radius: meters, anchors: extraAnchors(chosen)}, nil
 			}
 		}
 	}
 
 	var weightedX, weightedY, total float64
 	var corridors []routeCorridor
+	to := Place{Location: center, City: a.City}
+	if multipleCities(e.Guests) && slices.ContainsFunc(e.Guests, func(g Guest) bool { return canTakeIntercity(g.Place) }) {
+		if area, err := m.reversePlace(ctx, center); err == nil && adcode.MatchString(area.City) {
+			to.City, to.CityCode = area.City, area.CityCode
+		}
+	}
 	for _, g := range e.Guests {
-		to := Place{Location: center, City: a.City}
-		route := m.route(ctx, g.Place, to, g.Place.Mode, opts.Departure)
+		route := m.route(ctx, g.origin(), to, g.Place.Mode, opts.Departure)
 		if route.Error != "" {
 			continue
 		}
@@ -813,7 +852,7 @@ func (m *mapClient) searchAreas(ctx context.Context, e Event, opts Options) (str
 	chosen = addAnchor(chosen, center)
 	chosen = appendCorridorSamples(chosen, corridors, []float64{0.65, 0.8, 0.5})
 	chosen = appendTransitStopAnchors(chosen, corridors, center)
-	return primary, meters, extraAnchors(chosen), nil
+	return searchRegion{center: primary, radius: meters, anchors: extraAnchors(chosen)}, nil
 }
 
 func (m *mapClient) midpoint(ctx context.Context, e Event, opts Options) (string, int, error) {
@@ -878,6 +917,7 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 	ctx, cancel := context.WithTimeout(ctx, 210*time.Second)
 	defer cancel()
 	result := &Result{Options: opts}
+	departure := e.routeDeparture(opts.Departure)
 	if opts.Reuse && !e.Stale && e.Result != nil && sameReuseOptions(opts, e.Result.Options) &&
 		len(e.Result.Candidates) > 0 && (e.ActivePlan > 0 || len(e.Result.Candidates) >= opts.Count) {
 		result.planID = e.ActivePlan
@@ -901,7 +941,7 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 				}
 				guest := e.Guests[index]
 				retries.Go(func() error {
-					next := a.maps.route(ctx, guest.Place, candidate.Place, guest.Place.Mode, opts.Departure)
+					next := a.maps.route(ctx, guest.origin(), candidate.Place, guest.Place.Mode, departure)
 					next.User = guest.ID
 					*route = next
 					return nil
@@ -928,7 +968,10 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		}
 		return result, nil
 	}
+	var region searchRegion
+	e.Guests = a.maps.prepareOrigins(ctx, e.Guests)
 	if opts.Reuse && !e.Stale && e.Result != nil && searchBrand(opts) == "" &&
+		(!opts.Traffic || opts.Departure == e.Result.Options.Departure) &&
 		opts.Keyword == e.Result.Options.Keyword && opts.MinRating == e.Result.Options.MinRating &&
 		opts.MinRatingExclusive == e.Result.Options.MinRatingExclusive &&
 		opts.MinCost == e.Result.Options.MinCost && opts.MaxCost == e.Result.Options.MaxCost &&
@@ -938,10 +981,12 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		result.Center = e.Result.Center
 		result.Venues = slices.Clone(e.Result.Venues[:opts.Count])
 	} else {
-		center, radius, anchors, err := a.maps.searchAreas(ctx, e, opts)
+		var err error
+		region, err = a.maps.searchRegion(ctx, e, Options{Traffic: opts.Traffic, Departure: departure})
 		if err != nil {
 			return nil, err
 		}
+		center, radius, anchors := region.center, region.radius, region.anchors
 		result.Center = center
 		venues, found, err := a.maps.nearbyFiltered(ctx, opts.Keyword, center, radius, opts, opts.Count)
 		if err != nil {
@@ -1008,12 +1053,13 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		c := &result.Candidates[i]
 		c.Place = p
 		c.Routes = make([]Route, len(e.Guests))
+		hub := region.nearestHub(p)
 		for j, g := range e.Guests {
 			if ctx.Err() != nil {
 				return nil, bad("路线计算超时，请减少候选数重试")
 			}
 			jobs.Go(func() error {
-				r := a.maps.route(ctx, g.Place, p, g.Place.Mode, opts.Departure)
+				r := a.maps.venueRoute(ctx, g.origin(), p, departure, hub, j)
 				r.User = g.ID
 				c.Routes[j] = r
 				return nil

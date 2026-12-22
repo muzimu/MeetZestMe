@@ -36,20 +36,21 @@ const (
 )
 
 type User struct {
-	ID                 int     `gorm:"primaryKey"`
-	Username           string  `gorm:"size:64;not null;uniqueIndex"`
-	Email              *string `gorm:"size:128;uniqueIndex"`
-	Password           string  `gorm:"type:text;not null;default:''"`
-	PasswordSetupSeen  bool    `gorm:"not null;default:false"`
-	Name               string  `gorm:"type:text;not null"`
-	Avatar             string  `gorm:"type:text;not null;default:''"`
-	Places             string  `gorm:"type:text;not null;default:'[]'"`
-	PlaceVisibility    string  `gorm:"size:16;not null;default:'activity'"`
-	OrgInviteMode      string  `gorm:"size:16;not null;default:'direct'"`
-	FriendRequestMode  string  `gorm:"size:16;not null;default:'approval'"`
-	FriendPlaceVisible *bool   `gorm:"not null;default:true"`
-	Quota              int     `gorm:"not null;default:3"`
-	Caps               string  `gorm:"type:text;not null;default:'{}'"`
+	ID                 int                  `gorm:"primaryKey"`
+	Username           string               `gorm:"size:64;not null;uniqueIndex"`
+	Email              *string              `gorm:"size:128;uniqueIndex"`
+	Password           string               `gorm:"type:text;not null;default:''"`
+	PasswordSetupSeen  bool                 `gorm:"not null;default:false"`
+	Name               string               `gorm:"type:text;not null"`
+	Avatar             string               `gorm:"type:text;not null;default:''"`
+	Places             string               `gorm:"type:text;not null;default:'[]'"`
+	Intercity          IntercityPreferences `gorm:"embedded"`
+	PlaceVisibility    string               `gorm:"size:16;not null;default:'activity'"`
+	OrgInviteMode      string               `gorm:"size:16;not null;default:'direct'"`
+	FriendRequestMode  string               `gorm:"size:16;not null;default:'approval'"`
+	FriendPlaceVisible *bool                `gorm:"not null;default:true"`
+	Quota              int                  `gorm:"not null;default:3"`
+	Caps               string               `gorm:"type:text;not null;default:'{}'"`
 }
 
 func parsePlaceVisibility(value string) (string, bool) {
@@ -241,9 +242,10 @@ type PlanSort struct {
 }
 
 type EventGuest struct {
-	Event int    `gorm:"primaryKey"`
-	UID   int    `gorm:"primaryKey"`
-	Place string `gorm:"type:text;not null"`
+	Event     int                  `gorm:"primaryKey"`
+	UID       int                  `gorm:"primaryKey"`
+	Place     string               `gorm:"type:text;not null"`
+	Intercity IntercityPreferences `gorm:"embedded"`
 }
 
 func (EventGuest) TableName() string { return "guests" }
@@ -347,6 +349,9 @@ func openDB(cfg config) (*gorm.DB, error) {
 	if err := db.AutoMigrate(models...); err != nil {
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
+	if err := backfillIntercityPreferences(db); err != nil {
+		return nil, fmt.Errorf("backfill intercity preferences: %w", err)
+	}
 	if err := backfillEventPlans(db); err != nil {
 		return nil, fmt.Errorf("backfill event plans: %w", err)
 	}
@@ -385,6 +390,58 @@ func openDB(cfg config) (*gorm.DB, error) {
 		return nil, fmt.Errorf("create case-insensitive username index: %w", err)
 	}
 	return db, nil
+}
+
+// 旧活动会复制默认地点的偏好，仅把与个人默认不同的已选项视为本次修改。
+func backfillIntercityPreferences(db *gorm.DB) error {
+	const mode, transfer = `%"IntercityMode"%`, `%"TransferMode"%`
+	return db.Transaction(func(tx *gorm.DB) error {
+		var users []User
+		if err := tx.Select("id", "places").Where("places LIKE ? OR places LIKE ?", mode, transfer).Find(&users).Error; err != nil {
+			return err
+		}
+		for _, user := range users {
+			var legacy []IntercityPreferences
+			if err := json.Unmarshal([]byte(user.Places), &legacy); err != nil || len(legacy) == 0 {
+				continue
+			}
+			var places []Place
+			if err := json.Unmarshal([]byte(user.Places), &places); err != nil {
+				continue
+			}
+			if err := tx.Model(&user).Updates(map[string]any{
+				"places": encode(places), "intercity_mode": legacy[0].IntercityMode, "transfer_mode": legacy[0].TransferMode,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		var guests []guestWithDefaults
+		if err := guestsWithDefaults(tx).Where("guests.place LIKE ? OR guests.place LIKE ?", mode, transfer).Scan(&guests).Error; err != nil {
+			return err
+		}
+		for _, guest := range guests {
+			var legacy struct {
+				Place
+				IntercityPreferences
+			}
+			if err := json.Unmarshal([]byte(guest.Place), &legacy); err != nil {
+				continue
+			}
+			defaults := guest.Defaults.withDefaults(IntercityPreferences{})
+			if legacy.IntercityMode == defaults.IntercityMode {
+				legacy.IntercityMode = ""
+			}
+			if legacy.TransferMode == defaults.TransferMode {
+				legacy.TransferMode = ""
+			}
+			if err := tx.Model(&EventGuest{}).Where("event = ? AND uid = ?", guest.Event, guest.UID).Updates(map[string]any{
+				"place": encode(legacy.Place), "intercity_mode": legacy.IntercityMode, "transfer_mode": legacy.TransferMode,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // backfillEventPlans 把升级前只保存了一份 Result 的活动迁移为可切换的方案。

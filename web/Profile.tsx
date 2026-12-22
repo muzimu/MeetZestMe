@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import { api, errorMessage, session, testLocalAIConnection } from './api.ts'
 import AvatarStudio from './AvatarStudio.tsx'
-import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole } from './ui.tsx'
+import { Avatar, Button, Field, IntercityFields, Modal, PlaceFields, Select, isActiveRole } from './ui.tsx'
 
 const emptyPlace = () => ({
   ID: '',
@@ -205,6 +205,7 @@ export function Onboarding({
   onClose: () => void
 }) {
   const [places, setPlaces] = useState<Place[]>([emptyPlace()])
+  const [intercity, setIntercity] = useState(user.intercity)
   const [busy, setBusy] = useState(false)
   async function save() {
     if (!places[0]?.Location) {
@@ -216,7 +217,7 @@ export function Onboarding({
       const payload = places.filter((place) => place.Location).map(aq)
       await api('/api/profile', {
         method: 'POST',
-        body: { ID: user.id, Name: user.name || user.username, Places: payload },
+        body: { ID: user.id, Name: user.name || user.username, Places: payload, Intercity: intercity },
       })
       await refresh()
       notify('出发位置已保存，现在可以一起选址了')
@@ -249,6 +250,7 @@ export function Onboarding({
         <p>只需添加一个常用地点。以后发起或参加活动，会自动按这里和对应的交通方式计算大家的会合时间。</p>
       </div>
       <PlacesEditor places={places} setPlaces={setPlaces} notify={notify} />
+      <IntercityFields value={intercity} onChange={setIntercity} />
       <div className="onboarding-tip">
         <Check size={15} /> 默认公交地铁优先；位置默认仅活动内可见，之后可在「我的」中调整。
       </div>
@@ -273,7 +275,7 @@ export function Onboarding({
 type ProfileTab = 'info' | 'ai' | 'security'
 
 export default function Profile({ state, refresh, notify, initialTab }: PageProps & { initialTab: ProfileTab }) {
-  const me = state.users.find((user) => user.id === state.uid) || {
+  const me: User = state.users.find((user) => user.id === state.uid) || {
     id: state.uid,
     name: '',
     username: '',
@@ -281,6 +283,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
     caps: {},
     email: '',
     places: [],
+    intercity: {},
     place_visibility: 'activity',
     org_invite_mode: 'direct',
     friend_request_mode: 'approval',
@@ -292,14 +295,15 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
   const [avatarOpen, setAvatarOpen] = useState(false)
   const [name, setName] = useState(me.name || '')
   const [places, setPlaces] = useState((me.places || []).map(aq))
+  const [intercity, setIntercity] = useState(me.intercity)
   const [placeVisibility, setPlaceVisibility] = useState(me.place_visibility || 'activity')
   const [orgInviteMode, setOrgInviteMode] = useState(me.org_invite_mode || 'direct')
   const [friendRequestMode, setFriendRequestMode] = useState(me.friend_request_mode || 'approval')
   const [friendPlaceVisible, setFriendPlaceVisible] = useState(me.friend_place_visible !== false)
   const [saving, setSaving] = useState(false)
   const [placesSave, setPlacesSave] = useState('idle')
-  const placesRef = useRef(places)
-  const savedPlacesRef = useRef(JSON.stringify((me.places || []).map(aq)))
+  const travelRef = useRef({ Places: places, Intercity: intercity })
+  const savedTravelRef = useRef(travelRef.current)
   const autoSaveRef = useRef<{ timer?: ReturnType<typeof setTimeout>; running: boolean }>({ running: false })
   const [localAI, setLocalAI] = useState(session.localAI)
   const [connection, setConnection] = useState<{ status: 'testing' | 'success' | 'error'; message: string }>()
@@ -354,40 +358,39 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
     return () => clearInterval(timer)
   }, [countdown > 0])
   useEffect(() => {
-    placesRef.current = places
+    travelRef.current = { Places: places, Intercity: intercity }
     const auto = autoSaveRef.current
     clearTimeout(auto.timer)
-    if (places.some((place) => !place.Location)) {
+    if (JSON.stringify(travelPayload()) === JSON.stringify(savedTravelRef.current)) {
       setPlacesSave('idle')
       return
     }
-    if (JSON.stringify(places.map(aq)) === savedPlacesRef.current) return
     setPlacesSave('saving')
     auto.timer = setTimeout(flushPlaces, 500)
     return () => clearTimeout(auto.timer)
-  }, [places])
+  }, [places, intercity])
+  function travelPayload() {
+    const { Places, Intercity } = travelRef.current
+    // 新地点还在输入时，跨城偏好仍可单独保存。
+    return { Places: Places.some((place) => !place.Location) ? savedTravelRef.current.Places : Places.map(aq), Intercity }
+  }
   async function flushPlaces() {
     const auto = autoSaveRef.current
     if (auto.running) return
     auto.running = true
     try {
       while (true) {
-        const current = placesRef.current
-        if (current.some((place) => !place.Location)) {
-          setPlacesSave('idle')
-          break
-        }
-        const snapshot = JSON.stringify(current.map(aq))
-        if (snapshot === savedPlacesRef.current) {
+        const current = travelPayload()
+        if (JSON.stringify(current) === JSON.stringify(savedTravelRef.current)) {
           setPlacesSave('saved')
           break
         }
         setPlacesSave('saving')
         await api('/api/profile', {
           method: 'POST',
-          body: { ID: me.id, Name: me.name || me.username, Places: current.map(aq) },
+          body: { ID: me.id, Name: me.name || me.username, ...current },
         })
-        savedPlacesRef.current = snapshot
+        savedTravelRef.current = current
         await refresh(true)
       }
     } catch (error) {
@@ -415,6 +418,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
           ID: me.id,
           Name: name.trim(),
           Places: validPlaces,
+          Intercity: intercity,
           PlaceVisibility: placeVisibility,
           OrgInviteMode: orgInviteMode,
           FriendRequestMode: friendRequestMode,
@@ -422,7 +426,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
         },
       })
       clearTimeout(autoSaveRef.current.timer)
-      savedPlacesRef.current = JSON.stringify(validPlaces)
+      savedTravelRef.current = { Places: validPlaces, Intercity: intercity }
       setPlacesSave('idle')
       await refresh()
       notify('个人信息、常用地点与隐私设置已保存')
@@ -638,8 +642,8 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
               <section className="settings-card">
                 <div className="settings-head">
                   <div>
-                    <h2>常用出发地</h2>
-                    <p>最多保存 5 个，选中地点后会自动保存。活动默认使用第一个位置与它的交通方式；活动中也能临时更换本次位置。</p>
+                    <h2>常用出发地与跨城偏好</h2>
+                    <p>最多保存 5 个出发地，活动默认使用第一个。所有出发地共用一套跨城偏好，可在活动中单独调整。修改后自动保存。</p>
                   </div>
                   <div className="settings-head-aside">
                     {placesSave !== 'idle' && (
@@ -656,6 +660,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
                   </div>
                 </div>
                 <PlacesEditor places={places} setPlaces={setPlaces} notify={notify} />
+                <IntercityFields value={intercity} onChange={setIntercity} />
                 <div className="places-footer-note">
                   <ShieldCheck size={15} />
                   <span>

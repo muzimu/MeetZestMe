@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import type { Place, Toast, Participant, Guest, SharedPlace, DialogProps } from './types.ts'
+import type { Place, Toast, Participant, Guest, SharedPlace, DialogProps, IntercityPreferences } from './types.ts'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
@@ -248,17 +248,94 @@ export function Select({ children, ...props }: React.SelectHTMLAttributes<HTMLSe
 }
 
 const modeOptions = [
-  { value: 'transit', label: '公交地铁', detail: '地铁优先', icon: BusFront },
+  { value: 'transit', label: '公共交通', detail: '公交、地铁等公共交通', icon: BusFront },
   { value: 'driving', label: '驾车', detail: '实时路况', icon: Car },
   { value: 'bicycling', label: '骑行', detail: '骑行路线', icon: Bike },
   { value: 'walking', label: '步行', detail: '步行路线', icon: Footprints },
   { value: 'auto', label: '最快', detail: '自动比较', icon: Zap },
 ]
-export const transportLabel = (mode: string) => modeOptions.find((item) => item.value === mode)?.label || '公交地铁'
+export const transportLabel = (mode: string) => modeOptions.find((item) => item.value === mode)?.label || '公共交通'
 export function ModeIcon({ mode, size = 15 }: { mode: string; size?: number }) {
   const Icon = modeOptions.find((item) => item.value === mode)?.icon || BusFront
   return <Icon size={size} />
 }
+
+const intercityModes = [
+  ['highspeed', '高铁动车'],
+  ['train', '普通火车'],
+  ['flight', '飞机'],
+  ['coach', '客车大巴'],
+] as const
+const transferModes = [['transit', '公交地铁'], ['taxi', '打车']] as const
+
+export function TransitPreferences({ place, onChange }: { place: Place; onChange: (place: Place) => void }) {
+  if ((place.Mode || 'transit') !== 'transit') return null
+  return (
+    <label className="strategy-row">
+      <span>市内公交偏好</span>
+      <Select value={place.Strategy ?? 7} onChange={(event) => onChange({ ...place, Strategy: Number(event.target.value) })}>
+        <option value="7">地铁优先</option>
+        <option value="0">推荐方案</option>
+        <option value="2">最少换乘</option>
+        <option value="3">最少步行</option>
+        <option value="5">不乘地铁</option>
+        <option value="8">时间短</option>
+      </Select>
+    </label>
+  )
+}
+
+export function IntercityFields({
+  value,
+  defaults,
+  onChange,
+}: {
+  value: IntercityPreferences
+  defaults?: IntercityPreferences
+  onChange: (next: IntercityPreferences) => void
+}) {
+  return (
+    <div className="intercity-preferences">
+      <div className="mini-field">
+        <span>跨城交通工具</span>
+        <div className="mode-select-row" role="group" aria-label="跨城交通工具">
+          {intercityModes.map(([mode, name]) => (
+            <button
+              type="button"
+              key={mode}
+              aria-pressed={(value.IntercityMode || defaults?.IntercityMode || 'highspeed') === mode}
+              onClick={() => onChange({ ...value, IntercityMode: mode })}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mini-field">
+        <span>接驳方式</span>
+        <div className="mode-select-row" role="group" aria-label="接驳方式">
+          {transferModes.map(([mode, name]) => (
+            <button
+              type="button"
+              key={mode}
+              aria-pressed={(value.TransferMode || defaults?.TransferMode || 'transit') === mode}
+              onClick={() => onChange({ ...value, TransferMode: mode })}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      {defaults && (value.IntercityMode || value.TransferMode) && (
+        <button type="button" className="fold-btn" onClick={() => onChange({})}>
+          恢复个人默认
+        </button>
+      )}
+      <small>优先匹配高德返回的跨城方案，缺少首选时会标明替代路线。</small>
+    </div>
+  )
+}
+
 export const placeTitle = (place?: Place) => place?.Label || place?.Name || '未选择地点'
 export const isActiveRole = (role: string) => role === 'member' || role === 'admin'
 export const visibilityLabel = (value = '') =>
@@ -326,7 +403,12 @@ export function PlacePicker({
   }, [query])
   const choose = (item: Place) => {
     const current: Partial<Place> = value || {}
-    onChange({ ...item, Mode: current.Mode || 'transit', Strategy: current.Strategy ?? 7, Label: current.Label || '' })
+    onChange({
+      ...item,
+      Mode: current.Mode || 'transit',
+      Strategy: current.Strategy ?? 7,
+      Label: current.Label || '',
+    })
     setQuery('')
     setResults([])
     setOpen(false)
@@ -455,9 +537,9 @@ export function PlaceFields({
       {expanded ? (
         <>
           <PlacePicker
-            value={place.Location ? place : null}
+            value={place}
             onChange={(next) => {
-              if (!next) update({ ID: '', Name: '', Address: '', Location: '', City: '' })
+              if (!next) update({ ID: '', Name: '', Address: '', Location: '', City: '', CityCode: undefined })
               else onChange(next)
             }}
           />
@@ -489,22 +571,7 @@ export function PlaceFields({
               </div>
             </div>
           </div>
-          {place.Mode === 'transit' && place.Location && (
-            <label className="strategy-row">
-              <span>公交偏好</span>
-              <Select
-                value={place.Strategy ?? 7}
-                onChange={(event) => update({ Strategy: Number(event.target.value) })}
-              >
-                <option value="7">地铁优先</option>
-                <option value="0">推荐方案</option>
-                <option value="2">最少换乘</option>
-                <option value="3">最少步行</option>
-                <option value="5">不乘地铁</option>
-                <option value="8">时间短</option>
-              </Select>
-            </label>
-          )}
+          {place.Location && <TransitPreferences place={place} onChange={onChange} />}
           {place.Location && (
             <button type="button" className="fold-btn" onClick={() => setExpanded(false)}>
               收起设置

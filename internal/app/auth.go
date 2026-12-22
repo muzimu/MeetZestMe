@@ -406,6 +406,7 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 		ID                 int
 		Name               string
 		Places             []Place
+		Intercity          *IntercityPreferences
 		PlaceVisibility    *string
 		OrgInviteMode      *string
 		FriendRequestMode  *string
@@ -429,6 +430,13 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 		}
 	}
 	updates := map[string]any{"name": strings.TrimSpace(in.Name), "places": encode(in.Places)}
+	if in.Intercity != nil {
+		if err := in.Intercity.validate(); err != nil {
+			return nil, err
+		}
+		updates["intercity_mode"] = in.Intercity.IntercityMode
+		updates["transfer_mode"] = in.Intercity.TransferMode
+	}
 	if in.PlaceVisibility != nil {
 		visibility, ok := parsePlaceVisibility(*in.PlaceVisibility)
 		if !ok {
@@ -454,13 +462,16 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 		updates["friend_place_visible"] = *in.FriendPlaceVisible
 	}
 	err := a.transaction(func(tx *gorm.DB) error {
+		var previous User
+		if in.Intercity != nil {
+			if err := lock(tx).Select("intercity_mode", "transfer_mode").First(&previous, in.ID).Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Model(&User{}).Where("id = ?", in.ID).Updates(updates).Error; err != nil {
 			return err
 		}
-		if len(in.Places) == 0 {
-			return nil
-		}
-		return fillEmptyGuestPlaces(tx, in.ID, in.Places[0])
+		return syncGuestDefaults(tx, in.ID, in.Places, previous.Intercity, in.Intercity)
 	})
 	return true, err
 }
@@ -496,7 +507,7 @@ func (a *app) defaultPlace(r *http.Request, u actor) (any, error) {
 		if err := tx.Model(&User{}).Where("id = ?", u.ID).Update("places", encode(places)).Error; err != nil {
 			return err
 		}
-		return fillEmptyGuestPlaces(tx, u.ID, place)
+		return syncGuestDefaults(tx, u.ID, places, user.Intercity, nil)
 	})
 	return true, err
 }

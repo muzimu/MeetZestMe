@@ -91,7 +91,7 @@ func TestRouteSurfacesBusyMessage(t *testing.T) {
 	from := Place{Location: "116.310794,40.062454", City: "110114", Mode: "transit", Strategy: &strategy}
 	to := Place{Location: "116.318921,40.077012", City: "110114"}
 
-	route := m.route(context.Background(), from, to, "transit", "")
+	route := m.route(context.Background(), routeOrigin{Place: from}, to, "transit", "")
 	if route.Error != "高德服务繁忙，请稍后重试" {
 		t.Fatalf("route error = %q, want busy message", route.Error)
 	}

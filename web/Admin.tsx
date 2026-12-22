@@ -24,7 +24,7 @@ import {
   Users,
 } from 'lucide-react'
 import { api, errorMessage } from './api.ts'
-import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole, visibilityLabel } from './ui.tsx'
+import { Avatar, Button, Field, IntercityFields, Modal, PlaceFields, Select, isActiveRole, visibilityLabel } from './ui.tsx'
 
 const emptyPlace = () => ({
   ID: '',
@@ -59,12 +59,14 @@ type UserEditorProps = { user: User; onClose: () => void; refresh: Refresh; noti
 
 function EditPlaces({ user, onClose, refresh, notify }: UserEditorProps) {
   const [name, setName] = useState(user.name)
+  const [intercity, setIntercity] = useState(user.intercity)
   const [places, setPlaces] = useState<Place[]>(
     (user.places || []).map((place) => ({ ...place, Mode: place.Mode || 'transit', Strategy: place.Strategy ?? 7 })),
   )
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     setName(user.name)
+    setIntercity(user.intercity)
     setPlaces(
       (user.places || []).map((place) => ({ ...place, Mode: place.Mode || 'transit', Strategy: place.Strategy ?? 7 })),
     )
@@ -81,7 +83,10 @@ function EditPlaces({ user, onClose, refresh, notify }: UserEditorProps) {
     }
     setBusy(true)
     try {
-      await api('/api/profile', { method: 'POST', body: { ID: user.id, Name: name.trim(), Places: payload } })
+      await api('/api/profile', {
+        method: 'POST',
+        body: { ID: user.id, Name: name.trim(), Places: payload, Intercity: intercity },
+      })
       await refresh()
       notify(`已更新 ${user.name} 的资料与地点`)
       onClose()
@@ -103,7 +108,7 @@ function EditPlaces({ user, onClose, refresh, notify }: UserEditorProps) {
     >
       <div className="admin-edit-note">
         <ShieldCheck size={17} />{' '}
-        平台管理员可以修改任意用户的昵称和常用地点。修改会立即影响之后新加入活动的默认位置，不会改动已有活动的本次位置。
+        平台管理员可以修改用户的昵称、常用地点和跨城偏好。活动中单独设置的跨城选项优先。
       </div>
       <Field label="昵称">
         <input value={name} onChange={(event) => setName(event.target.value)} maxLength={32} />
@@ -141,6 +146,7 @@ function EditPlaces({ user, onClose, refresh, notify }: UserEditorProps) {
           </button>
         )}
       </div>
+      <IntercityFields value={intercity} onChange={setIntercity} />
       <div className="modal-actions">
         <Button variant="ghost" onClick={onClose}>
           取消

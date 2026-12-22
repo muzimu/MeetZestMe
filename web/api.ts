@@ -8,6 +8,19 @@ interface LocalAI {
 
 export const defaultCandidateCount = 5
 export const defaultSort = 'mean'
+
+// 与后端 cityKey 一致，按区县 adcode 判断当前已选出发地是否跨城。
+export function multipleCities(places: Pick<Place, 'City' | 'Location'>[]) {
+  const cities = new Set<string>()
+  for (const { City, Location } of places) {
+    if (!Location || !City) continue
+    if (!/^[0-9]{6}$/.test(City)) cities.add(City)
+    else if (/^(11|12|31|50|81|82)/.test(City)) cities.add(City.slice(0, 2))
+    else cities.add(City.slice(2, 4) === '90' ? City : City.slice(0, 4))
+  }
+  return cities.size > 1
+}
+
 export type ChatPacket = {
   plan?: number | string
   intent?: ChatIntent
@@ -362,6 +375,7 @@ const localGuide = `你是「碰个面」的聚会选址助手。像在朋友群
 - search、refine、refresh：第一句点名首选和理由。接着按方案顺序列出“推荐数量”个地点，每个独占一行，格式为“1. 「店名（分店名）」——一句话说清取舍”。不足5个按实际数量写，不漏项、不凑数。
 全文用「」括住完整店名，保留分店名，同名地点用街区区分。结合本轮需求与方案偏好，优先说最影响选择的差别。特色标签、楼层、商圈、营业时间和关联设施仅在高德有记录时引用。关联设施不代表店内提供、免费或有余位，营业时间仅作参考，偏好不是已验证的事实。
 语气可以像“想省点就选这家”“这家口碑更好，就是贵一点”。结合大家的需求，优先比较品类、预算、评分、所在商圈或街区，有明显短板就直说。说清哪家更适合谁，别逐项报数或重复开头的理由。资料不足就坦白说，别从店名或评分猜口味、环境、包间、排队、营业时间或交通便利程度。评分和人均为 0 表示未知。
+跨城聚会先看全员可达性、最远成员用时和时间差，再看店铺。点明实际跨城交通和未匹配的偏好。用时仅覆盖去程，班次、余票和散场返程需另行确认，不能推断能赶上末班车。
 路上用时相近时，合起来说一句或略过。只有差距明显或用户追问时，才点出关键的平均或最长用时，取整到分钟。路线不全要标明，不能当作零分钟或据此说最快。不列方差、不算综合分、不写表格，尽量在 300 字内。`
 
 function keywordMentioned(text: string, keyword: string) {

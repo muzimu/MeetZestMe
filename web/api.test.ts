@@ -3,7 +3,17 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
 Object.defineProperty(globalThis, 'localStorage', { value: null, writable: true, configurable: true })
-const { ApiError, parseIntentContent, session, streamLocalChat, testLocalAIConnection } = await import('./api.ts')
+const { ApiError, multipleCities, parseIntentContent, session, streamLocalChat, testLocalAIConnection } = await import('./api.ts')
+
+test('跨城选项只在已选出发地跨市时显示', () => {
+  const place = (City: string) => ({ City, Location: '116.4,39.9' })
+  assert.equal(multipleCities([]), false)
+  assert.equal(multipleCities([{ City: '', Location: '' }, place('110101')]), false)
+  assert.equal(multipleCities([place('500101'), place('500229')]), false)
+  assert.equal(multipleCities([place('330106'), place('330108')]), false)
+  assert.equal(multipleCities([place('330106'), place('330108'), place('330203')]), true)
+  assert.equal(multipleCities([place('469001'), place('469002')]), true)
+})
 
 const originalFetch = globalThis.fetch
 

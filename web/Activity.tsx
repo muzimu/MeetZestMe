@@ -3,6 +3,7 @@ import type {
   Navigate,
   Place,
   Guest,
+  IntercityPreferences,
   Participant,
   Candidate,
   Route as TravelRoute,
@@ -49,7 +50,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat, syncLocalChat } from './api.ts'
+import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, multipleCities, quickChatIntent, session, streamLocalChat, streamPlatformChat, syncLocalChat } from './api.ts'
 import MapView from './MapView.tsx'
 import { EventVisibilityBadge, EventVisibilityModal, formatDate, formatPlanTime } from './Events.tsx'
 import {
@@ -59,6 +60,7 @@ import {
   Confirm,
   EmptyState,
   Field,
+  IntercityFields,
   isActiveRole,
   memberPlaceLabel,
   Modal,
@@ -67,6 +69,7 @@ import {
   PlacePicker,
   Select,
   Spinner,
+  TransitPreferences,
   transportLabel,
 } from './ui.tsx'
 
@@ -164,7 +167,7 @@ function transportName(mode: string) {
 
 function ModeChooser({ place, onChange }: { place: Place; onChange: (place: Place) => void }) {
   const modes = [
-    ['transit', '公交地铁'],
+    ['transit', '公共交通'],
     ['driving', '驾车'],
     ['bicycling', '骑行'],
     ['walking', '步行'],
@@ -185,24 +188,7 @@ function ModeChooser({ place, onChange }: { place: Place; onChange: (place: Plac
           </button>
         ))}
       </div>
-      {(place.Mode || 'transit') === 'transit' && (
-        <label className="strategy-row">
-          <span>
-            <ShieldCheck size={14} /> 默认地铁优先，可按需调整
-          </span>
-          <Select
-            value={place.Strategy ?? 7}
-            onChange={(event) => onChange({ ...place, Strategy: Number(event.target.value) })}
-          >
-            <option value="7">地铁优先</option>
-            <option value="0">推荐方案</option>
-            <option value="2">最少换乘</option>
-            <option value="3">最少步行</option>
-            <option value="5">不乘地铁</option>
-            <option value="8">时间短</option>
-          </Select>
-        </label>
-      )}
+      <TransitPreferences place={place} onChange={onChange} />
     </div>
   )
 }
@@ -217,6 +203,10 @@ function GuestManager({
   refresh,
 }: PageProps & DialogProps & { event: EventDetail; onChanged: () => void }) {
   const [chosen, setChosen] = useState<Record<number, Place>>({})
+  const [overrides, setOverrides] = useState<Record<number, IntercityPreferences>>({})
+  const crossCity = multipleCities(event.Guests.map((guest) => chosen[guest.ID] ?? guest.Place))
+  const showIntercity = (place: Place) =>
+    crossCity && (!place.Mode || place.Mode === 'transit' || place.Mode === 'auto') && place.Strategy !== 6
   const [saving, setSaving] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [defaultPrompt, setDefaultPrompt] = useState<Place | null>(null)
@@ -232,11 +222,12 @@ function GuestManager({
   useEffect(() => {
     if (open) {
       setChosen(Object.fromEntries(event.Guests.map((guest) => [guest.ID, { ...guest.Place }])))
+      setOverrides({})
       setAddOpen(false)
     }
   }, [open, event.Revision])
-  function updatePlace(id: number, patch: Partial<Place>) {
-    setChosen((previous) => ({ ...previous, [id]: { ...previous[id], ...patch } }))
+  function updatePlace(id: number, place: Place) {
+    setChosen((previous) => ({ ...previous, [id]: place }))
   }
   async function saveGuest(id: number) {
     const place = chosen[id]
@@ -246,7 +237,10 @@ function GuestManager({
     }
     setSaving(true)
     try {
-      await api(`/api/event/${event.ID}/guest`, { method: 'POST', body: { User: id, Place: place } })
+      await api(`/api/event/${event.ID}/guest`, {
+        method: 'POST',
+        body: { User: id, Place: place, Intercity: showIntercity(place) ? overrides[id] : undefined },
+      })
       const me = state.users.find((user) => user.id === state.uid)
       const defaultLocation = me?.places?.[0]?.Location
       notify('本次出行信息已保存')
@@ -330,21 +324,27 @@ function GuestManager({
                 {editable ? (
                   <>
                     <PlacePicker
-                      value={place.Location ? place : null}
+                      value={place}
                       savedPlaces={savedPlacesOf(guest.ID)}
                       savedTitle={guest.ID === state.uid ? '我的常用地点' : `${guest.Name} 的常用地点`}
-                      onChange={(next) => {
-                        if (!next) updatePlace(guest.ID, { ID: '', Name: '', Address: '', Location: '', City: '' })
-                        else updatePlace(guest.ID, next)
-                      }}
+                      onChange={(next) => updatePlace(guest.ID, next ?? {
+                        ...place, ID: '', Name: '', Address: '', Location: '', City: '', CityCode: undefined,
+                      })}
                     />
                     <ModeChooser place={place} onChange={(next) => updatePlace(guest.ID, next)} />
+                    {showIntercity(place) && (
+                      <IntercityFields
+                        value={overrides[guest.ID] ?? guest.Intercity}
+                        defaults={state.users.find((user) => user.id === guest.ID)?.intercity ?? {}}
+                        onChange={(next) => setOverrides((previous) => ({ ...previous, [guest.ID]: next }))}
+                      />
+                    )}
                     <div className="guest-save-row">
                       <small>
                         {event.Result ? '已有方案会保留，出行信息不一致时会标为过期。' : '地点与交通方式会用于本次计算。'}
                       </small>
                       <Button size="sm" loading={saving} onClick={() => saveGuest(guest.ID)}>
-                        保存本次位置
+                        保存本次出行信息
                       </Button>
                     </div>
                   </>
@@ -488,6 +488,7 @@ function RouteRow({
           <ModeIcon mode={route?.Mode || guest.Place.Mode} size={12} />
           <span>{route?.Summary || transportName(route?.Mode || guest.Place.Mode)}</span>
         </small>
+        {route?.PreferenceNote && <small className="route-preference-note">{route.PreferenceNote}</small>}
       </span>
       {route?.Error ? (
         <span className="route-missing">
@@ -634,6 +635,9 @@ function CandidateCard({
             })}
           </div>
           <div className="candidate-formula">
+            {candidate.Routes?.some((route) => route.Intercity) && (
+              <span>跨城用时含接驳，班次、余票和返程请按出行日核实。</span>
+            )}
             <span>
               <Info size={13} /> 平均用时 = 每人分钟之和 ÷ {candidate.Routes.length}
             </span>
@@ -1639,7 +1643,7 @@ export default function Activity({
                         <b>考虑交通公平</b>
                         <small>
                           {options.traffic
-                            ? '沿大家的真实交通路线取样、扩大候选池，再用实际用时比较'
+                            ? '市内沿路线选点，跨城优先比较沿途车站等枢纽周边的全员用时'
                             : '以所有人的地理中心为圆心搜索'}
                         </small>
                       </span>

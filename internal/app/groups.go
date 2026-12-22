@@ -14,19 +14,20 @@ import (
 )
 
 type userView struct {
-	ID                 int            `json:"id"`
-	Name               string         `json:"name"`
-	Username           string         `json:"username"`
-	Avatar             string         `json:"avatar"`
-	Email              string         `json:"email"`
-	Places             []Place        `json:"places"`
-	PlaceVisibility    string         `json:"place_visibility"`
-	OrgInviteMode      string         `json:"org_invite_mode"`
-	FriendRequestMode  string         `json:"friend_request_mode"`
-	FriendPlaceVisible bool           `json:"friend_place_visible"`
-	Quota              int            `json:"quota"`
-	Caps               map[string]int `json:"caps"`
-	Usage              map[string]int `json:"usage"`
+	ID                 int                  `json:"id"`
+	Name               string               `json:"name"`
+	Username           string               `json:"username"`
+	Avatar             string               `json:"avatar"`
+	Email              string               `json:"email"`
+	Places             []Place              `json:"places"`
+	Intercity          IntercityPreferences `json:"intercity"`
+	PlaceVisibility    string               `json:"place_visibility"`
+	OrgInviteMode      string               `json:"org_invite_mode"`
+	FriendRequestMode  string               `json:"friend_request_mode"`
+	FriendPlaceVisible bool                 `json:"friend_place_visible"`
+	Quota              int                  `json:"quota"`
+	Caps               map[string]int       `json:"caps"`
+	Usage              map[string]int       `json:"usage"`
 }
 type memberView struct {
 	ID              int    `json:"id"`
@@ -245,6 +246,7 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 			Avatar:             user.Avatar,
 			Email:              email,
 			Places:             decodePlaces(user.Places),
+			Intercity:          user.Intercity.withDefaults(IntercityPreferences{}),
 			PlaceVisibility:    normalizePlaceVisibility(user.PlaceVisibility),
 			OrgInviteMode:      normalizeOrgInviteMode(user.OrgInviteMode),
 			FriendRequestMode:  normalizeFriendRequestMode(user.FriendRequestMode),
@@ -656,23 +658,28 @@ func sameLocation(a, b string) bool {
 	return ok1 && ok2 && x1 == x2 && y1 == y2
 }
 
-// fillEmptyGuestPlaces 把用户的默认位置填入该用户尚未设置本次位置的活动中，已有位置的活动保持不动。
-func fillEmptyGuestPlaces(tx *gorm.DB, uid int, place Place) error {
+// 仅补全空位置。跨城偏好在读取活动时合并，这里通知继承了变更项的活动。
+func syncGuestDefaults(tx *gorm.DB, uid int, places []Place, previous IntercityPreferences, next *IntercityPreferences) error {
+	if len(places) == 0 && (next == nil || previous == *next) {
+		return nil
+	}
 	var guests []EventGuest
 	if err := lock(tx).Where("uid = ?", uid).Find(&guests).Error; err != nil {
 		return err
 	}
-	encoded := encode(place)
 	eventIDs := []int{}
 	for _, guest := range guests {
 		var current Place
 		if err := json.Unmarshal([]byte(guest.Place), &current); err != nil {
 			current = Place{}
 		}
-		if _, _, ok := coordinates(current.Location); ok {
+		if _, _, ok := coordinates(current.Location); ok || len(places) == 0 {
+			if next != nil && canTakeIntercity(current) && guest.Intercity.withDefaults(previous) != guest.Intercity.withDefaults(*next) {
+				eventIDs = append(eventIDs, guest.Event)
+			}
 			continue
 		}
-		result := tx.Model(&EventGuest{}).Where("event = ? AND uid = ?", guest.Event, uid).Update("place", encoded)
+		result := tx.Model(&EventGuest{}).Where("event = ? AND uid = ?", guest.Event, uid).Update("place", encode(places[0]))
 		if result.Error != nil {
 			return result.Error
 		}
@@ -913,20 +920,33 @@ func (a *app) updateEventVisibility(r *http.Request, u actor) (any, error) {
 }
 
 type Guest struct {
-	ID     int
-	Name   string
-	Avatar string
-	Place  Place
+	ID        int
+	Name      string
+	Avatar    string
+	Place     Place
+	Intercity IntercityPreferences
+	defaults  IntercityPreferences
+}
+
+type guestWithDefaults struct {
+	EventGuest
+	Defaults IntercityPreferences `gorm:"embedded;embeddedPrefix:default_"`
+}
+
+func guestsWithDefaults(db *gorm.DB) *gorm.DB {
+	return db.Table("guests").
+		Select("guests.*, users.intercity_mode AS default_intercity_mode, users.transfer_mode AS default_transfer_mode").
+		Joins("LEFT JOIN users ON users.id = guests.uid")
 }
 
 func loadEventGuests(db *gorm.DB, id int) ([]Guest, error) {
-	var rows []EventGuest
-	if err := db.Where("event = ?", id).Order("uid").Find(&rows).Error; err != nil {
+	var rows []guestWithDefaults
+	if err := guestsWithDefaults(db).Where("guests.event = ?", id).Order("guests.uid").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	guests := make([]Guest, len(rows))
 	for i, row := range rows {
-		guests[i].ID = row.UID
+		guests[i] = Guest{ID: row.UID, Intercity: row.Intercity, defaults: row.Defaults}
 		_ = json.Unmarshal([]byte(row.Place), &guests[i].Place)
 	}
 	return guests, nil
@@ -1126,8 +1146,9 @@ func (a *app) selectPlan(r *http.Request, u actor) (any, error) {
 }
 func (a *app) guest(r *http.Request, u actor) (any, error) {
 	var in struct {
-		User  int
-		Place *Place
+		User      int
+		Place     *Place
+		Intercity *IntercityPreferences
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -1151,7 +1172,15 @@ func (a *app) guest(r *http.Request, u actor) (any, error) {
 			if err := in.Place.validate(); err != nil {
 				return err
 			}
-			result := tx.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, in.User).Update("place", encode(in.Place))
+			updates := map[string]any{"place": encode(in.Place)}
+			if in.Intercity != nil {
+				if err := in.Intercity.validate(); err != nil {
+					return err
+				}
+				updates["intercity_mode"] = in.Intercity.IntercityMode
+				updates["transfer_mode"] = in.Intercity.TransferMode
+			}
+			result := tx.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, in.User).Updates(updates)
 			if result.Error != nil {
 				return result.Error
 			}

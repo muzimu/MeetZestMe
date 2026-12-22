@@ -4,6 +4,7 @@ export interface Place {
   Address: string
   Location: string
   City: string
+  CityCode?: string
   Label: string
   Mode: string
   Strategy: number | null
@@ -16,6 +17,11 @@ export interface Place {
   OpenHours?: string
   Floor?: string
   Facilities?: string
+}
+
+export interface IntercityPreferences {
+  IntercityMode?: 'highspeed' | 'train' | 'flight' | 'coach'
+  TransferMode?: 'transit' | 'taxi'
 }
 
 export interface Participant {
@@ -31,6 +37,7 @@ export interface Account extends Participant {
 export interface User extends Account {
   email: string
   places: Place[]
+  intercity: IntercityPreferences
   place_visibility: string
   org_invite_mode: string
   friend_request_mode: string
@@ -140,6 +147,7 @@ export interface Guest {
   Name: string
   Avatar: string
   Place: Place
+  Intercity: IntercityPreferences
 }
 
 export interface Route {
@@ -148,6 +156,8 @@ export interface Route {
   Seconds: number
   Meters: number
   Summary: string
+  Intercity?: string
+  PreferenceNote?: string
   Path: string
   Error: string
 }
