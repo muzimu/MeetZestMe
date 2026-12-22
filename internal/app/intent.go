@@ -34,22 +34,24 @@ type inferredFilters struct {
 
 type chatDecision struct {
 	Options
+	CopyHistory bool
 	Intent      string
 	Preferences map[string]string
 }
 
 type intentPatch struct {
-	Brand       string
-	Intent      string
-	Preferences map[string]string
-	Reject      bool
-	Keyword     *string
-	Sort        *string
-	Reuse       *bool
-	Traffic     *bool
-	Departure   *string
-	Constraints constraintPatch
-	Inferred    inferredFilters
+	DependsOnHistory *bool
+	Brand            string
+	Intent           string
+	Preferences      map[string]string
+	Reject           bool
+	Keyword          *string
+	Sort             *string
+	Reuse            *bool
+	Traffic          *bool
+	Departure        *string
+	Constraints      constraintPatch
+	Inferred         inferredFilters
 }
 
 type manualOptions struct {
@@ -259,7 +261,7 @@ func preferenceKey(name string) bool {
 func decodeIntent(content []byte) (intentPatch, error) {
 	fields, err := decodeObjectFields(content, func(key string) bool {
 		switch key {
-		case "intent", "brand", "preferences", "reject", "keyword", "sort", "reuse", "traffic", "departure", "constraints", "inferred":
+		case "intent", "dependsOnHistory", "brand", "preferences", "reject", "keyword", "sort", "reuse", "traffic", "departure", "constraints", "inferred":
 			return true
 		default:
 			return false
@@ -325,6 +327,13 @@ func decodeIntent(content []byte) (intentPatch, error) {
 			return intentPatch{}, errors.New("invalid sort")
 		}
 		patch.Sort = &sort
+	}
+	if value, ok := fields["dependsOnHistory"]; ok {
+		depends, err := decodeJSONBool(value)
+		if err != nil {
+			return intentPatch{}, err
+		}
+		patch.DependsOnHistory = &depends
 	}
 	if value, ok := fields["reuse"]; ok {
 		reuse, err := decodeJSONBool(value)
@@ -576,5 +585,13 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, erro
 	if err := validateOptions(&opts, e); err != nil {
 		return chatDecision{}, err
 	}
-	return chatDecision{Options: opts, Intent: intent, Preferences: patch.Preferences}, nil
+	// 兼容未返回依赖标记的模型和快捷指令，仅换一批或省略目标的筛选延续讨论。
+	depends := intent == "refresh" || (intent == "refine" && patch.Keyword == nil && !keywordMentioned(in.Question, opts.Keyword))
+	if patch.DependsOnHistory != nil {
+		depends = *patch.DependsOnHistory
+	}
+	return chatDecision{
+		Options: opts, Intent: intent, Preferences: patch.Preferences,
+		CopyHistory: depends && !opts.Reuse && e.ActivePlan > 0,
+	}, nil
 }

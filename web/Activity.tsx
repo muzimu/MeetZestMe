@@ -1117,12 +1117,14 @@ export default function Activity({
     let finished = false
     let targetPlan = event.ActivePlan
     let switching: Promise<EventDetail | null> | undefined
-    function handlePacket({ status, text, done, error, plan }: ChatPacket) {
+    function handlePacket({ status, text, done, error, plan, copyHistory }: ChatPacket) {
       if (plan && Number(plan) !== targetPlan) {
         targetPlan = Number(plan)
-        // 旧版私有记录仅在本机延续，已同步的问答由服务端随方案复制。
-        const copies = turns.filter((turn) => turn.local && !turn.localId).map((turn) => ({ ...turn, plan: targetPlan }))
-        if (copies.length) setLocalHistory((previous) => [...previous, ...copies])
+        if (copyHistory) {
+          // 旧版私有记录仅在本机延续，已同步的问答由服务端随方案复制。
+          const copies = turns.filter((turn) => turn.local && !turn.localId).map((turn) => ({ ...turn, plan: targetPlan }))
+          if (copies.length) setLocalHistory((previous) => [...previous, ...copies])
+        }
         setLive((previous) => previous && { ...previous, plan: targetPlan })
         switching = fetchEvent(true)
       }

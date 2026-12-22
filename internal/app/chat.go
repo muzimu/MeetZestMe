@@ -71,8 +71,9 @@ func sortAnswer(result *Result) string {
 }
 
 // 复用同一方案只改变本人的排序。比较、追问不触发路线补算或新搜索。
-func (a *app) chatResult(ctx context.Context, u actor, e Event, opts Options, refresh bool, first *ChatLog) (*Result, error) {
-	if opts.Reuse && !refresh && !e.Stale && e.ActivePlan > 0 && e.Result != nil && len(e.Result.Candidates) > 0 && sameReuseOptions(opts, e.Result.Options) {
+func (a *app) chatResult(ctx context.Context, u actor, e Event, req venueRequest, first *ChatLog) (*Result, error) {
+	opts := req.Options
+	if opts.Reuse && !req.Refresh && !e.Stale && e.ActivePlan > 0 && e.Result != nil && len(e.Result.Candidates) > 0 && sameReuseOptions(opts, e.Result.Options) {
 		result := e.Result
 		result.planID = e.ActivePlan
 		if opts.Sort != result.Options.Sort {
@@ -84,7 +85,10 @@ func (a *app) chatResult(ctx context.Context, u actor, e Event, opts Options, re
 		return result, nil
 	}
 	opts.Reuse = false
-	if refresh {
+	if !req.CopyHistory {
+		e.Chats = nil
+	}
+	if req.Refresh {
 		var plans []EventPlan
 		if err := a.db.Where("event = ? AND guest_hash = ?", e.ID, guestHash(e.Guests)).Find(&plans).Error; err != nil {
 			return nil, err

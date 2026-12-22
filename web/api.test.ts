@@ -89,7 +89,7 @@ interface MockRequest {
     stream?: boolean
     response_format?: { type: string }
     method?: string
-    params?: { name: string; arguments: Partial<SearchOptions> & { plan?: number; refresh?: boolean; newChat?: boolean } }
+    params?: { name: string; arguments: Partial<SearchOptions> & { plan?: number; refresh?: boolean; newChat?: boolean; copyHistory?: boolean } }
   }
 }
 
@@ -257,6 +257,7 @@ test('parseIntentContent strictly validates the structured schema', () => {
     '{"sort":"fastest"}',
     '{"departure":"25:00"}',
     '{"reuse":"true"}',
+    '{"dependsOnHistory":"false"}',
   ]
   for (const raw of invalid) {
     assert.throws(() => parseIntentContent(raw), ApiError, raw)
@@ -345,6 +346,7 @@ test('local model sends JSON mode and cannot current_venues around new filters',
   assert.equal(call.arguments.maxCost, 120)
   assert.equal(call.arguments.minRating, 4.5)
   assert.equal(call.arguments.reuse, false)
+  assert.equal(call.arguments.copyHistory, true)
 
   const serializedMCP = JSON.stringify(state.mcp)
   assert.equal(serializedMCP.includes('personal-secret-key'), false)
@@ -462,6 +464,25 @@ test('new plans default to five despite a legacy two-place plan and respect manu
   assert.equal(toolCall(manual).arguments.count, 3)
 })
 
+test('个人模型只在新方案依赖前文时复制服务端和本机记录', async () => {
+  const event = testEvent({ keyword: 'KTV' })
+  const constraints = { maxCost: { value: 80 } }
+  for (const [question, patch, expected] of [
+    ['找室内羽毛球馆', { intent: 'search', keyword: '羽毛球馆' }, false],
+    ['人均不超过80', { intent: 'refine', constraints, dependsOnHistory: true }, true],
+    ['找人均不超过80的KTV', { intent: 'refine', constraints, dependsOnHistory: false }, false],
+    ['按刚才的预算找羽毛球馆', { intent: 'search', keyword: '羽毛球馆', dependsOnHistory: true }, true],
+  ] as const) {
+    const state = mockChat({ intents: [JSON.stringify(patch)] })
+    let copyHistory
+    await streamLocalChat(event, question, baseOptions(), (packet) => {
+      if (packet.plan) copyHistory = packet.copyHistory
+    }, {})
+    assert.equal(toolCall(state).arguments.copyHistory, expected, question)
+    assert.equal(copyHistory, expected, question)
+  }
+})
+
 test('a fresh personal chat starts without a plan and defaults to shortest average time', async () => {
   const state = mockChat({ intents: ['{"intent":"search","keyword":"羽毛球"}'] })
   const event = { ...testEvent(), ActivePlan: 0, Result: null, NewChat: true }
@@ -487,5 +508,6 @@ test('sorting keeps the two-place plan, while refreshing requests five new candi
   assert.equal(refreshed.plan, 18)
   assert.deepEqual(refreshed.preferences, event.Preferences)
   assert.equal(toolCall(refresh).arguments.refresh, true)
+  assert.equal(toolCall(refresh).arguments.copyHistory, true)
   assert.equal(toolCall(refresh).arguments.count, 5)
 })

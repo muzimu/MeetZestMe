@@ -106,7 +106,7 @@ func chatTestApp(t *testing.T) (*app, func(string, object) string) {
 }
 
 func TestVenueToolsRespectPlanSelection(t *testing.T) {
-	_, post := chatTestApp(t)
+	a, post := chatTestApp(t)
 	call := func(name string, opts object) string {
 		return post("/mcp/1", object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"name": name, "arguments": opts}})
 	}
@@ -121,8 +121,21 @@ func TestVenueToolsRespectPlanSelection(t *testing.T) {
 	if stale := call("current_venues", object{"plan": 0}); !gjson.Get(stale, "result.isError").Bool() {
 		t.Fatal(stale)
 	}
-	if refreshed := call("find_venues", object{"plan": plan, "keyword": "KTV", "refresh": true}); !strings.Contains(refreshed, "新地点") {
+	post("/api/event/1/local-chat", object{
+		"plan": plan, "localId": "first", "model": "test", "intent": "search", "question": "找KTV", "answer": "推荐酷秀KTV",
+	})
+	if refreshed := call("find_venues", object{"plan": plan, "keyword": "KTV", "refresh": true, "copyHistory": true}); !strings.Contains(refreshed, "新地点") {
 		t.Fatal(refreshed)
+	}
+	refined := call("find_venues", object{"plan": plan, "keyword": "KTV", "maxCost": 80, "copyHistory": true})
+	next, err := a.loadEvent(1, actor{ID: 1})
+	if err != nil || int64(next.ActivePlan) == plan || len(next.Chats) != 1 || next.Chats[0].LocalID != "first" {
+		t.Fatalf("refine: %s, chats=%+v, err=%v", refined, next.Chats, err)
+	}
+	independent := call("find_venues", object{"plan": next.ActivePlan, "keyword": "羽毛球馆", "copyHistory": false})
+	fresh, err := a.loadEvent(1, actor{ID: 1})
+	if err != nil || fresh.ActivePlan == next.ActivePlan || len(fresh.Chats) != 0 {
+		t.Fatalf("search: %s, chats=%+v, err=%v", independent, fresh.Chats, err)
 	}
 }
 
@@ -158,7 +171,7 @@ func TestLocalChatSync(t *testing.T) {
 	if err := a.db.Model(&DailyUsage{}).Count(&usage).Error; err != nil || usage != 0 {
 		t.Fatalf("unexpected platform usage: %d, err=%v", usage, err)
 	}
-	second := Result{Options: Options{Keyword: "餐厅"}}
+	second := Result{Options: Options{Keyword: "KTV", MaxCost: 80}}
 	if err := a.saveNewPlan(after, guest.ID, &second, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +201,7 @@ func TestLocalChatSync(t *testing.T) {
 
 func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	a, post := chatTestApp(t)
-	if err := a.db.Model(&User{}).Where("id = 1").Update("quota", 4).Error; err != nil {
+	if err := a.db.Model(&User{}).Where("id = 1").Update("quota", 5).Error; err != nil {
 		t.Fatal(err)
 	}
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +224,11 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 			if len(req.Messages) != 4 || req.Messages[1].Content != "KTV" || req.Messages[2].Role != "assistant" || gjson.Get(last, "方案偏好.facilities").String() != "停车场" {
 				t.Error("missing current chat history or preferences")
 			}
-		case "自助餐":
+		case "只看评分4.5以上的":
+			patch = object{"intent": "refine", "dependsOnHistory": true, "constraints": object{"minRating": object{"value": 4.5}}}
+		case "找室内羽毛球馆，兼顾换乘、球场条件，提醒提前订场。":
+			patch["keyword"] = "羽毛球馆"
+			patch["dependsOnHistory"] = false
 			if req.Stream && (len(req.Messages) != 2 || strings.Contains(last, "停车场")) {
 				t.Error("previous plan leaked into new recommendation")
 			}
@@ -257,7 +274,7 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	if sorted.Sort != "rating" || len(sorted.Plans) != 1 {
 		t.Fatal(sorted.Plans)
 	}
-	next := chat(first.ActivePlan, "自助餐")
+	next := chat(first.ActivePlan, "只看评分4.5以上的")
 	if len(next.Chats) != 4 || next.ActivePlan == first.ActivePlan || next.Chats[3].Plan != next.ActivePlan {
 		t.Fatal(next.Chats)
 	}
@@ -270,6 +287,10 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 		if encode(copied) != encode(source) {
 			t.Fatalf("unexpected inherited turn: %+v", copied)
 		}
+	}
+	independent := chat(next.ActivePlan, "找室内羽毛球馆，兼顾换乘、球场条件，提醒提前订场。")
+	if independent.ActivePlan == next.ActivePlan || len(independent.Chats) != 1 {
+		t.Fatalf("independent search inherited discussion: %+v", independent.Chats)
 	}
 	restored := post("/api/event/1/plan", object{"Plan": first.ActivePlan})
 	if gjson.Get(restored, "Chats.#").Int() != 3 || gjson.Get(restored, "Chats.0.question").String() != "KTV" {

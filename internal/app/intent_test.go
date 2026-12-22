@@ -84,6 +84,7 @@ func TestDecodeIntentStrictSchema(t *testing.T) {
 		`{"sort":"fastest"}`,
 		`{"departure":"25:00"}`,
 		`{"reuse":"true"}`,
+		`{"dependsOnHistory":"false"}`,
 	}
 	for _, raw := range invalid {
 		if _, err := decodeIntent([]byte(raw)); err == nil {
