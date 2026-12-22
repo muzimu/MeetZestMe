@@ -244,6 +244,18 @@ func decodeInferred(raw json.RawMessage) (inferredFilters, error) {
 	return patch, nil
 }
 
+func validChatIntent(intent string) bool {
+	switch intent {
+	case "search", "refine", "sort", "compare", "followup", "refresh":
+		return true
+	}
+	return false
+}
+
+func preferenceKey(name string) bool {
+	return name == "taste" || name == "avoid" || name == "facilities" || name == "area" || name == "occasion"
+}
+
 func decodeIntent(content []byte) (intentPatch, error) {
 	fields, err := decodeObjectFields(content, func(key string) bool {
 		switch key {
@@ -268,16 +280,12 @@ func decodeIntent(content []byte) (intentPatch, error) {
 		if err != nil {
 			return intentPatch{}, err
 		}
-		switch patch.Intent {
-		case "search", "refine", "sort", "compare", "followup", "refresh":
-		default:
+		if !validChatIntent(patch.Intent) {
 			return intentPatch{}, errors.New("invalid intent")
 		}
 	}
 	if raw, ok := fields["preferences"]; ok {
-		fields, err := decodeObjectFields(raw, func(name string) bool {
-			return name == "taste" || name == "avoid" || name == "facilities" || name == "area" || name == "occasion"
-		})
+		fields, err := decodeObjectFields(raw, preferenceKey)
 		if err != nil {
 			return intentPatch{}, err
 		}

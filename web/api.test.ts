@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
 Object.defineProperty(globalThis, 'localStorage', { value: null, writable: true, configurable: true })
-const { ApiError, parseIntentContent, session, streamLocalChat } = await import('./api.ts')
+const { ApiError, parseIntentContent, session, streamLocalChat, testLocalAIConnection } = await import('./api.ts')
 
 const originalFetch = globalThis.fetch
 
@@ -178,6 +178,36 @@ function toolCall(state: ReturnType<typeof mockChat>) {
   assert(params, 'expected a tools/call request')
   return params
 }
+
+test('connection test uses only the draft provider settings and leaves the saved model intact', async () => {
+  const { provider, mcp } = mockChat({ intents: ['OK'] })
+  const saved = session.localAI
+  const draft = { enabled: true, url: 'https://draft.example/', key: 'draft-key', model: 'draft-model' }
+  await testLocalAIConnection(draft, new AbortController().signal)
+  assert.equal(provider.length, 1)
+  assert.equal(provider[0].url, 'https://draft.example/v1/chat/completions')
+  assert.equal(provider[0].headers.get('Authorization'), 'Bearer draft-key')
+  assert.deepEqual(provider[0].body, {
+    model: draft.model,
+    messages: [{ role: 'user', content: '请只回复 OK' }],
+    stream: false,
+    max_tokens: 128,
+  })
+  assert.equal(mcp.length, 0)
+  assert.deepEqual(session.localAI, saved)
+})
+
+test('connection test rejects empty replies and avoids displaying provider error bodies', async () => {
+  const signal = new AbortController().signal
+  installBrowser(async () => providerJSON('  '))
+  await assert.rejects(testLocalAIConnection(session.localAI, signal), /没有返回有效/)
+  installBrowser(async () => new Response(JSON.stringify({ error: { message: 'personal-secret-key' } }), { status: 401 }))
+  await assert.rejects(testLocalAIConnection(session.localAI, signal), (error: Error) => {
+    assert.match(error.message, /401/)
+    assert.doesNotMatch(error.message, /personal-secret-key/)
+    return true
+  })
+})
 
 test('parseIntentContent strictly validates the structured schema', () => {
   const patch = parseIntentContent(

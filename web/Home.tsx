@@ -132,7 +132,7 @@ function HeroMap() {
   )
 }
 
-function QuotaCard({ user, ai }: { user?: User; ai: AISettings }) {
+function QuotaCard({ user, ai, navigate }: { user?: User; ai: AISettings; navigate: Navigate }) {
   const used = Object.values(user?.usage || {}).reduce((sum, value) => sum + value, 0)
   const remaining = Math.max(0, (user?.quota ?? 3) - used)
   const ratio = user?.quota ? Math.min(1, used / user.quota) : 1
@@ -179,12 +179,7 @@ function QuotaCard({ user, ai }: { user?: User; ai: AISettings }) {
           </div>
         </div>
       </div>
-      <button
-        className="text-link"
-        onClick={() => {
-          window.location.hash = '#/profile'
-        }}
-      >
+      <button className="text-link" onClick={() => navigate('profile', 'ai')}>
         管理模型与本地 API <ArrowRight size={14} />
       </button>
     </section>
@@ -359,7 +354,7 @@ export default function Home({
           </section>
         </div>
         <aside className="home-side">
-          <QuotaCard user={me} ai={state.ai} />
+          <QuotaCard user={me} ai={state.ai} navigate={navigate} />
           <section className="side-card next-card">
             <div className="side-card-head">
               <div>

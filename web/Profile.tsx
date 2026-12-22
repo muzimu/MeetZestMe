@@ -24,7 +24,7 @@ import {
   UserPlus,
   UserRound,
 } from 'lucide-react'
-import { api, errorMessage, session } from './api.ts'
+import { api, errorMessage, session, testLocalAIConnection } from './api.ts'
 import AvatarStudio from './AvatarStudio.tsx'
 import { Avatar, Button, Field, Modal, PlaceFields, Select, isActiveRole } from './ui.tsx'
 
@@ -270,7 +270,9 @@ export function Onboarding({
   )
 }
 
-export default function Profile({ state, refresh, notify }: PageProps) {
+type ProfileTab = 'info' | 'ai' | 'security'
+
+export default function Profile({ state, refresh, notify, initialTab }: PageProps & { initialTab: ProfileTab }) {
   const me = state.users.find((user) => user.id === state.uid) || {
     id: state.uid,
     name: '',
@@ -286,7 +288,7 @@ export default function Profile({ state, refresh, notify }: PageProps) {
     quota: 3,
     usage: {},
   }
-  const [tab, setTab] = useState('info')
+  const [tab, setTab] = useState(initialTab)
   const [avatarOpen, setAvatarOpen] = useState(false)
   const [name, setName] = useState(me.name || '')
   const [places, setPlaces] = useState((me.places || []).map(aq))
@@ -300,6 +302,8 @@ export default function Profile({ state, refresh, notify }: PageProps) {
   const savedPlacesRef = useRef(JSON.stringify((me.places || []).map(aq)))
   const autoSaveRef = useRef<{ timer?: ReturnType<typeof setTimeout>; running: boolean }>({ running: false })
   const [localAI, setLocalAI] = useState(session.localAI)
+  const [connection, setConnection] = useState<{ status: 'testing' | 'success' | 'error'; message: string }>()
+  const connectionRequest = useRef<AbortController | null>(null)
   const [showKey, setShowKey] = useState(false)
   const [selectedModel, setSelectedModel] = useState(
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
@@ -322,6 +326,10 @@ export default function Profile({ state, refresh, notify }: PageProps) {
   )
     roles.push('组织管理员')
   const totalPlace = (me.places || [])[0]
+  useEffect(() => {
+    setConnection(undefined)
+    return () => connectionRequest.current?.abort()
+  }, [localAI, tab])
   useEffect(() => {
     if (!models.includes(selectedModel)) {
       setSelectedModel(models[0])
@@ -424,7 +432,7 @@ export default function Profile({ state, refresh, notify }: PageProps) {
       setSaving(false)
     }
   }
-  function saveLocalAI() {
+  function validatedLocalAI() {
     if (!localAI.url.trim() || !localAI.key.trim() || !localAI.model.trim()) {
       notify('请完整填写你的 API 地址、Key 和模型名称', 'error')
       return
@@ -433,13 +441,30 @@ export default function Profile({ state, refresh, notify }: PageProps) {
       notify('API 地址需要以 http:// 或 https:// 开头', 'error')
       return
     }
-    session.localAI = {
-      ...localAI,
+    return {
       url: localAI.url.trim(),
       key: localAI.key.trim(),
       model: localAI.model.trim(),
       enabled: true,
     }
+  }
+  async function testConnection() {
+    const config = validatedLocalAI()
+    if (!config) return
+    const controller = new AbortController()
+    connectionRequest.current = controller
+    setConnection({ status: 'testing', message: '正在等待模型回复…' })
+    try {
+      await testLocalAIConnection(config, controller.signal)
+      if (!controller.signal.aborted) setConnection({ status: 'success', message: '连接成功，模型已回复' })
+    } catch (error) {
+      if (!controller.signal.aborted) setConnection({ status: 'error', message: errorMessage(error) })
+    }
+  }
+  function saveLocalAI() {
+    const config = validatedLocalAI()
+    if (!config) return
+    session.localAI = config
     setLocalAI(session.localAI)
     notify('已启用本地 API。Key 只保存在这台浏览器中，不会上传服务器')
   }
@@ -909,9 +934,8 @@ export default function Profile({ state, refresh, notify }: PageProps) {
                     <div className="local-privacy">
                       <LockKeyhole size={17} />
                       <p>
-                        <b>隐私说明</b>：下面的地址、Key
-                        和模型名不会出现在任何发往碰个面的请求里。只有你在对话中输入的聚会需求，会通过 AI
-                        调用的地点工具发到本平台。浏览器会直接访问你的模型服务，请确认其支持跨域调用（CORS）。
+                        <b>隐私说明</b>　API 地址和 Key 只保存在本机浏览器。每次回答完成后，提问、回答和模型名会自动同步到活动方案，供活动成员查看。
+                        浏览器会直接访问你的模型服务，请确认其支持跨域调用（CORS）。
                       </p>
                     </div>
                     <Field label="API 地址" hint="兼容 OpenAI Chat Completions">
@@ -959,6 +983,9 @@ export default function Profile({ state, refresh, notify }: PageProps) {
                       </Field>
                     </div>
                     <div className="local-actions">
+                      <Button variant="soft" icon={Bot} loading={connection?.status === 'testing'} onClick={testConnection}>
+                        测试连接
+                      </Button>
                       <Button variant="dark" icon={Save} onClick={saveLocalAI}>
                         保存并启用本地 API
                       </Button>
@@ -977,6 +1004,9 @@ export default function Profile({ state, refresh, notify }: PageProps) {
                       >
                         清除本机密钥
                       </button>
+                    </div>
+                    <div role="status" className={connection?.status === 'error' ? 'form-error' : 'connection-note'}>
+                      {connection?.message ?? '测试会向模型发送一条简短消息，可能产生少量 API 费用。'}
                     </div>
                   </div>
                 )}

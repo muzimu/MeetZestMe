@@ -126,6 +126,66 @@ func TestVenueToolsRespectPlanSelection(t *testing.T) {
 	}
 }
 
+func TestLocalChatSync(t *testing.T) {
+	a, post := chatTestApp(t)
+	owner, guest := actor{ID: 1}, actor{ID: 2}
+	first := Result{Options: Options{Keyword: "KTV"}}
+	if err := a.saveNewPlan(Event{ID: 1}, owner.ID, &first, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := a.loadEvent(1, guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := object{
+		"plan": first.planID, "localId": "turn-1", "model": "deepseek/deepseek-flash",
+		"question": "去哪唱歌？", "answer": "推荐甲店", "intent": "search",
+		"venueOrder": []string{"甲店"}, "preferences": object{"area": "西单"},
+	}
+	post("/api/event/1/local-chat", payload)
+	post("/api/event/1/local-chat", payload)
+	after, err := a.loadEvent(1, guest)
+	if err != nil || len(after.Chats) != 1 || after.Revision != before.Revision+1 {
+		t.Fatalf("guest saw %v after retry, revision %d, err=%v", after.Chats, after.Revision, err)
+	}
+	turn := after.Chats[0]
+	if !turn.Local || turn.LocalID != "turn-1" || turn.Model != payload["model"] || turn.UID != owner.ID ||
+		turn.Name != "muzimu" || turn.Question != payload["question"] || turn.Answer != payload["answer"] ||
+		len(turn.VenueOrder) != 1 || turn.VenueOrder[0] != "甲店" || after.Preferences["area"] != "西单" {
+		t.Fatalf("wrong local chat: %+v, preferences: %v", turn, after.Preferences)
+	}
+	var usage int64
+	if err := a.db.Model(&DailyUsage{}).Count(&usage).Error; err != nil || usage != 0 {
+		t.Fatalf("unexpected platform usage: %d, err=%v", usage, err)
+	}
+	second := Result{Options: Options{Keyword: "餐厅"}}
+	if err := a.saveNewPlan(after, guest.ID, &second, nil); err != nil {
+		t.Fatal(err)
+	}
+	next, err := a.loadEvent(1, guest)
+	if err != nil || len(next.Chats) != 1 || !next.Chats[0].Local || next.Chats[0].Model != turn.Model || next.Chats[0].Plan != second.planID {
+		t.Fatalf("lost local attribution on new plan: %+v, err=%v", next.Chats, err)
+	}
+	request := func(user actor) error {
+		r := httptest.NewRequest(http.MethodPost, "/api/event/1/local-chat", strings.NewReader(encode(payload)))
+		r.SetPathValue("id", "1")
+		_, err := a.syncLocalChat(r, user)
+		return err
+	}
+	if request(actor{ID: 3}) == nil {
+		t.Fatal("non-participant synced a local chat")
+	}
+	payload["plan"] = second.planID + 1
+	if request(owner) == nil {
+		t.Fatal("accepted missing plan")
+	}
+	payload["plan"] = first.planID
+	payload["uid"] = guest.ID
+	if request(owner) == nil {
+		t.Fatal("accepted client-provided author")
+	}
+}
+
 func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	a, post := chatTestApp(t)
 	if err := a.db.Model(&User{}).Where("id = 1").Update("quota", 4).Error; err != nil {

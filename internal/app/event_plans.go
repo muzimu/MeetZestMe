@@ -314,8 +314,8 @@ func (a *app) saveNewPlan(e Event, uid int, result *Result, first *ChatLog) erro
 		// 仅复制本轮提问前已看到的消息，在保存首条提问和清理旧方案之前完成。
 		if len(e.Chats) > 0 && e.ActivePlan > 0 {
 			lastID := e.Chats[len(e.Chats)-1].ID
-			if err := tx.Exec(`INSERT INTO chats (event, plan, uid, question, answer, model, created, intent, venue_order)
-				SELECT event, ?, uid, question, answer, model, created, intent, venue_order FROM chats
+			if err := tx.Exec(`INSERT INTO chats (event, plan, uid, question, answer, model, created, intent, venue_order, local_id)
+				SELECT event, ?, uid, question, answer, model, created, intent, venue_order, local_id FROM chats
 				WHERE event = ? AND plan = ? AND id <= ? ORDER BY id`, plan.ID, e.ID, e.ActivePlan, lastID).Error; err != nil {
 				return err
 			}

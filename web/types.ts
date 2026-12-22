@@ -190,6 +190,8 @@ export interface ChatTurn {
   model: string
   time: number
   local?: boolean
+  localId?: string
+  preferenceChanges?: ChatPreferences
 }
 
 export interface EventDetail {

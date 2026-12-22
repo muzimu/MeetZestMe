@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -101,6 +103,43 @@ func (a *app) chatResult(ctx context.Context, u actor, e Event, opts Options, re
 	return a.planWithQuestion(ctx, u, e, opts, first)
 }
 
+func (a *app) syncLocalChat(r *http.Request, u actor) (any, error) {
+	var in struct {
+		Plan                                     int
+		LocalID, Question, Answer, Model, Intent string
+		VenueOrder                               []string
+		Preferences                              map[string]string
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Plan <= 0 || !valid(in.LocalID, 64) || !validChatIntent(in.Intent) || !valid(in.Model, 256) {
+		return nil, bad("本地模型或方案信息无效")
+	}
+	if !valid(in.Question, 800) || !valid(in.Answer, 16000) {
+		return nil, bad("请检查本地模型的提问和回答内容")
+	}
+	if len(in.VenueOrder) > 20 {
+		return nil, bad("候选地点过多")
+	}
+	for _, name := range in.VenueOrder {
+		if !valid(name, 256) {
+			return nil, bad("候选地点名称无效")
+		}
+	}
+	for key, value := range in.Preferences {
+		if !preferenceKey(key) || len([]rune(value)) > 80 {
+			return nil, bad("方案偏好无效")
+		}
+	}
+	chat := ChatLog{
+		Event: integer(r.PathValue("id")), Plan: in.Plan, UID: u.ID, Created: time.Now().Unix(),
+		LocalID: in.LocalID, Model: strings.TrimSpace(in.Model), Question: in.Question, Answer: in.Answer,
+		Intent: in.Intent, VenueOrder: encode(in.VenueOrder),
+	}
+	return nil, a.finishChat(u, chat, in.Preferences)
+}
+
 // 生成回答期间用户可能切换了方案。始终写入这次计算返回的方案，并和删除操作串行。
 func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error {
 	return a.transaction(func(tx *gorm.DB) error {
@@ -110,6 +149,19 @@ func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error
 		plan, err := findEventPlan(tx, chat.Event, chat.Plan)
 		if err != nil {
 			return err
+		}
+		// 活动行已加锁。网络重试只确认已保存的回答，避免重复追加或覆盖之后的偏好。
+		if chat.LocalID != "" {
+			var existing ChatLog
+			if err := tx.Where("plan = ? AND uid = ? AND local_id = ?", plan.ID, u.ID, chat.LocalID).Find(&existing).Error; err != nil {
+				return err
+			}
+			if existing.ID != 0 {
+				if existing.Question != chat.Question || existing.Answer != chat.Answer || existing.Model != chat.Model {
+					return bad("该对话已同步，内容不一致")
+				}
+				return nil
+			}
 		}
 		newTurn := chat.ID == 0
 		if newTurn {

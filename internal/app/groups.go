@@ -933,6 +933,8 @@ func loadEventGuests(db *gorm.DB, id int) ([]Guest, error) {
 }
 
 type ChatView struct {
+	Local      bool     `json:"local,omitempty"`
+	LocalID    string   `json:"localId,omitempty"`
 	Plan       int      `json:"plan"`
 	Intent     string   `json:"intent,omitempty"`
 	VenueOrder []string `json:"venueOrder,omitempty"`
@@ -1052,6 +1054,7 @@ func chatViews(chats []ChatLog, people map[int]eventParticipantView) []ChatView 
 		var order []string
 		_ = json.Unmarshal([]byte(chat.VenueOrder), &order)
 		views = append(views, ChatView{
+			Local: chat.LocalID != "", LocalID: chat.LocalID,
 			ID: chat.ID, UID: chat.UID, Name: user.Name, Avatar: user.Avatar, Plan: chat.Plan,
 			Intent: chat.Intent, VenueOrder: order, Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created,
 		})

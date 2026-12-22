@@ -49,7 +49,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat } from './api.ts'
+import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat, syncLocalChat } from './api.ts'
 import MapView from './MapView.tsx'
 import { EventVisibilityBadge, EventVisibilityModal, formatDate, formatPlanTime } from './Events.tsx'
 import {
@@ -780,6 +780,11 @@ function PlanTab({
   )
 }
 
+function modelLabel(model: string, local: boolean | undefined, name: string) {
+  const author = local ? (name || '活动成员') + '本地模型' : '碰个面 AI'
+  return author + ' · ' + model.replace(/^deepseek\//, '')
+}
+
 function readLocalChats(key: string): ChatTurn[] {
   try {
     const chats = JSON.parse(sessionStorage.getItem(key) || '[]')
@@ -951,8 +956,11 @@ export default function Activity({
   useEffect(() => {
     if (!event) return
     const plans = new Set(event.Plans.map((plan) => plan.ID))
-    setLocalHistory((previous) => previous.filter((turn) => plans.has(turn.plan)))
-  }, [event?.Plans])
+    const synced = new Set(event.Chats.filter((turn) => turn.uid === state.uid && turn.localId).map((turn) => turn.localId))
+    setLocalHistory((previous) => previous.filter((turn) =>
+      plans.has(turn.plan) && !(turn.plan === event.ActivePlan && turn.localId && synced.has(turn.localId)),
+    ))
+  }, [event?.Plans, event?.Chats, state.uid])
   useEffect(() => {
     try {
       if (localHistory.length) sessionStorage.setItem(historyKey, JSON.stringify(localHistory))
@@ -1058,6 +1066,18 @@ export default function Activity({
     if (event?.ActivePlan) updatePlan({ Plan: event.ActivePlan, Sort: sort })
     else setOptions((previous) => ({ ...previous, sort }))
   }
+  async function retrySync(turn: ChatTurn) {
+    if (busy) return
+    setChatting(true)
+    try {
+      await syncLocalChat(eventId, turn)
+      await fetchEvent()
+    } catch (error) {
+      notify('对话同步失败，' + errorMessage(error), 'error')
+    } finally {
+      setChatting(false)
+    }
+  }
   async function sendQuestion(text = question) {
     const content = text.trim()
     if (!content) {
@@ -1093,23 +1113,14 @@ export default function Activity({
     let finished = false
     let targetPlan = event.ActivePlan
     let switching: Promise<EventDetail | null> | undefined
-    let pending: ChatTurn | undefined
-    function handlePacket({ status, text, done, error, plan, intent, preferences }: ChatPacket) {
+    function handlePacket({ status, text, done, error, plan }: ChatPacket) {
       if (plan && Number(plan) !== targetPlan) {
         targetPlan = Number(plan)
-        // 个人模型的对话仅在本浏览器复制，平台对话由服务端随方案保存。
-        const copies = turns.filter((turn) => turn.local).map((turn) => ({ ...turn, plan: targetPlan }))
+        // 旧版私有记录仅在本机延续，已同步的问答由服务端随方案复制。
+        const copies = turns.filter((turn) => turn.local && !turn.localId).map((turn) => ({ ...turn, plan: targetPlan }))
         if (copies.length) setLocalHistory((previous) => [...previous, ...copies])
         setLive((previous) => previous && { ...previous, plan: targetPlan })
         switching = fetchEvent(true)
-      }
-      if (plan && localAI.enabled) {
-        const turn: ChatTurn = {
-          plan: Number(plan), intent, preferences, question: content, answer: '', model: localAI.model,
-          time: Math.floor(Date.now() / 1000), uid: me.id, name: me.name, avatar: me.avatar, local: true,
-        }
-        pending = turn
-        setLocalHistory((previous) => [...previous, turn])
       }
       if (status) setLive((previous) => previous && { ...previous, status })
       if (text) setLive((previous) => previous && { ...previous, answer: previous.answer + text, status: '' })
@@ -1129,11 +1140,19 @@ export default function Activity({
           manualOptions,
         )
         if (streamError) throw new ApiError(streamError)
-        setLocalHistory((previous) =>
-          previous.map((turn) =>
-            turn === pending ? { ...turn, answer: response.answer, venueOrder: response.venueOrder } : turn,
-          ),
-        )
+        const turn: ChatTurn = {
+          plan: response.plan, model: response.model, question: content, answer: response.answer,
+          intent: response.intent, venueOrder: response.venueOrder, preferences: response.preferences,
+          preferenceChanges: response.preferenceChanges, localId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+          time: Math.floor(Date.now() / 1000), uid: me.id, name: me.name, avatar: me.avatar, local: true,
+        }
+        setLive((previous) => previous && { ...previous, answer: turn.answer, status: '正在同步对话…' })
+        setLocalHistory((previous) => [...previous, turn])
+        try {
+          await syncLocalChat(eventId, turn)
+        } catch (error) {
+          notify('对话同步失败，' + errorMessage(error), 'error')
+        }
       } else {
         await streamPlatformChat(eventId, payload, handlePacket)
         if (streamError) throw new ApiError(streamError)
@@ -1265,7 +1284,7 @@ export default function Activity({
               <LockKeyhole size={16} />
               <div>
                 <b>你的密钥只在这台浏览器里</b>
-                <p>请求直连你的模型服务，Key 不上传服务器，也不消耗平台额度。地点工具经你的登录令牌鉴权访问。</p>
+                <p>提问、回答和模型名会自动同步到方案，活动成员可见。直连个人模型不消耗平台额度。</p>
               </div>
             </div>
           ) : (
@@ -1309,8 +1328,13 @@ export default function Activity({
                       <Sparkles size={14} />
                     </span>
                     <div>
-                      <small>碰个面 AI · {turn.model?.replace(/^deepseek\//, '')}</small>
+                      <small>{modelLabel(turn.model, turn.local, turn.name)}</small>
                       <p>{turn.answer || '这条提问还没有回复'}</p>
+                      {turn.localId && !turn.id && (
+                        <button className="text-btn" disabled={busy} onClick={() => retrySync(turn)}>
+                          未同步 · 重试同步
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1323,7 +1347,7 @@ export default function Activity({
                       <Sparkles size={14} />
                     </span>
                     <div>
-                      <small>碰个面 AI · {live.local ? '个人 API' : live.model.replace(/^deepseek\//, '')}</small>
+                      <small>{modelLabel(live.model, live.local, me.name)}</small>
                       {live.error ? (
                         <p className="live-error">
                           <TriangleAlert size={16} /> {live.error}
@@ -1391,7 +1415,7 @@ export default function Activity({
                 </Button>
               </div>
             </form>
-            <button className="local-ai-switch" onClick={() => navigate('profile')}>
+            <button className="local-ai-switch" onClick={() => navigate('profile', 'ai')}>
               <LockKeyhole size={13} />
               {localAI.enabled
                 ? '正在使用个人 API Key · 点击管理'

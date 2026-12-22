@@ -1,4 +1,4 @@
-import type { ChatIntent, ChatPreferences, SearchOptions, ManualOptions, EventDetail, Place } from './types.ts'
+import type { ChatIntent, ChatPreferences, ChatTurn, SearchOptions, ManualOptions, EventDetail, Place } from './types.ts'
 interface LocalAI {
   enabled: boolean
   url: string
@@ -271,29 +271,61 @@ function providerURL(raw: string) {
   return base.endsWith('/v1') ? base : `${base}/v1`
 }
 
+async function sendLocalCompletion(config: LocalAI, payload: Record<string, unknown>, signal?: AbortSignal) {
+  try {
+    return await fetch(`${providerURL(config.url)}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
+      body: JSON.stringify(payload),
+      signal,
+    })
+  } catch {
+    throw new ApiError(
+      '浏览器无法直连你的模型服务。请确认接口地址正确且允许当前站点跨域（CORS），密钥没有发送到碰个面服务器。',
+    )
+  }
+}
+
+export async function testLocalAIConnection(config: LocalAI, signal: AbortSignal) {
+  const timeout = AbortSignal.timeout(20000)
+  try {
+    const payload = {
+      model: config.model,
+      messages: [{ role: 'user', content: '请只回复 OK' }],
+      stream: false,
+      max_tokens: 128,
+    }
+    const response = await sendLocalCompletion(config, payload, AbortSignal.any([signal, timeout]))
+    if (!response.ok) {
+      const hints: Record<number, string> = {
+        401: '请检查 API Key 是否正确',
+        403: '请检查 API Key 是否有权使用该模型',
+        404: '请检查 API 地址和模型名称',
+        429: '请检查额度或稍后重试',
+      }
+      const hint = hints[response.status] || '请检查模型配置或稍后重试'
+      throw new ApiError(`模型服务返回 ${response.status}，${hint}`, response.status)
+    }
+    const data = await response.json()
+    const content = data?.choices?.[0]?.message?.content
+    if (typeof content !== 'string' || !content.trim()) throw new ApiError('模型没有返回有效的文本回复')
+  } catch (error) {
+    if (timeout.aborted) throw new ApiError('连接超时，请检查 API 地址或稍后重试')
+    if (error instanceof ApiError) throw error
+    throw new ApiError('无法读取模型响应，请确认接口兼容 OpenAI Chat Completions')
+  }
+}
+
 async function localCompletion(
   config: LocalAI,
   payload: Record<string, unknown>,
   { allowWithoutJSONMode = false } = {},
 ) {
-  async function send() {
-    try {
-      return await fetch(`${providerURL(config.url)}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-        body: JSON.stringify(payload),
-      })
-    } catch {
-      throw new ApiError(
-        '浏览器无法直连你的模型服务。请确认接口地址正确且允许当前站点跨域（CORS），密钥没有发送到碰个面服务器。',
-      )
-    }
-  }
-  let response = await send()
+  let response = await sendLocalCompletion(config, payload)
   if (allowWithoutJSONMode && !response.ok && [400, 422].includes(response.status)) {
     await response.text().catch(() => '')
     delete payload.response_format
-    response = await send()
+    response = await sendLocalCompletion(config, payload)
   }
   if (!response.ok) {
     let detail = ''
@@ -729,6 +761,14 @@ async function localIntent(config: LocalAI, messages: { role: string; content: s
   return parseIntentContent(first.message.content || '')
 }
 
+export async function syncLocalChat(eventId: number, turn: ChatTurn) {
+  const { localId, plan, question, answer, model, intent, venueOrder, preferenceChanges } = turn
+  await api(`/api/event/${eventId}/local-chat`, {
+    method: 'POST',
+    body: { localId, plan, question, answer, model, intent, venueOrder, preferences: preferenceChanges },
+  })
+}
+
 export async function streamLocalChat(
   event: ChatContext,
   question: string,
@@ -779,7 +819,11 @@ export async function streamLocalChat(
   if (!Array.isArray(toolOutput.venues) || !toolOutput.venues.length) throw new ApiError('没有可用的候选地点')
   const venues = resolved.reuse ? toolOutput.venues : toolOutput.venues.slice(0, defaultCandidateCount)
   const venueOrder: string[] = venues.map((venue) => venue.地点)
-  const context = { plan, intent, preferences, venueOrder, toolOutput, calls: [{ name: toolName, args: toolArgs }] }
+  const context = {
+    plan, intent, model: config.model, preferences, venueOrder, toolOutput,
+    preferenceChanges: plan === event.ActivePlan ? patch.preferences : preferences,
+    calls: [{ name: toolName, args: toolArgs }],
+  }
   if (intent === 'sort') {
     const answer = '已重新排序，排在第一的是「' + venueOrder[0] + '」。'
     onEvent({text: answer})

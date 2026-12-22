@@ -3894,6 +3894,10 @@ textarea {
 .local-actions .text-btn {
   margin-left: auto;
 }
+.connection-note {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
 .ai-privacy-points {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -4282,6 +4286,7 @@ textarea {
 }
 .chat-answer small {
   display: block;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 11.5px;
   margin-bottom: 3px;

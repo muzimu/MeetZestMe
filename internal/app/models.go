@@ -249,6 +249,7 @@ type EventGuest struct {
 func (EventGuest) TableName() string { return "guests" }
 
 type ChatLog struct {
+	LocalID    string `gorm:"size:64;not null;default:''"` // 个人模型的同步标识，平台对话为空。
 	Plan       int    `gorm:"not null;default:0;index"`
 	Intent     string `gorm:"size:16;not null;default:''"`
 	VenueOrder string `gorm:"type:text;not null;default:'[]'"`

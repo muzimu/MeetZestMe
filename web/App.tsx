@@ -400,7 +400,7 @@ export default function App() {
       )
       break
     case 'profile':
-      page = <Profile state={state} refresh={refresh} notify={notify} />
+      page = <Profile state={state} refresh={refresh} notify={notify} initialTab={route.id === 'ai' ? 'ai' : 'info'} />
       break
     case 'admin':
       page = state.admin ? (
