@@ -28,7 +28,6 @@ import {
   Ellipsis,
   Info,
   Layers,
-  Lightbulb,
   LoaderCircle,
   LockKeyhole,
   MapPin,
@@ -599,33 +598,22 @@ function CandidateCard({
           {(candidate.Place.Features || candidate.Place.Facilities || candidate.Place.OpenHours || candidate.Place.Floor) && (
             <div className="candidate-insight">
               <Info size={16} />
-              <span>{[
-                candidate.Place.Features,
-                candidate.Place.Floor,
-                candidate.Place.Facilities && '关联设施 ' + candidate.Place.Facilities,
-                candidate.Place.OpenHours && '营业时间参考 ' + candidate.Place.OpenHours,
-              ].filter(Boolean).join(' · ')}</span>
+              <div>
+                {[
+                  candidate.Place.Features,
+                  candidate.Place.Floor,
+                  candidate.Place.Facilities && '关联设施 ' + candidate.Place.Facilities,
+                ].filter(Boolean).join(' · ')}
+                {candidate.Place.OpenHours && <div>营业时间参考 {candidate.Place.OpenHours}</div>}
+              </div>
             </div>
           )}
-          <div className="candidate-insight">
-            {complete ? (
-              <>
-                <Lightbulb size={16} />
-                <p>
-                  {rank === 0
-                    ? `当前排序最优先：最远成员 ${worst.toFixed(1)} 分钟，全员平均 ${candidate.Mean.toFixed(1)} 分钟。`
-                    : candidate.Variance < 30
-                      ? '大家的到达时间很接近，适合想让彼此少等待的聚会。'
-                      : `最远与最近成员的用时可能相差较大，可结合个人路线判断。`}
-                </p>
-              </>
-            ) : (
-              <>
-                <CircleAlert size={16} />
-                <p>有 {candidate.Missing} 位成员暂未找到可达路线。为了公平比较，这个地点排在完整路线地点之后。</p>
-              </>
-            )}
-          </div>
+          {!complete && (
+            <div className="candidate-insight">
+              <CircleAlert size={16} />
+              <p>有 {candidate.Missing} 位成员暂未找到可达路线。为了公平比较，这个地点排在完整路线地点之后。</p>
+            </div>
+          )}
           <div className="route-list">
             {(candidate.Routes || []).map((route, index) => {
               const guest = event.Guests.find((item) => item.ID === route.User) || event.Guests[index]
