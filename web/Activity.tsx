@@ -786,6 +786,7 @@ function readLocalChats(key: string): ChatTurn[] {
 
 interface LiveChat {
   plan: number
+  model: string
   question: string
   answer: string
   status: string
@@ -1044,6 +1045,7 @@ export default function Activity({
     setSearchError('')
     setLive({
       plan: event.ActivePlan,
+      model: payload.Model,
       question: content,
       status: localAI.enabled ? '正在连接你的模型…' : '正在理解聚会需求…',
       answer: '',
@@ -1272,7 +1274,7 @@ export default function Activity({
                       <Sparkles size={14} />
                     </span>
                     <div>
-                      <small>碰个面 AI · {live.local ? '个人 API' : selectedModel.replace(/^deepseek\//, '')}</small>
+                      <small>碰个面 AI · {live.local ? '个人 API' : live.model.replace(/^deepseek\//, '')}</small>
                       {live.error ? (
                         <p className="live-error">
                           <TriangleAlert size={16} /> {live.error}
