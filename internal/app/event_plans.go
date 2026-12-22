@@ -12,6 +12,31 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// 按参与人 ID 编码，忽略列表顺序、昵称和地点标签。沿用算路时的坐标精度和默认值。
+func guestHash(guests []Guest) string {
+	type origin struct {
+		Location, Mode, City, POI string
+		Strategy                  int
+	}
+	origins := make(map[int]origin, len(guests))
+	for _, guest := range guests {
+		p := guest.Place
+		if p.validate() != nil {
+			origins[guest.ID] = origin{}
+			continue
+		}
+		input := origin{Location: p.Location, Mode: p.Mode}
+		if p.Mode == "transit" || p.Mode == "auto" {
+			input.City, input.Strategy = p.City, *p.Strategy
+			if input.Strategy == 6 {
+				input.POI = p.ID
+			}
+		}
+		origins[guest.ID] = input
+	}
+	return digest(encode(origins))
+}
+
 // eventForUser 同时检查内部访问权和设置活动当前方案的权限。
 func eventForUser(db *gorm.DB, id int, u actor, forUpdate bool) (EventRow, bool, error) {
 	var event EventRow
@@ -70,6 +95,7 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 		return err
 	}
 	event.Plans = make([]PlanView, 0, len(plans))
+	hash := guestHash(event.Guests)
 	for _, plan := range plans {
 		var result Result
 		err := json.Unmarshal([]byte(plan.Result), &result)
@@ -85,6 +111,7 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 		creator := eventParticipantView{ID: plan.Creator}
 		item := PlanView{
 			ID: plan.ID, Title: plan.Title, Creator: creator, Options: result.Options,
+			Stale: plan.GuestHash != hash,
 			Count: len(result.Candidates), Created: plan.Created, Updated: plan.Updated,
 		}
 		if item.Count > 0 {
@@ -95,6 +122,7 @@ func (a *app) loadPlans(event *Event, record EventRow, plans []EventPlan, uid in
 		if err == nil && (event.Result == nil || plan.ID == view.Plan ||
 			plan.ID == event.CurrentPlan && event.ActivePlan != view.Plan) {
 			event.ActivePlan = plan.ID
+			event.Stale = item.Stale
 			event.Result = &result
 			event.Preferences = readPreferences(plan.Preferences)
 		}
@@ -183,8 +211,11 @@ func (a *app) saveReusedPlan(e Event, uid int, result *Result, repaired bool) er
 	}
 	return a.transaction(func(tx *gorm.DB) error {
 		var record EventRow
-		if err := lock(tx).Select("id", "active_plan").First(&record, e.ID).Error; err != nil {
+		if err := lock(tx).Select("id", "active_plan", "guest_revision").First(&record, e.ID).Error; err != nil {
 			return err
+		}
+		if record.GuestRevision != e.guestRevision {
+			return bad("活动已更新，请刷新后重试")
 		}
 		plan, err := findEventPlan(tx, e.ID, e.ActivePlan)
 		if err != nil {
@@ -233,7 +264,10 @@ func (a *app) saveNewPlan(e Event, uid int, result *Result, first *ChatLog) erro
 		title = "未命名方案"
 	}
 	now := time.Now().Unix()
-	plan := EventPlan{Event: e.ID, Creator: uid, Title: title, Result: encode(result), Created: now, Updated: now}
+	plan := EventPlan{
+		Event: e.ID, Creator: uid, Title: title, Result: encode(result),
+		GuestHash: guestHash(e.Guests), Created: now, Updated: now,
+	}
 	if first != nil {
 		plan.Preferences = encode(e.Preferences)
 	}

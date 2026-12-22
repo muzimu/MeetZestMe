@@ -249,7 +249,7 @@ function GuestManager({
       await api(`/api/event/${event.ID}/guest`, { method: 'POST', body: { User: id, Place: place } })
       const me = state.users.find((user) => user.id === state.uid)
       const defaultLocation = me?.places?.[0]?.Location
-      notify('本次出发位置已更新，重新选址后生效')
+      notify('本次出行信息已保存')
       await onChanged()
       onClose()
       if (id === state.uid && place.Location !== defaultLocation) setDefaultPrompt(place)
@@ -341,7 +341,7 @@ function GuestManager({
                     <ModeChooser place={place} onChange={(next) => updatePlace(guest.ID, next)} />
                     <div className="guest-save-row">
                       <small>
-                        {event.Result ? '保存后已保存的方案会失效，需要重新计算。' : '地点与交通方式会用于本次计算。'}
+                        {event.Result ? '已有方案会保留，出行信息不一致时会标为过期。' : '地点与交通方式会用于本次计算。'}
                       </small>
                       <Button size="sm" loading={saving} onClick={() => saveGuest(guest.ID)}>
                         保存本次位置
@@ -777,6 +777,7 @@ function PlanTab({
         )}
         <b>{title}</b>
         {current && <em>当前方案</em>}
+        {plan.Stale && <em className="plan-stale">已过期</em>}
       </span>
       <small>
         <span className="plan-tab-detail-main">{detail || `${plan.Count} 个候选`}</span>
@@ -1262,7 +1263,7 @@ export default function Activity({
                 >
                   {event.Plans.map((plan) => (
                     <option value={plan.ID} key={plan.ID}>
-                      {plan.Title} · {plan.Preview || plan.Creator.name} · #{plan.ID}
+                      {plan.Stale && '已过期 · '}{plan.Title} · {plan.Preview || plan.Creator.name} · #{plan.ID}
                     </option>
                   ))}
                 </Select>
@@ -1382,6 +1383,12 @@ export default function Activity({
           </div>
         </section>
         <div className="activity-main">
+          {event.Stale && (
+            <div className="plan-stale-notice" role="status">
+              <TriangleAlert size={16} />
+              <span>这份方案已过期。地图标记的是当前出发点，路线和用时按原方案显示。恢复原出行信息后，过期标记会自动消失。</span>
+            </div>
+          )}
           <MapView event={event} candidate={selected} selectedGuest={highlightGuest} />
           <section className="results-panel">
             <div className="results-head">
@@ -1395,7 +1402,7 @@ export default function Activity({
               </div>
               {result && (
                 <span className="result-summary-pill">
-                  <Route size={15} /> 本次比较 {event.Guests.length} 人 × {result.Candidates.length} 个地点
+                  <Route size={15} /> 本次比较 {result.Candidates[0]?.Routes?.length ?? event.Guests.length} 人 × {result.Candidates.length} 个地点
                 </span>
               )}
             </div>

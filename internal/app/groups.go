@@ -680,30 +680,17 @@ func fillEmptyGuestPlaces(tx *gorm.DB, uid int, place Place) error {
 			eventIDs = append(eventIDs, guest.Event)
 		}
 	}
-	if len(eventIDs) == 0 {
-		return nil
-	}
-	return clearEventResults(tx, eventIDs...)
+	return bumpGuestRevision(tx, eventIDs...)
 }
 
-// clearEventResults 在参与人或出发位置变化后清空所有已保存的方案，避免展示过期路线。
-func clearEventResults(tx *gorm.DB, eventIDs ...int) error {
+// 版本号用于通知其他成员和拦截在途计算，已保存方案是否过期由出行信息决定。
+func bumpGuestRevision(tx *gorm.DB, eventIDs ...int) error {
 	if len(eventIDs) == 0 {
 		return nil
 	}
-	if err := tx.Model(&EventRow{}).Where("id IN ?", eventIDs).Updates(map[string]any{
+	return tx.Model(&EventRow{}).Where("id IN ?", eventIDs).Updates(map[string]any{
 		"revision": gorm.Expr("revision + 1"), "guest_revision": gorm.Expr("guest_revision + 1"),
-		"stale": false, "result": "", "active_plan": 0,
-	}).Error; err != nil {
-		return err
-	}
-	if err := tx.Where("event IN ? AND plan > 0", eventIDs).Delete(&ChatLog{}).Error; err != nil {
-		return err
-	}
-	if err := tx.Where("event IN ?", eventIDs).Delete(&EventPlan{}).Error; err != nil {
-		return err
-	}
-	return tx.Model(&EventViewState{}).Where("event IN ?", eventIDs).Update("plan", 0).Error
+	}).Error
 }
 
 func friendEventParticipants(tx *gorm.DB, owner int, requested []int) ([]User, error) {
@@ -931,6 +918,20 @@ type Guest struct {
 	Avatar string
 	Place  Place
 }
+
+func loadEventGuests(db *gorm.DB, id int) ([]Guest, error) {
+	var rows []EventGuest
+	if err := db.Where("event = ?", id).Order("uid").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	guests := make([]Guest, len(rows))
+	for i, row := range rows {
+		guests[i].ID = row.UID
+		_ = json.Unmarshal([]byte(row.Place), &guests[i].Place)
+	}
+	return guests, nil
+}
+
 type ChatView struct {
 	Plan       int      `json:"plan"`
 	Intent     string   `json:"intent,omitempty"`
@@ -946,6 +947,7 @@ type ChatView struct {
 }
 type PlanView struct {
 	ID      int                  `json:"ID"`
+	Stale   bool                 `json:"Stale"`
 	Creator eventParticipantView `json:"Creator"`
 	Options Options              `json:"Options"`
 	Preview string               `json:"Preview"`
@@ -994,8 +996,8 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	if err := a.db.Where("event = ?", id).Order("created DESC, id DESC").Find(&plans).Error; err != nil {
 		return event, err
 	}
-	var guests []EventGuest
-	if err := a.db.Where("event = ?", id).Order("uid").Find(&guests).Error; err != nil {
+	event.Guests, err = loadEventGuests(a.db, id)
+	if err != nil {
 		return event, err
 	}
 	if err := a.loadPlans(&event, record, plans, u.ID); err != nil {
@@ -1013,9 +1015,9 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	}
 
 	// 方案和讨论也可能来自未列入参与人名单的组织活动管理员。
-	ids := make([]int, 0, len(guests)+len(plans)+len(chats))
-	for _, guest := range guests {
-		ids = append(ids, guest.UID)
+	ids := make([]int, 0, len(event.Guests)+len(plans)+len(chats))
+	for _, guest := range event.Guests {
+		ids = append(ids, guest.ID)
 	}
 	for _, plan := range plans {
 		ids = append(ids, plan.Creator)
@@ -1034,15 +1036,13 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 	for _, user := range users {
 		people[user.ID] = user
 	}
-	event.Guests = make([]Guest, 0, len(guests))
-	for _, guest := range guests {
-		user, ok := people[guest.UID]
+	for i, guest := range event.Guests {
+		user, ok := people[guest.ID]
 		if !ok {
 			return event, gorm.ErrRecordNotFound
 		}
-		var place Place
-		_ = json.Unmarshal([]byte(guest.Place), &place)
-		event.Guests = append(event.Guests, Guest{ID: user.ID, Name: user.Name, Avatar: user.Avatar, Place: place})
+		event.Guests[i].Name = user.Name
+		event.Guests[i].Avatar = user.Avatar
 	}
 	for i, plan := range event.Plans {
 		if creator, ok := people[plan.Creator.ID]; ok {
@@ -1159,6 +1159,6 @@ func (a *app) guest(r *http.Request, u actor) (any, error) {
 				return gorm.ErrRecordNotFound
 			}
 		}
-		return clearEventResults(tx, event.ID)
+		return bumpGuestRevision(tx, event.ID)
 	})
 }

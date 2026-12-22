@@ -163,6 +163,7 @@ export interface Candidate {
 
 export interface Plan {
   ID: number
+  Stale: boolean
   Creator: Participant
   Options: Partial<SearchOptions>
   Preview: string

@@ -4412,6 +4412,18 @@ textarea {
   flex-direction: column;
   gap: 14px;
 }
+.plan-stale-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.plan-stale-notice svg {
+  flex-shrink: 0;
+}
 .map-panel {
   background: var(--card);
   border: 1px solid var(--line);
@@ -5144,6 +5156,14 @@ textarea {
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
+}
+.plan-tab-heading > em + em {
+  margin-left: 0;
+}
+.plan-tab-heading > .plan-stale,
+.plan-stale-notice {
+  background: #fff1d9;
+  color: #87500f;
 }
 .plan-tab > small {
   display: flex;

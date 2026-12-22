@@ -215,6 +215,7 @@ func (EventRow) TableName() string { return "events" }
 
 type EventPlan struct {
 	Preferences string `gorm:"type:text;not null;default:'{}'" json:"-"`
+	GuestHash   string `gorm:"size:64;not null;default:''" json:"-"`
 	ID          int    `gorm:"primaryKey"`
 	Event       int    `gorm:"not null;index"`
 	Creator     int    `gorm:"not null;default:0"`
@@ -404,6 +405,25 @@ func backfillEventPlans(db *gorm.DB) error {
 			return err
 		}
 		if err := db.Model(&EventRow{}).Where("id = ?", event.ID).Update("active_plan", plan.ID).Error; err != nil {
+			return err
+		}
+	}
+	// 旧版在出行信息变化时会清空方案，因此留存的方案可用升级时的信息补齐。
+	missing := db.Model(&EventPlan{}).Select("event").Where("guest_hash = ''")
+	var pending []EventRow
+	if err := db.Select("id", "stale").Where("id IN (?)", missing).Find(&pending).Error; err != nil {
+		return err
+	}
+	for _, event := range pending {
+		guests, err := loadEventGuests(db, event.ID)
+		if err != nil {
+			return err
+		}
+		hash := guestHash(guests)
+		if event.Stale {
+			hash = "unknown" // 更早版本已标过期的方案无法还原原始出发地。
+		}
+		if err := db.Model(&EventPlan{}).Where("event = ? AND guest_hash = ''", event.ID).Update("guest_hash", hash).Error; err != nil {
 			return err
 		}
 	}

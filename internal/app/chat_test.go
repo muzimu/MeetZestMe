@@ -83,12 +83,6 @@ func chatTestApp(t *testing.T) (*app, func(string, object) string) {
 	t.Helper()
 	guests := planTestGuests()
 	a, _ := newPlanTestApp(t, guests...)
-	for _, g := range guests {
-		user := createPrivacyTestUser(t, a, g.Name, g.Name, placeVisibilityActivity)
-		if err := a.db.Create(&EventGuest{Event: 1, UID: user.ID, Place: encode(g.Place)}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
 	a.maps = fakeMultiPlanMaps(guests)
 	key := token()
 	if err := a.db.Create(&Session{Token: digest(key), UID: 1, Expires: time.Now().Add(time.Hour).Unix()}).Error; err != nil {

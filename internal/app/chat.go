@@ -84,7 +84,7 @@ func (a *app) chatResult(ctx context.Context, u actor, e Event, opts Options, re
 	opts.Reuse = false
 	if refresh {
 		var plans []EventPlan
-		if err := a.db.Where("event = ?", e.ID).Find(&plans).Error; err != nil {
+		if err := a.db.Where("event = ? AND guest_hash = ?", e.ID, guestHash(e.Guests)).Find(&plans).Error; err != nil {
 			return nil, err
 		}
 		opts.excluded = make(map[string]bool)
@@ -101,7 +101,7 @@ func (a *app) chatResult(ctx context.Context, u actor, e Event, opts Options, re
 	return a.planWithQuestion(ctx, u, e, opts, first)
 }
 
-// 生成回答期间用户可能切换了方案。始终写入这次计算返回的方案，并和删除、清空操作串行。
+// 生成回答期间用户可能切换了方案。始终写入这次计算返回的方案，并和删除操作串行。
 func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error {
 	return a.transaction(func(tx *gorm.DB) error {
 		if _, _, err := eventForUser(tx, chat.Event, u, true); err != nil {

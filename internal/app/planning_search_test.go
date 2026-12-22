@@ -117,6 +117,15 @@ func newPlanTestApp(t *testing.T, guests ...Guest) (*app, Event) {
 	if err := a.db.Create(&EventRow{ID: 1, Org: 1, Title: "测试活动", Owner: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
+	for _, guest := range guests {
+		user := User{ID: guest.ID, Username: "plan_u" + strconv.Itoa(guest.ID), Name: guest.Name}
+		if err := a.db.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := a.db.Create(&EventGuest{Event: 1, UID: guest.ID, Place: encode(guest.Place)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	return a, Event{ID: 1, Org: 1, Owner: 1, Title: "测试活动", Guests: guests}
 }
 
@@ -395,7 +404,6 @@ func TestReuseDoesNotBypassBudgetOrRating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded.Guests = guests
 	if loaded.Result == nil || len(loaded.Result.Candidates) < 2 {
 		t.Fatalf("initial result = %+v, want at least 2 candidates", loaded.Result)
 	}
@@ -416,7 +424,6 @@ func TestReuseDoesNotBypassBudgetOrRating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reloaded.Guests = guests
 	legacy := reloaded
 	legacy.Result = &Result{
 		Options: Options{Keyword: "美食", Count: 2, Sort: "balanced"},
@@ -465,7 +472,6 @@ func TestPlanEnforcesExclusiveBoundsAndDoesNotReuseUnfilteredCandidates(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded.Guests = guests
 	filtered, err := a.plan(context.Background(), admin, loaded, Options{
 		Keyword: "美食", Count: 3, Reuse: true,
 		MinRating: 4.5, MinRatingExclusive: true,

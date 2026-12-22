@@ -61,7 +61,6 @@ func TestPlansAreKeptAndSwitchable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded.Guests = guests
 	food, err := a.plan(context.Background(), admin, loaded, Options{Keyword: "牛New寿喜烧"})
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +108,6 @@ func TestPlansAreKeptAndSwitchable(t *testing.T) {
 		t.Fatalf("event active plan = %d, want %d", row.ActivePlan, ktvPlanID)
 	}
 
-	switched.Guests = guests
 	_, err = a.plan(context.Background(), admin, switched, Options{
 		Keyword: "KTV", Sort: "mean", Reuse: true,
 		Count: switched.Result.Options.Count, MinRating: switched.Result.Options.MinRating,
@@ -138,56 +136,84 @@ func TestPlansAreKeptAndSwitchable(t *testing.T) {
 	}
 }
 
-func TestGuestChangeClearsSavedPlans(t *testing.T) {
+func TestGuestChangesMarkPlansStaleIndependently(t *testing.T) {
 	guests := planTestGuests()
 	a, event := newPlanTestApp(t, guests...)
 	a.maps = fakeMultiPlanMaps(guests)
-	for _, user := range []User{
-		{ID: 1, Username: "plan_u1", Name: "muzimu"},
-		{ID: 2, Username: "plan_u2", Name: "Mia"},
-	} {
-		if err := a.db.Create(&user).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, guest := range guests {
-		if err := a.db.Create(&EventGuest{Event: event.ID, UID: guest.ID, Place: encode(guest.Place)}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
 	admin := actor{ID: 1, Admin: true}
-	if _, err := a.plan(context.Background(), admin, event, Options{Keyword: "KTV"}); err != nil {
-		t.Fatal(err)
+	load := func() Event {
+		t.Helper()
+		e, err := a.loadEvent(event.ID, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
 	}
-	loaded, err := a.loadEvent(event.ID, admin)
+	chat := ChatLog{Event: event.ID, UID: admin.ID, Question: "KTV"}
+	first, err := a.planWithQuestion(t.Context(), admin, event, Options{Keyword: "KTV"}, &chat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.plan(context.Background(), admin, loaded, Options{Keyword: "牛New寿喜烧"}); err != nil {
-		t.Fatal(err)
+	place := guests[1].Place
+	place.Mode = "driving"
+	savePlaceTestGuest(t, a, event.ID, 2, place)
+	changed := load()
+	if !changed.Stale || len(changed.Plans) != 1 || !changed.Plans[0].Stale || changed.Result == nil || len(changed.Chats) != 1 {
+		t.Fatalf("mode change lost the plan or chat, or did not mark it stale: %+v", changed)
+	}
+	savePlaceTestGuest(t, a, event.ID, 2, guests[1].Place)
+	if restored := load(); restored.Stale || restored.Plans[0].Stale {
+		t.Fatal("restoring the travel mode did not restore the plan")
 	}
 
-	place := guests[0].Place
+	place = guests[0].Place
 	place.Location = "116.320000,40.070000"
-	request := httptest.NewRequest("POST", "/api/event/1/guest", strings.NewReader(encode(object{"User": 1, "Place": place})))
-	request.SetPathValue("id", "1")
-	if _, err := a.guest(request, admin); err != nil {
+	savePlaceTestGuest(t, a, event.ID, 1, place)
+	options := first.Options
+	options.Reuse = true
+	second, err := a.plan(t.Context(), admin, load(), options)
+	if err != nil {
 		t.Fatal(err)
+	}
+	latest := load()
+	if len(latest.Plans) != 2 || latest.Stale || latest.Plans[0].Stale || !latest.Plans[1].Stale || latest.CurrentPlan != first.planID {
+		t.Fatalf("new location should produce a separate fresh plan: %+v", latest)
 	}
 
-	var plans int64
-	if err := a.db.Model(&EventPlan{}).Where("event = ?", event.ID).Count(&plans).Error; err != nil {
+	place = guests[0].Place
+	place.Label = "改名后的家"
+	savePlaceTestGuest(t, a, event.ID, 1, place)
+	restored := load()
+	if restored.ActivePlan != second.planID || !restored.Stale || !restored.Plans[0].Stale || restored.Plans[1].Stale {
+		t.Fatalf("restoring location should reverse stale flags and keep selection: %+v", restored)
+	}
+	request := httptest.NewRequest("POST", "/api/event/1/plan", strings.NewReader(encode(object{"Plan": first.planID})))
+	request.SetPathValue("id", "1")
+	response, err := a.selectPlan(request, admin)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if plans != 0 {
-		t.Fatalf("plans after guest change = %d, want 0", plans)
+	if switched := response.(Event); switched.Stale || len(switched.Chats) != 1 || switched.Chats[0].ID != chat.ID {
+		t.Fatalf("switching to restored plan should recover its chat: %+v", switched)
 	}
-	var row EventRow
-	if err := a.db.First(&row, event.ID).Error; err != nil {
-		t.Fatal(err)
+}
+
+func TestGuestHashUsesRouteInputs(t *testing.T) {
+	guests := planTestGuests()
+	want := guestHash(guests)
+	reordered := []Guest{guests[1], guests[0]}
+	reordered[0].Place.Location += "0"
+	reordered[0].Place.Mode = "transit"
+	if guestHash(reordered) != want {
+		t.Fatal("order, default mode and coordinate formatting should not affect plans")
 	}
-	if row.Result != "" || row.ActivePlan != 0 {
-		t.Fatalf("event after guest change = result %q active %d, want cleared", row.Result, row.ActivePlan)
+	if guestHash(append(guests, Guest{ID: 3})) == want {
+		t.Fatal("adding a participant must affect plans even before choosing a location")
+	}
+	strategy := 0
+	guests[1].Place.Strategy = &strategy
+	if guestHash(guests) == want {
+		t.Fatal("transit strategy should affect plans")
 	}
 }
 
@@ -235,7 +261,7 @@ func TestPlanKeepsOnlyRecentPlans(t *testing.T) {
 }
 
 func TestBackfillEventPlansMigratesLegacyResult(t *testing.T) {
-	a, event := newPlanTestApp(t)
+	a, event := newPlanTestApp(t, planTestGuests()...)
 	legacy := Result{Options: Options{Keyword: "KTV", Count: 5, Sort: "balanced"}, Candidates: []Candidate{{Place: Place{ID: "ktv-1", Name: "旧方案"}}}}
 	if err := a.db.Model(&EventRow{}).Where("id = ?", event.ID).Update("result", encode(legacy)).Error; err != nil {
 		t.Fatal(err)
@@ -250,7 +276,7 @@ func TestBackfillEventPlansMigratesLegacyResult(t *testing.T) {
 	if err := a.db.Where("event = ?", event.ID).Find(&plans).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 1 || plans[0].Title != "KTV" {
+	if len(plans) != 1 || plans[0].Title != "KTV" || plans[0].GuestHash != guestHash(event.Guests) {
 		t.Fatalf("backfilled plans = %+v, want one KTV plan", plans)
 	}
 	var row EventRow
@@ -266,6 +292,16 @@ func TestBackfillEventPlansMigratesLegacyResult(t *testing.T) {
 	}
 	if len(loaded.Plans) != 1 || loaded.ActivePlan != plans[0].ID || loaded.Result == nil || loaded.Result.Options.Keyword != "KTV" {
 		t.Fatalf("loaded event = plans %+v active %d result %+v", loaded.Plans, loaded.ActivePlan, loaded.Result)
+	}
+	place := event.Guests[0].Place
+	place.Mode = "walking"
+	savePlaceTestGuest(t, a, event.ID, 1, place)
+	if err := backfillEventPlans(a.db); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := a.loadEvent(event.ID, actor{ID: 1})
+	if err != nil || !changed.Stale {
+		t.Fatalf("repeated migration should preserve original trip inputs: stale=%v err=%v", changed.Stale, err)
 	}
 }
 
@@ -307,7 +343,6 @@ func TestReuseRetriesMissingRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded.Guests = guests
 	failing.Store(false)
 	retried, err := a.plan(context.Background(), admin, loaded, Options{
 		Keyword: "KTV", Sort: "mean", Reuse: true,

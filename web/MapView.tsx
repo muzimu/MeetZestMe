@@ -306,6 +306,7 @@ function SchematicMap({ event, candidate, selectedGuest, runs }: MapProps & { ru
             })
             return offsetLine(pixels, offset)
           })
+          if (event.Stale && points.length < 2) return null
           const to = destination || centerPoint || from
           const curve =
             points.length > 1
@@ -346,7 +347,7 @@ function SchematicMap({ event, candidate, selectedGuest, runs }: MapProps & { ru
             <div>
               <b>{guest.Name}</b>
               <small>{guest.Place?.Label || guest.Place?.Name}</small>
-              {candidate && <em>{route?.Error ? '暂无路线' : `${Math.round((route?.Seconds || 0) / 60)} 分钟`}</em>}
+              {route && <em>{route.Error ? '暂无路线' : `${Math.round(route.Seconds / 60)} 分钟`}</em>}
             </div>
           </div>
         )
