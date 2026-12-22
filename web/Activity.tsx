@@ -49,7 +49,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { api, ApiError, type ChatPacket, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat } from './api.ts'
+import { api, ApiError, type ChatPacket, defaultCandidateCount, errorMessage, quickChatIntent, session, streamLocalChat, streamPlatformChat } from './api.ts'
 import MapView from './MapView.tsx'
 import { EventVisibilityBadge, EventVisibilityModal, formatDate, timeAgo } from './Events.tsx'
 import {
@@ -88,7 +88,7 @@ const sortOptions = [
 ]
 const defaultOptions: SearchOptions = {
   keyword: '',
-  count: 5,
+  count: defaultCandidateCount,
   sort: 'balanced',
   minRating: 0,
   minRatingExclusive: false,
@@ -123,7 +123,7 @@ function normalizeOptions(raw: Partial<SearchOptions>) {
     ...defaultOptions,
     ...raw,
     keyword: raw.keyword || '',
-    count: raw.count || 5,
+    count: Math.max(defaultCandidateCount, raw.count || 0),
     sort: raw.sort || 'balanced',
     minRating: raw.minRating || 0,
     minRatingExclusive: !!raw.minRatingExclusive && Number(raw.minRating) > 0,
@@ -884,10 +884,8 @@ export default function Activity({
     setEvent(data)
     if (changedPlan) {
       setActivePreset('')
-      if (!chatting) {
-        setLive(null)
-        setQuestion('')
-      }
+      setLive((previous) => (previous?.plan === data.ActivePlan ? previous : null))
+      setQuestion('')
       if (!data.Result) {
         setOptions({ ...defaultOptions })
         setManualOptions({})
@@ -926,17 +924,18 @@ export default function Activity({
     fetchEvent(true)
   }, [eventId])
   useEffect(() => {
-    if (!event || chatting) return
+    if (!event) return
     const plans = new Set(event.Plans.map((plan) => plan.ID))
-    const retained = localHistory.filter((turn) => plans.has(turn.plan))
-    if (retained.length !== localHistory.length) setLocalHistory(retained)
+    setLocalHistory((previous) => previous.filter((turn) => plans.has(turn.plan)))
+  }, [event?.Plans])
+  useEffect(() => {
     try {
-      if (retained.length) sessionStorage.setItem(historyKey, JSON.stringify(retained))
+      if (localHistory.length) sessionStorage.setItem(historyKey, JSON.stringify(localHistory))
       else sessionStorage.removeItem(historyKey)
     } catch {
       // 隐私浏览或存储空间不足时，仍可在当前页面继续对话。
     }
-  }, [historyKey, event?.Plans, localHistory, chatting])
+  }, [historyKey, localHistory])
   useEffect(() => {
     if (!event || busy || managerOpen || settingsOpen || removePlan) return
     let cancelled = false
@@ -993,7 +992,7 @@ export default function Activity({
   }
   async function runSearch() {
     if (busy) return
-    const payload = { ...options, count: Number(options.count) || 5, minRating: Number(options.minRating) || 0, reuse: false }
+    const payload = { ...options, count: Number(options.count) || defaultCandidateCount, minRating: Number(options.minRating) || 0, reuse: false }
     setSearching(true)
     setSearchError('')
     setHighlightGuest(null)
@@ -1067,7 +1066,20 @@ export default function Activity({
     let finished = false
     let targetPlan = event.ActivePlan
     let switching: Promise<EventDetail | null> | undefined
-    function handlePacket({ status, text, done, error, plan }: ChatPacket) {
+    let pending: ChatTurn | undefined
+    function handlePacket({ status, text, done, error, plan, intent, preferences }: ChatPacket) {
+      if (plan && localAI.enabled) {
+        const turn: ChatTurn = {
+          plan: Number(plan), intent, preferences, question: content, answer: '', model: localAI.model,
+          time: Math.floor(Date.now() / 1000), uid: me.id, name: me.name, avatar: me.avatar, local: true,
+        }
+        pending = turn
+        setLocalHistory((previous) => [
+          ...previous.filter((item) => item.plan !== turn.plan),
+          ...previous.filter((item) => item.plan === turn.plan).slice(-24),
+          turn,
+        ])
+      }
       if (plan && Number(plan) !== targetPlan) {
         targetPlan = Number(plan)
         setLive((previous) => previous && { ...previous, plan: targetPlan })
@@ -1091,23 +1103,11 @@ export default function Activity({
           manualOptions,
         )
         if (streamError) throw new ApiError(streamError)
-        setLocalHistory((previous) => [
-          ...previous,
-          {
-            plan: response.plan,
-            intent: response.intent,
-            venueOrder: response.venueOrder,
-            preferences: response.preferences,
-            name: me.name,
-            question: content,
-            answer: response.answer,
-            model: localAI.model,
-            time: Math.floor(Date.now() / 1000),
-            uid: state.uid,
-            avatar: me.avatar,
-            local: true,
-          },
-        ])
+        setLocalHistory((previous) =>
+          previous.map((turn) =>
+            turn === pending ? { ...turn, answer: response.answer, venueOrder: response.venueOrder } : turn,
+          ),
+        )
       } else {
         await streamPlatformChat(eventId, payload, handlePacket)
         if (streamError) throw new ApiError(streamError)
@@ -1151,6 +1151,10 @@ export default function Activity({
       </div>
     )
   const showingLive = live && live.plan === event.ActivePlan
+  const visibleTurns = showingLive
+    ? turns.filter((turn) => !(turn.uid === me.id && turn.question === live.question && !!turn.local === live.local &&
+        (!turn.answer || (chatting && turn.answer === live.answer))))
+    : turns
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
   const canManage = event.Org === 0 ? event.Owner === state.uid : state.admin || event.Owner === state.uid
   return (
@@ -1279,7 +1283,7 @@ export default function Activity({
                   <p>{viewedPlan ? '可以问我哪家更合适，或调整条件再找一批。' : '点下面的聚会灵感，或直接告诉我想玩什么。'}</p>
                 </div>
               )}
-              {turns.filter((turn) => !(showingLive && turn.uid === me.id && turn.question === live.question && !turn.answer)).map((turn, index) => (
+              {visibleTurns.map((turn, index) => (
                 <div className="chat-turn" key={`${turn.time}-${index}`}>
                   <ChatQuestion turn={turn} me={me} />
                   <div className="chat-answer">
@@ -1361,7 +1365,7 @@ export default function Activity({
               />
               <div className="composer-foot">
                 <small>
-                  {quickChatIntent(event, question, options)?.intent === 'sort' ? '直接排序 · 不扣额度' : localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
+                  {quickChatIntent(event, question, options, manualOptions)?.intent === 'sort' ? '直接排序 · 不扣额度' : localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
                 </small>
                 <Button type="submit" loading={chatting} icon={localAI.enabled ? Sparkles : Send} className="send-btn" disabled={busy}>
                   {localAI.enabled ? '本地 AI 帮我选' : '让 AI 帮我选地方'}
@@ -1484,7 +1488,7 @@ export default function Activity({
                   <Settings2 size={16} />
                   <b>搜索条件</b>
                   <small>
-                    关键词「{options.keyword || '由 AI 识别'}」· {options.traffic ? '路线锚点' : '地理中心'} · 取前{' '}
+                    关键词「{options.keyword || '由 AI 识别'}」· {options.traffic ? '路线锚点' : '地理中心'} · 新搜索取前{' '}
                     {options.count} 个{options.minRating > 0 ? ` · ${ratingLabel(options.minRating, options.minRatingExclusive)}` : ''}
                     {budgetLabel(options.minCost, options.maxCost, options.minCostExclusive, options.maxCostExclusive)
                       ? ` · ${budgetLabel(options.minCost, options.maxCost, options.minCostExclusive, options.maxCostExclusive)}`
@@ -1511,7 +1515,7 @@ export default function Activity({
                         value={options.count}
                         onChange={(event) => editOption('count', Number(event.target.value))}
                       >
-                        {[3, 5, 8, 10, 15, 20].map((value) => (
+                        {Array.from(new Set([3, 5, 8, 10, 15, 20, options.count])).sort((a, b) => a - b).map((value) => (
                           <option value={value} key={value}>
                             前 {value} 个
                           </option>

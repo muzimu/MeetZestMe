@@ -370,7 +370,7 @@ export default function App() {
     case 'activity':
       page = (
         <Activity
-          key={route.id}
+          key={state.uid + ":" + route.id}
           state={state}
           eventId={Number(route.id)}
           navigate={navigate}

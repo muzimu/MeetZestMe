@@ -539,7 +539,8 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, erro
 	if intent == "" && patch.Reuse != nil && !*patch.Reuse && patch.Keyword != nil {
 		intent = "search"
 	}
-	opts.Reuse = intent != "search" && intent != "refresh" && e.Result != nil && !e.Stale && sameReuseOptions(opts, e.Result.Options)
+	opts.Reuse = intent != "search" && intent != "refresh" && e.ActivePlan > 0 && !e.Stale &&
+		e.Result != nil && len(e.Result.Candidates) > 0 && sameReuseOptions(opts, e.Result.Options)
 	if opts.Reuse {
 		if intent == "" || intent == "refine" {
 			intent = "followup"
@@ -552,6 +553,13 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, erro
 			intent = "search"
 		} else {
 			intent = "refine"
+		}
+	}
+	// 先判定是否复用，避免把旧方案的少量候选带到新搜索，或因默认数量变化把追问变成搜索。
+	if !opts.Reuse && e.Result != nil {
+		inherited := in.Manual != nil && !in.Manual.Count || in.Manual == nil && opts.Count == e.Result.Options.Count
+		if inherited {
+			opts.Count = max(defaultCandidateCount, opts.Count)
 		}
 	}
 	if !opts.Reuse && strings.TrimSpace(opts.Keyword) == "" {

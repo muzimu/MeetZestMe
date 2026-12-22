@@ -271,7 +271,10 @@ func TestResolveIntentAppliesStructuredPriority(t *testing.T) {
 			Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", MinCost: 60, MaxCost: 120, Traffic: true},
 			Manual:   &manualOptions{},
 		}
-		opts, err := resolveIntent(intentTestEvent(existing), in, intentPatch{
+		existing.Candidates = []Candidate{{Place: Place{Name: "甲店"}}}
+		event := intentTestEvent(existing)
+		event.ActivePlan = 1
+		opts, err := resolveIntent(event, in, intentPatch{
 			Reuse: intentPointer(true), Sort: intentPointer("mean"),
 		})
 		if err != nil {

@@ -6,7 +6,16 @@ interface LocalAI {
   model: string
 }
 
-export type ChatPacket = { plan?: number | string; status?: string; text?: string; error?: string; done?: boolean }
+export const defaultCandidateCount = 5
+export type ChatPacket = {
+  plan?: number | string
+  intent?: ChatIntent
+  preferences?: ChatPreferences
+  status?: string
+  text?: string
+  error?: string
+  done?: boolean
+}
 type ChatHandler = (packet: ChatPacket) => void
 
 type ChatContext = Pick<EventDetail, 'ID' | 'Title' | 'Chats'> & {
@@ -500,7 +509,7 @@ function normalizeClientOptions(raw: Partial<SearchOptions> = {}): SearchOptions
   return {
     keyword: String(raw.keyword || ''),
     brand: raw.brand || undefined,
-    count: Number(raw.count) || 5,
+    count: Number(raw.count) || defaultCandidateCount,
     sort: raw.sort && SORT_VALUES.includes(raw.sort) ? raw.sort : 'balanced',
     minRating: Number(raw.minRating) || 0,
     minRatingExclusive: !!raw.minRatingExclusive,
@@ -647,12 +656,16 @@ function resolveLocalOptions(
   applyLocalIntent(options, patch, blocked)
   let intent = patch.intent
   if (!intent && patch.reuse === false && patch.keyword) intent = 'search'
-  options.reuse = !!event.Result?.Candidates.length && !event.Stale && intent !== 'search' && intent !== 'refresh' &&
+  options.reuse = !!event.ActivePlan && !!event.Result?.Candidates.length && !event.Stale && intent !== 'search' && intent !== 'refresh' &&
     sameReuseOptions(options, event.Result.Options)
   if (options.reuse) {
     if (!intent || intent === 'refine') intent = patch.sort ? 'sort' : 'followup'
   } else if (intent !== 'refresh') {
     intent = !event.Result || options.keyword !== previousKeyword || intent === 'search' ? 'search' : 'refine'
+  }
+  if (!options.reuse && event.Result) {
+    const inherited = manual ? !manual.count : options.count === event.Result.Options.count
+    if (inherited) options.count = Math.max(defaultCandidateCount, options.count)
   }
   if (!options.reuse && !options.keyword.trim()) throw new ApiError('请简要说明想去的地点类型')
   validateLocalOptions(options)
@@ -665,12 +678,19 @@ const quickSorts = new Map([
   ['最远优先', 'balanced'], ['按最长用时排序', 'balanced'],
 ])
 
-export function quickChatIntent(event: ChatContext, question: string, options: Partial<SearchOptions>): IntentPatch | undefined {
+export function quickChatIntent(
+  event: ChatContext,
+  question: string,
+  options: Partial<SearchOptions>,
+  manual?: ManualOptions,
+): IntentPatch | undefined {
   if (!event.ActivePlan || event.Stale || !event.Result?.Candidates.length) return
   const text = question.trim().replace(/[。！!]+$/, '')
   const sort = quickSorts.get(text)
   const base = {reject: false, constraints: {}, inferred: {}}
-  if (sort && sameReuseOptions(options, event.Result.Options)) return {...base, intent: 'sort', sort}
+  if (sort && sameReuseOptions(baseIntentOptions(event, options, manual).options, event.Result.Options)) {
+    return { ...base, intent: 'sort', sort }
+  }
   if (['换一批', '再换一批', '换一批地点'].includes(text)) return {...base, intent: 'refresh'}
 }
 
@@ -735,7 +755,7 @@ export async function streamLocalChat(
     需求: question,
   }
   onEvent({ status: '正在理解聚会需求…' })
-  const patch = quickChatIntent(event, question, options) ?? await localIntent(config, [
+  const patch = quickChatIntent(event, question, options, manual) ?? await localIntent(config, [
     { role: 'system', content: localPlannerPrompt },
     ...history,
     { role: 'user', content: JSON.stringify(userData) },
@@ -751,9 +771,9 @@ export async function streamLocalChat(
   if (!Number.isSafeInteger(plan) || plan < 1 || (resolved.reuse && plan !== event.ActivePlan)) {
     throw new ApiError('方案已变化，请刷新后重试')
   }
-  onEvent({plan})
+  onEvent({ plan, intent, preferences })
   if (!Array.isArray(toolOutput.venues) || !toolOutput.venues.length) throw new ApiError('没有可用的候选地点')
-  const venues = resolved.reuse ? toolOutput.venues : toolOutput.venues.slice(0, 5)
+  const venues = resolved.reuse ? toolOutput.venues : toolOutput.venues.slice(0, defaultCandidateCount)
   const venueOrder: string[] = venues.map((venue) => venue.地点)
   const context = { plan, intent, preferences, venueOrder, toolOutput, calls: [{ name: toolName, args: toolArgs }] }
   if (intent === 'sort') {
@@ -785,11 +805,13 @@ export async function streamLocalChat(
   })
   const type = response.headers.get('content-type') || ''
   let answer = ''
+  let truncated = false
   if (type.includes('text/event-stream')) {
     await readSSE(response, ({ data }) => {
       if (data === '[DONE]') return
       try {
         const packet = JSON.parse(data)
+        if (packet.choices?.[0]?.finish_reason === 'length') truncated = true
         const delta = packet.choices?.[0]?.delta?.content
         if (delta) {
           answer += delta
@@ -799,10 +821,12 @@ export async function streamLocalChat(
     })
   } else {
     const data = await response.json()
+    truncated = data.choices?.[0]?.finish_reason === 'length'
     answer = data.choices?.[0]?.message?.content || ''
     if (!answer) throw new ApiError('你的模型没有返回回答')
     onEvent({ text: answer })
   }
+  if (truncated) throw new ApiError('你的模型回答被截断，请重试')
   if (!answer) throw new ApiError('你的模型流式响应中断，请重试')
   if (resolved.reuse) return {...context, answer}
   const text = normalizeVenueText(answer)

@@ -111,7 +111,8 @@ func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error
 		if err != nil {
 			return err
 		}
-		if chat.ID == 0 {
+		newTurn := chat.ID == 0
+		if newTurn {
 			if err := tx.Create(&chat).Error; err != nil {
 				return err
 			}
@@ -120,7 +121,7 @@ func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error
 				return err
 			}
 		}
-		if len(changes) > 0 {
+		if newTurn && len(changes) > 0 {
 			memory := mergePreferences(readPreferences(plan.Preferences), changes)
 			if err := tx.Model(&plan).Update("preferences", encode(memory)).Error; err != nil {
 				return err

@@ -47,12 +47,13 @@ type Result struct {
 }
 
 const (
-	maxSearchRadius    = 50000
-	maxEventPlans      = 12
-	minAnchorSpacing   = 1500.0
-	maxExtraAnchors    = 6
-	maxTransitStations = 6
-	anchorSearchRadius = 3000
+	defaultCandidateCount = 5
+	maxSearchRadius       = 50000
+	maxEventPlans         = 12
+	minAnchorSpacing      = 1500.0
+	maxExtraAnchors       = 6
+	maxTransitStations    = 6
+	anchorSearchRadius    = 3000
 )
 
 func (c *Candidate) measure() {
@@ -289,7 +290,7 @@ func validSort(strategy string) bool {
 
 func validateOptions(opts *Options, e Event) error {
 	if opts.Count == 0 {
-		opts.Count = 5
+		opts.Count = defaultCandidateCount
 	}
 	if opts.Sort == "" {
 		opts.Sort = "balanced"
@@ -859,7 +860,7 @@ func (m *mapClient) nearbyFiltered(ctx context.Context, keyword, center string, 
 }
 
 func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius int, minRating float64, count int) ([]Place, bool, error) {
-	return m.nearbyFiltered(ctx, keyword, center, radius, Options{MinRating: minRating}, count)
+	return m.nearbyFiltered(ctx, keyword, center, radius, Options{Keyword: keyword, MinRating: minRating}, count)
 }
 
 func (a *app) plan(ctx context.Context, u actor, e Event, opts Options) (*Result, error) {
@@ -926,7 +927,7 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		}
 		return result, nil
 	}
-	if opts.Reuse && e.Result != nil && searchBrand(opts) == "" &&
+	if opts.Reuse && !e.Stale && e.Result != nil && searchBrand(opts) == "" &&
 		opts.Keyword == e.Result.Options.Keyword && opts.MinRating == e.Result.Options.MinRating &&
 		opts.MinRatingExclusive == e.Result.Options.MinRatingExclusive &&
 		opts.MinCost == e.Result.Options.MinCost && opts.MaxCost == e.Result.Options.MaxCost &&

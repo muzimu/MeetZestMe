@@ -423,7 +423,7 @@ func messages(system string, e Event, in chatInput, candidates []Candidate) []ob
 }
 
 func recommendationVenues(result *Result) []Candidate {
-	return result.Candidates[:min(5, len(result.Candidates))]
+	return result.Candidates[:min(defaultCandidateCount, len(result.Candidates))]
 }
 
 // Keep streamed and saved replies consistent if a provider skips a venue.
@@ -578,7 +578,10 @@ func readStream(body io.Reader, emit func(string) error) (string, error) {
 		if gjson.Get(line, "error").Exists() {
 			return "", bad("模型响应错误")
 		}
-		if gjson.Get(line, "choices.0.finish_reason").String() == "stop" {
+		switch gjson.Get(line, "choices.0.finish_reason").String() {
+		case "length":
+			return "", bad("模型回答被截断，请重试")
+		case "stop":
 			finished = true
 		}
 		delta := gjson.Get(line, "choices.0.delta.content").String()
