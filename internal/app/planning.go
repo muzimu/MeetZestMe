@@ -16,9 +16,10 @@ import (
 )
 
 type Options struct {
-	Brand              string `json:"brand,omitempty"`
+	Brand              string   `json:"brand,omitempty"`
 	excluded           map[string]bool
-	Keyword            string  `json:"keyword"`
+	Keyword            string   `json:"keyword"`
+	Keywords           []string `json:"keywords,omitempty"`
 	Count              int     `json:"count,omitempty"`
 	Sort               string  `json:"sort,omitempty"`
 	MinRating          float64 `json:"minRating,omitempty"`
@@ -933,6 +934,50 @@ func (m *mapClient) nearbyFiltered(ctx context.Context, keyword, center string, 
 	}
 }
 
+// 点名的多个地点各搜一次，再轮流取候选，让每个关键词都有机会进入前排。
+func (m *mapClient) namedVenues(ctx context.Context, center string, radius int, opts Options) ([]Place, bool) {
+	var queues [][]Place
+	found := false
+	for _, keyword := range opts.Keywords {
+		scoped := opts
+		scoped.Keyword, scoped.Brand = keyword, ""
+		venues, hit, err := m.nearbyFiltered(ctx, keyword, center, radius, scoped, candidatePoolLimit(opts.Count))
+		if err != nil {
+			log.Printf("named search keyword=%q failed: %v", keyword, err)
+			continue
+		}
+		found = found || hit
+		queues = append(queues, venues)
+	}
+	return regionalPool(queues, opts), found
+}
+
+// 每个点名关键词至少保留一个名称匹配的候选在前排，其余保持排序结果。
+func keepNamedFirst(candidates []Candidate, keywords []string) []Candidate {
+	var named, rest []Candidate
+	taken := map[string]bool{}
+	for _, keyword := range keywords {
+		name := normalizedName(keyword)
+		if name == "" {
+			continue
+		}
+		for _, candidate := range candidates {
+			key := placeKey(candidate.Place)
+			if !taken[key] && strings.Contains(normalizedName(candidate.Place.Name), name) {
+				taken[key] = true
+				named = append(named, candidate)
+				break
+			}
+		}
+	}
+	for _, candidate := range candidates {
+		if !taken[placeKey(candidate.Place)] {
+			rest = append(rest, candidate)
+		}
+	}
+	return append(named, rest...)
+}
+
 func (m *mapClient) nearby(ctx context.Context, keyword, center string, radius int, minRating float64, count int) ([]Place, bool, error) {
 	return m.nearbyFiltered(ctx, keyword, center, radius, Options{Keyword: keyword, MinRating: minRating}, count)
 }
@@ -1024,14 +1069,20 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		}
 		center, radius, anchors := region.center, region.radius, region.anchors
 		result.Center = center
-		venues, found, err := a.maps.nearbyFiltered(ctx, opts.Keyword, center, radius, opts, opts.Count)
-		if err != nil {
-			return nil, err
+		var venues []Place
+		var found bool
+		if len(opts.Keywords) > 0 {
+			venues, found = a.maps.namedVenues(ctx, center, radius, opts)
+		} else {
+			venues, found, err = a.maps.nearbyFiltered(ctx, opts.Keyword, center, radius, opts, opts.Count)
+			if err != nil {
+				return nil, err
+			}
 		}
 		result.Venues = venues
 		log.Printf("plan event=%d keyword=%q requested=%d primary=%d anchors=%d", e.ID, opts.Keyword, opts.Count, len(result.Venues), len(anchors))
 		areaKeyword := opts.Keyword
-		if len(result.Venues) > 0 && len(result.Venues) < opts.Count && searchBrand(opts) == "" {
+		if len(result.Venues) > 0 && len(result.Venues) < opts.Count && searchBrand(opts) == "" && len(opts.Keywords) == 0 {
 			for _, keyword := range relatedKeywords(result.Venues, opts.Keyword) {
 				if len(result.Venues) >= opts.Count {
 					break
@@ -1047,7 +1098,7 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 				log.Printf("plan expansion event=%d keyword=%q via=%q added=%d total=%d", e.ID, opts.Keyword, keyword, added, len(result.Venues))
 			}
 		}
-		if opts.Traffic && len(anchors) > 0 {
+		if opts.Traffic && len(anchors) > 0 && len(opts.Keywords) == 0 {
 			regions := [][]Place{result.Venues}
 			searchKeyword := areaKeyword
 			pages := 1
@@ -1070,6 +1121,9 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 			log.Printf("plan regional search event=%d regions=%d pool=%d", e.ID, len(regions), len(result.Venues))
 		}
 		if len(result.Venues) == 0 {
+			if len(opts.Keywords) > 0 {
+				return nil, bad("50 公里内没有找到点名的地点，试试其他店名")
+			}
 			if len(opts.excluded) > 0 {
 				return nil, bad("没有找到符合条件的新地点，试试放宽筛选或换个关键词")
 			}
@@ -1118,6 +1172,7 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		result.Candidates[i].measure()
 	}
 	orderCandidates(result.Candidates, result.Options.Sort)
+	result.Candidates = keepNamedFirst(result.Candidates, opts.Keywords)
 	if len(result.Candidates) > opts.Count {
 		result.Candidates = result.Candidates[:opts.Count]
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -46,6 +47,7 @@ type intentPatch struct {
 	Preferences      map[string]string
 	Reject           bool
 	Keyword          *string
+	Keywords         []string
 	Sort             *string
 	Reuse            *bool
 	Traffic          *bool
@@ -261,7 +263,7 @@ func preferenceKey(name string) bool {
 func decodeIntent(content []byte) (intentPatch, error) {
 	fields, err := decodeObjectFields(content, func(key string) bool {
 		switch key {
-		case "intent", "dependsOnHistory", "brand", "preferences", "reject", "keyword", "sort", "reuse", "traffic", "departure", "constraints", "inferred":
+		case "intent", "dependsOnHistory", "brand", "preferences", "reject", "keyword", "keywords", "sort", "reuse", "traffic", "departure", "constraints", "inferred":
 			return true
 		default:
 			return false
@@ -316,6 +318,21 @@ func decodeIntent(content []byte) (intentPatch, error) {
 		}
 		if keyword != "" {
 			patch.Keyword = &keyword
+		}
+	}
+	if value, ok := fields["keywords"]; ok {
+		var list []string
+		if rawIsNull(value) || json.Unmarshal(value, &list) != nil || len(list) == 0 || len(list) > 5 {
+			return intentPatch{}, errors.New("invalid keywords")
+		}
+		for _, item := range list {
+			item = strings.TrimSpace(item)
+			if item == "" || len([]rune(item)) > 80 {
+				return intentPatch{}, errors.New("invalid keywords")
+			}
+			if !slices.Contains(patch.Keywords, item) {
+				patch.Keywords = append(patch.Keywords, item)
+			}
 		}
 	}
 	if value, ok := fields["sort"]; ok {
@@ -414,7 +431,7 @@ func baseIntentOptions(e Event, in chatInput) (Options, map[string]bool) {
 	if in.Manual != nil {
 		flags := in.Manual
 		if flags.Keyword {
-			opts.Keyword, opts.Brand = in.Options.Keyword, in.Options.Brand
+			opts.Keyword, opts.Brand, opts.Keywords = in.Options.Keyword, in.Options.Brand, nil
 		}
 		if flags.Count {
 			opts.Count = in.Options.Count
@@ -444,7 +461,7 @@ func baseIntentOptions(e Event, in chatInput) (Options, map[string]bool) {
 	}
 	incoming := in.Options
 	if incoming.Keyword != old.Keyword {
-		opts.Keyword, opts.Brand = incoming.Keyword, incoming.Brand
+		opts.Keyword, opts.Brand, opts.Keywords = incoming.Keyword, incoming.Brand, nil
 	}
 	if incoming.Count > 0 && incoming.Count != old.Count {
 		opts.Count = incoming.Count
@@ -515,6 +532,7 @@ func applyInferredFilters(opts *Options, patch constraintPatch, inferred inferre
 
 func sameReuseOptions(opts, existing Options) bool {
 	return opts.Keyword == existing.Keyword && searchBrand(opts) == searchBrand(existing) &&
+		slices.Equal(opts.Keywords, existing.Keywords) &&
 		opts.Count == existing.Count &&
 		opts.MinRating == existing.MinRating &&
 		opts.MinRatingExclusive == existing.MinRatingExclusive &&
@@ -531,8 +549,14 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, erro
 		return chatDecision{}, bad("我只能帮助选择聚会地点和安排出行")
 	}
 	opts, manual := baseIntentOptions(e, in)
+	// 点名多个地点时逐个搜索再对比，不走单关键词修复和品牌过滤。
+	if len(patch.Keywords) > 0 {
+		opts.Keywords, opts.Keyword, opts.Brand = patch.Keywords, "", ""
+		patch.Keyword, patch.Brand = nil, ""
+	}
 	if patch.Keyword != nil && patch.Intent != "compare" && patch.Intent != "followup" && patch.Intent != "sort" {
 		opts.Keyword = repairContextKeyword(in.Question, *patch.Keyword, e)
+		opts.Keywords = nil
 		if opts.Keyword != in.Options.Keyword {
 			opts.Brand = ""
 		}
@@ -572,6 +596,11 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, erro
 			intent = "refine"
 		}
 	}
+	// 点名地点总是新建方案，候选数至少容纳每个关键词。
+	if len(opts.Keywords) > 0 {
+		intent, opts.Reuse = "search", false
+		opts.Count = max(opts.Count, len(opts.Keywords))
+	}
 	// 先判定是否复用，避免把旧方案的少量候选带到新搜索，或因默认数量变化把追问变成搜索。
 	if !opts.Reuse && e.Result != nil {
 		inherited := in.Manual != nil && !in.Manual.Count || in.Manual == nil && opts.Count == e.Result.Options.Count
@@ -579,7 +608,7 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, erro
 			opts.Count = max(defaultCandidateCount, opts.Count)
 		}
 	}
-	if !opts.Reuse && strings.TrimSpace(opts.Keyword) == "" {
+	if !opts.Reuse && strings.TrimSpace(opts.Keyword) == "" && len(opts.Keywords) == 0 {
 		return chatDecision{}, bad("请简要说明想去的地点类型")
 	}
 	if err := validateOptions(&opts, e); err != nil {

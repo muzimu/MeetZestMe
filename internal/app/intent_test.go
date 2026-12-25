@@ -27,6 +27,7 @@ func intentTestEvent(result *Result) Event {
 func TestDecodeIntentStrictSchema(t *testing.T) {
 	content := `{
 		"keyword":"美食",
+		"keywords":["亚舍汤泉","V汤泉"],
 		"sort":"mean",
 		"reuse":true,
 		"traffic":false,
@@ -63,6 +64,9 @@ func TestDecodeIntentStrictSchema(t *testing.T) {
 	if patch.Inferred.MinRating == nil || *patch.Inferred.MinRating != 4.0 {
 		t.Fatalf("unexpected inferred filters: %+v", patch.Inferred)
 	}
+	if len(patch.Keywords) != 2 || patch.Keywords[0] != "亚舍汤泉" || patch.Keywords[1] != "V汤泉" {
+		t.Fatalf("unexpected keywords: %+v", patch.Keywords)
+	}
 
 	invalid := []string{
 		``,
@@ -85,6 +89,12 @@ func TestDecodeIntentStrictSchema(t *testing.T) {
 		`{"departure":"25:00"}`,
 		`{"reuse":"true"}`,
 		`{"dependsOnHistory":"false"}`,
+		`{"keywords":"亚舍汤泉"}`,
+		`{"keywords":null}`,
+		`{"keywords":[]}`,
+		`{"keywords":["亚舍汤泉",1]}`,
+		`{"keywords":["亚舍汤泉",""]}`,
+		`{"keywords":["A","B","C","D","E","F"]}`,
 	}
 	for _, raw := range invalid {
 		if _, err := decodeIntent([]byte(raw)); err == nil {
@@ -303,6 +313,61 @@ func TestResolveIntentAppliesStructuredPriority(t *testing.T) {
 			t.Fatalf("options = %+v, want new maxCost and reuse disabled", opts)
 		}
 	})
+}
+
+func TestResolveIntentSearchesNamedPlaces(t *testing.T) {
+	existing := &Result{Options: Options{
+		Keyword: "汤泉", Count: 2, Sort: "balanced", Traffic: true,
+	}, Candidates: []Candidate{{Place: Place{Name: "甲店"}}}}
+	event := intentTestEvent(existing)
+	event.ActivePlan = 1
+	in := chatInput{
+		Question: "对比一下 亚舍汤泉 V汤泉 九号汤泉",
+		Options:  Options{Keyword: "汤泉", Count: 2, Sort: "balanced", Traffic: true},
+	}
+	decision, err := resolveIntent(event, in, intentPatch{
+		Intent: "compare", Keywords: []string{"亚舍汤泉", "V汤泉", "九号汤泉"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Intent != "search" || decision.Reuse || decision.Keyword != "" || decision.Brand != "" {
+		t.Fatalf("decision = %+v, want fresh named search", decision)
+	}
+	if len(decision.Keywords) != 3 || decision.Count != 3 {
+		t.Fatalf("keywords = %+v, count = %d", decision.Keywords, decision.Count)
+	}
+	// 点名地点优先于界面上的手动关键词。
+	in.Manual = &manualOptions{Keyword: true}
+	in.Options.Keyword = "KTV"
+	decision, err = resolveIntent(event, in, intentPatch{Keywords: []string{"亚舍汤泉"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Keyword != "" || len(decision.Keywords) != 1 {
+		t.Fatalf("decision = %+v, want named search to win over manual keyword", decision)
+	}
+}
+
+func TestKeepNamedFirst(t *testing.T) {
+	candidates := []Candidate{
+		{Place: Place{Name: "路人甲"}}, {Place: Place{Name: "九号汤泉(望京店)"}},
+		{Place: Place{Name: "亚舍汤泉"}}, {Place: Place{Name: "V汤泉"}},
+		{Place: Place{Name: "路人乙"}},
+	}
+	got := keepNamedFirst(candidates, []string{"亚舍汤泉", "V汤泉", "九号汤泉", "查无此店"})
+	want := []string{"亚舍汤泉", "V汤泉", "九号汤泉(望京店)", "路人甲", "路人乙"}
+	if len(got) != len(want) {
+		t.Fatalf("got %d candidates, want %d", len(got), len(want))
+	}
+	for i, name := range want {
+		if got[i].Place.Name != name {
+			t.Fatalf("candidate %d = %q, want %q", i, got[i].Place.Name, name)
+		}
+	}
+	if reordered := keepNamedFirst(candidates, nil); reordered[0].Place.Name != "路人甲" {
+		t.Fatal("empty keywords must keep the sorted order")
+	}
 }
 
 func TestChatMessagesUseLastFourTurnsInOrder(t *testing.T) {

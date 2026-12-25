@@ -228,6 +228,7 @@ test('parseIntentContent strictly validates the structured schema', () => {
   const patch = parseIntentContent(
     JSON.stringify({
       keyword: '美食',
+      keywords: ['亚舍汤泉', 'V汤泉'],
       sort: 'mean',
       reuse: true,
       constraints: {
@@ -239,6 +240,7 @@ test('parseIntentContent strictly validates the structured schema', () => {
     }),
   )
   assert.equal(patch.keyword, '美食')
+  assert.deepEqual(patch.keywords, ['亚舍汤泉', 'V汤泉'])
   assert.equal(patch.constraints.minCost?.exclusive, true)
   assert.equal(patch.constraints.maxCost?.clear, true)
   assert.equal(patch.inferred.minRating, 4)
@@ -263,6 +265,12 @@ test('parseIntentContent strictly validates the structured schema', () => {
     '{"departure":"25:00"}',
     '{"reuse":"true"}',
     '{"dependsOnHistory":"false"}',
+    '{"keywords":"亚舍汤泉"}',
+    '{"keywords":null}',
+    '{"keywords":[]}',
+    '{"keywords":["亚舍汤泉",1]}',
+    '{"keywords":["亚舍汤泉",""]}',
+    '{"keywords":["A","B","C","D","E","F"]}',
   ]
   for (const raw of invalid) {
     assert.throws(() => parseIntentContent(raw), ApiError, raw)

@@ -127,6 +127,7 @@ export interface AppState {
 export interface SearchOptions {
   brand?: string
   keyword: string
+  keywords?: string[]
   count: number
   sort: string
   minRating: number
