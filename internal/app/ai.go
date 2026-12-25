@@ -567,10 +567,20 @@ func (s settings) modelFamily() string {
 
 func (s settings) completion(ctx context.Context, msgs []object, stream bool) (io.ReadCloser, error) {
 	payload := s.completionPayload(msgs, stream, 1800)
-	if (s.providerHost() == "api.deepseek.com" || s.providerHost() == "ai.muzimu.cn") && strings.HasPrefix(s.modelFamily(), "deepseek-") {
-		payload["thinking"] = object{"type": "disabled"}
-	}
+	maps.Copy(payload, s.completionExtras())
 	return s.request(ctx, "/chat/completions", payload)
+}
+
+// 中转的 deepseek 模型会忽略 thinking，需显式关闭推理，避免推理占满 max_tokens 后回答被截断。
+func (s settings) completionExtras() object {
+	if (s.providerHost() == "api.deepseek.com" || s.providerHost() == "ai.muzimu.cn") && strings.HasPrefix(s.modelFamily(), "deepseek-") {
+		extra := object{"thinking": object{"type": "disabled"}}
+		if s.providerHost() == "ai.muzimu.cn" {
+			extra["reasoning_effort"] = "none"
+		}
+		return extra
+	}
+	return nil
 }
 
 // 网关可能改写模型名。仅对已知接口添加专有参数，其他兼容接口优先尝试标准 JSON Mode。

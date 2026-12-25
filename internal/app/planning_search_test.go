@@ -86,7 +86,7 @@ func TestNearbyExpandsRadiusUntilCount(t *testing.T) {
 	if !found || len(venues) != 2 || venues[0].ID != "a" || venues[1].ID != "c" {
 		t.Fatalf("nearby = %+v found=%v, want IDs [a c] and found=true", venues, found)
 	}
-	if want := []int{2500, 10000, 40000}; !slices.Equal(radii, want) {
+	if want := []int{2500, 5000, 10000, 20000}; !slices.Equal(radii, want) {
 		t.Fatalf("radius sequence = %v, want %v", radii, want)
 	}
 }
@@ -106,7 +106,7 @@ func TestNearbyExpandsToFiftyKilometersWhenEmpty(t *testing.T) {
 	if found || len(venues) != 0 {
 		t.Fatalf("nearby = %+v found=%v, want empty and not found", venues, found)
 	}
-	if want := []int{2500, 10000, 40000, 50000}; !slices.Equal(radii, want) {
+	if want := []int{2500, 5000, 10000, 20000, 40000, 50000}; !slices.Equal(radii, want) {
 		t.Fatalf("radius sequence = %v, want %v", radii, want)
 	}
 }
@@ -184,7 +184,7 @@ func TestPlanExpandsSearchToDistantStores(t *testing.T) {
 	if len(result.Candidates) != 5 {
 		t.Fatalf("candidates = %d, want 5", len(result.Candidates))
 	}
-	if want := []int{2500, 10000, 40000}; !slices.Equal(radii, want) {
+	if want := []int{2500, 5000, 10000, 20000, 40000}; !slices.Equal(radii, want) {
 		t.Fatalf("radius sequence = %v, want %v", radii, want)
 	}
 	if result.Options.Sort != "mean" || result.Candidates[0].Place.Name != "牛New寿喜烧(王府井apm店)" {
@@ -201,6 +201,39 @@ func TestPlanExpandsSearchToDistantStores(t *testing.T) {
 	}
 	if saved.Revision != 1 || saved.Stale || saved.Result == "" {
 		t.Fatalf("saved event = revision %d stale %v result length %d", saved.Revision, saved.Stale, len(saved.Result))
+	}
+}
+
+// 汤泉洗浴要能泡汤，不能退化成纯 SPA；店名带“汤泉/洗浴”的店不算 SPA。
+func TestNarrowCategoryKeywordRejectsSPA(t *testing.T) {
+	opts := Options{Keyword: "汤泉洗浴", MinCost: 300}
+	for _, place := range []Place{
+		{Name: "隐逸SPA(辉煌国际店)", Category: "SPA", CategoryGroup: "洗浴推拿场所", Cost: 397},
+		{Name: "一梵FUN柔艺SPA轻奢会所", Category: "SPA", CategoryGroup: "洗浴推拿场所", Cost: 323},
+		{Name: "若歌诗养生", Category: "足疗", CategoryGroup: "洗浴推拿场所", Cost: 480},
+	} {
+		if placeAllowed(place, opts) {
+			t.Fatalf("%q allowed for keyword %q, want rejected", place.Name, opts.Keyword)
+		}
+	}
+	for _, place := range []Place{
+		{Name: "溪溪里汤泉", Category: "洗浴", CategoryGroup: "洗浴推拿场所", Cost: 309},
+		{Name: "汤泉良子(电大店)", Category: "SPA", CategoryGroup: "洗浴推拿场所", Cost: 320},
+		{Name: "清华池(回龙观店)", Category: "洗浴中心", CategoryGroup: "洗浴推拿场所", Cost: 320},
+	} {
+		if !placeAllowed(place, opts) {
+			t.Fatalf("%q rejected for keyword %q, want allowed", place.Name, opts.Keyword)
+		}
+	}
+}
+
+func TestRelatedKeywordsSkipCategoryGroupForNarrowKeyword(t *testing.T) {
+	venues := []Place{{Category: "SPA", CategoryGroup: "美容美发店"}, {Category: "洗浴", CategoryGroup: "洗浴推拿场所"}}
+	if got := relatedKeywords(venues, "汤泉洗浴"); slices.Contains(got, "SPA") || slices.Contains(got, "美容美发店") {
+		t.Fatalf("related keywords = %v, want no SPA or 美容美发店", got)
+	}
+	if got := relatedKeywords(venues, "美食"); slices.Contains(got, "美容美发店") {
+		t.Fatalf("related keywords = %v, want no category group for broad keyword", got)
 	}
 }
 
@@ -279,8 +312,36 @@ func TestPlanReportsFiftyKilometerSearchWhenEmpty(t *testing.T) {
 	if !errors.As(err, &issue) || issue.message != "50 公里内没有找到「牛New寿喜烧」，试试其他关键词" {
 		t.Fatalf("plan error = %v", err)
 	}
-	if want := []int{2500, 10000, 40000, 50000}; !slices.Equal(radii, want) {
+	if want := []int{2500, 5000, 10000, 20000, 40000, 50000}; !slices.Equal(radii, want) {
 		t.Fatalf("radius sequence = %v, want %v", radii, want)
+	}
+}
+
+func TestNearbyReadsLaterPagesForSparseCategory(t *testing.T) {
+	var pages []string
+	m := fakeMapClient(func(r *http.Request) any {
+		page := r.URL.Query().Get("page_num")
+		pages = append(pages, page)
+		// 高德单页 25 条：第一页塞满 SPA，真汤泉落在第二页。
+		if page == "1" {
+			pois := make([]map[string]any, 25)
+			for i := range pois {
+				pois[i] = aroundPOIWithCategory(strconv.Itoa(i), "隐逸SPA", "116.400000,39.900000", 4.8, 397, "SPA")
+			}
+			return aroundBody(pois...)
+		}
+		return aroundBody(aroundPOIWithCategory("x", "溪溪里汤泉", "116.410000,39.900000", 4.6, 309, "洗浴"))
+	})
+
+	venues, _, err := m.nearbyFiltered(context.Background(), "汤泉洗浴", "116.390000,39.900000", 2500, Options{Keyword: "汤泉洗浴", MinCost: 300}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(venues) != 1 || venues[0].Name != "溪溪里汤泉" {
+		t.Fatalf("venues = %+v, want only 溪溪里汤泉 from page 2", venues)
+	}
+	if len(pages) < 2 || pages[0] != "1" || pages[1] != "2" {
+		t.Fatalf("pages = %v, want first radius to read page 1 then 2", pages)
 	}
 }
 
@@ -301,7 +362,7 @@ func TestPlanReportsRatingFilterWithinFiftyKilometers(t *testing.T) {
 	if !errors.As(err, &issue) || issue.message != "50 公里内没有符合条件的地点，试试其他关键词或降低评分要求" {
 		t.Fatalf("plan error = %v", err)
 	}
-	if want := []int{2500, 10000, 40000, 50000}; !slices.Equal(radii, want) {
+	if want := []int{2500, 5000, 10000, 20000, 40000, 50000}; !slices.Equal(radii, want) {
 		t.Fatalf("radius sequence = %v, want %v", radii, want)
 	}
 }

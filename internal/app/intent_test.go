@@ -404,6 +404,24 @@ func TestIntentProviders(t *testing.T) {
 	}
 }
 
+func TestCompletionDisablesRelayReasoning(t *testing.T) {
+	for _, tt := range []struct {
+		url, model string
+		want       bool
+	}{
+		{"https://ai.muzimu.cn", "minimax-code/DeepSeek-Flash", true},
+		{"https://ai.muzimu.cn", "antmaas/deepseek-flash", true},
+		{"https://ai.muzimu.cn", "antmaas/minimax-m4", false},
+		{"https://api.deepseek.com", "deepseek-v4-flash", false},
+	} {
+		got := (settings{URL: tt.url, Model: tt.model}).completionExtras()
+		_, ok := got["reasoning_effort"]
+		if ok != tt.want {
+			t.Errorf("%s %s: reasoning_effort present=%v, want %v", tt.url, tt.model, ok, tt.want)
+		}
+	}
+}
+
 func TestInterpretUsesJSONModeAndFallsBack(t *testing.T) {
 	var requests []map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

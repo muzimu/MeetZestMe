@@ -275,6 +275,11 @@ func poiFacilities(p gjson.Result) string {
 }
 
 func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([]Place, error) {
+	return m.placesPages(ctx, q, center, radius, 1)
+}
+
+// placesPages 取前 page 页 POI；高德单页 25 条，放大半径后命中常散落在后续页。
+func (m *mapClient) placesPages(ctx context.Context, q, center string, radius, pages int) ([]Place, error) {
 	if !valid(q, 80) {
 		return nil, bad("请填写地点关键词")
 	}
@@ -290,23 +295,30 @@ func (m *mapClient) places(ctx context.Context, q, center string, radius int) ([
 		params.Set("radius", strconv.Itoa(radius))
 		params.Set("sortrule", "weight")
 	}
-	data, err := m.get(ctx, path, params)
-	if err != nil {
-		return nil, err
-	}
 	out := []Place{}
-	for _, p := range data.Get("pois").Array() {
-		category, group := poiCategories(p)
-		x := Place{
-			ID: p.Get("id").String(), Name: p.Get("name").String(), Location: p.Get("location").String(), City: p.Get("adcode").String(),
-			CityCode: p.Get("citycode").String(),
-			Address:  p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(),
-			Rating:   p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float(), Category: category, CategoryGroup: group,
-			BusinessArea: poiText(p, "business.business_area"), Features: poiText(p, "business.tag"),
-			OpenHours: poiText(p, "business.opentime_week"), Floor: poiText(p, "indoor.truefloor"), Facilities: poiFacilities(p),
+	for page := 1; page <= max(1, pages); page++ {
+		params.Set("page_num", strconv.Itoa(page))
+		data, err := m.get(ctx, path, params)
+		if err != nil {
+			return nil, err
 		}
-		if x.validate() == nil {
-			out = append(out, x)
+		pois := data.Get("pois").Array()
+		for _, p := range pois {
+			category, group := poiCategories(p)
+			x := Place{
+				ID: p.Get("id").String(), Name: p.Get("name").String(), Location: p.Get("location").String(), City: p.Get("adcode").String(),
+				CityCode: p.Get("citycode").String(),
+				Address:  p.Get("cityname").String() + p.Get("adname").String() + p.Get("address").String(),
+				Rating:   p.Get("business.rating").Float(), Cost: p.Get("business.cost").Float(), Category: category, CategoryGroup: group,
+				BusinessArea: poiText(p, "business.business_area"), Features: poiText(p, "business.tag"),
+				OpenHours: poiText(p, "business.opentime_week"), Floor: poiText(p, "indoor.truefloor"), Facilities: poiFacilities(p),
+			}
+			if x.validate() == nil {
+				out = append(out, x)
+			}
+		}
+		if len(pois) < 25 {
+			break
 		}
 	}
 	return out, nil

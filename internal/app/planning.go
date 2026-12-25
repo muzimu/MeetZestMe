@@ -133,15 +133,18 @@ func placeKey(p Place) string {
 	return p.Name + "@" + p.Location
 }
 
+// relatedKeywords：品类词（如“汤泉洗浴”）限定地点类型，不再拿候选里已有的 SPA 等品类反向扩词。
 func relatedKeywords(venues []Place, original string) []string {
 	seen := map[string]bool{}
 	if keyword := strings.TrimSpace(original); keyword != "" {
 		seen[keyword] = true
 	}
+	_, excluded := excludedCategories(original)
+	open := broadSearchKeyword(original) == ""
 	var out []string
 	add := func(keyword string) {
 		keyword = strings.TrimSpace(keyword)
-		if keyword == "" || seen[keyword] {
+		if keyword == "" || seen[keyword] || slices.Contains(excluded, strings.ToLower(keyword)) {
 			return
 		}
 		seen[keyword] = true
@@ -149,9 +152,35 @@ func relatedKeywords(venues []Place, original string) []string {
 	}
 	for _, venue := range venues {
 		add(venue.Category)
-		add(venue.CategoryGroup)
+		if open {
+			add(venue.CategoryGroup)
+		}
 	}
 	return out
+}
+
+// excludedCategories 返回品类词要求命中的词和排除的放松类品类词。
+func excludedCategories(keyword string) (want, exclude []string) {
+	keyword = strings.ToLower(keyword)
+	for _, word := range []string{"汤泉", "洗浴", "泡汤", "温泉", "桑拿"} {
+		if strings.Contains(keyword, word) {
+			want = append(want, word)
+		}
+	}
+	if len(want) == 0 {
+		return nil, nil
+	}
+	return want, []string{"spa", "足疗", "足浴", "推拿", "按摩", "采耳", "汗蒸", "养生", "理疗"}
+}
+
+// blockedCategory：店名带汤泉/洗浴的不按名字排除，避免“洗浴推拿场所”里的“推拿”误伤洗浴店。
+func blockedCategory(p Place, excluded []string) bool {
+	name := strings.ToLower(p.Name)
+	if strings.Contains(name, "汤泉") || strings.Contains(name, "洗浴") {
+		return false
+	}
+	text := name + "|" + strings.ToLower(p.Category)
+	return slices.ContainsFunc(excluded, func(word string) bool { return strings.Contains(text, word) })
 }
 
 func normalizedName(name string) string {
@@ -190,6 +219,13 @@ func searchBrand(opts Options) string {
 func placeAllowed(p Place, opts Options) bool {
 	if brand := searchBrand(opts); brand != "" && !strings.Contains(normalizedName(p.Name), brand) {
 		return false
+	}
+	if wanted, excluded := excludedCategories(opts.Keyword); wanted != nil {
+		text := strings.ToLower(strings.Join([]string{p.Name, p.Category, p.CategoryGroup}, "|"))
+		if !slices.ContainsFunc(wanted, func(word string) bool { return strings.Contains(text, word) }) ||
+			blockedCategory(p, excluded) {
+			return false
+		}
 	}
 	if opts.excluded != nil && opts.excluded[placeKey(p)] {
 		return false
@@ -865,7 +901,7 @@ func (m *mapClient) nearbyFiltered(ctx context.Context, keyword, center string, 
 	seen := map[string]bool{}
 	found := false
 	for {
-		venues, err := m.places(ctx, keyword, center, radius)
+		venues, err := m.placesPages(ctx, keyword, center, radius, 3)
 		if err != nil {
 			if len(picked) > 0 {
 				return picked, found, nil
@@ -893,7 +929,7 @@ func (m *mapClient) nearbyFiltered(ctx context.Context, keyword, center string, 
 		if radius >= maxSearchRadius {
 			return picked, found, nil
 		}
-		radius = min(maxSearchRadius, radius*4)
+		radius = min(maxSearchRadius, radius*2)
 	}
 }
 
@@ -1013,10 +1049,16 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		}
 		if opts.Traffic && len(anchors) > 0 {
 			regions := [][]Place{result.Venues}
+			searchKeyword := areaKeyword
+			pages := 1
+			if wanted, _ := excludedCategories(opts.Keyword); wanted != nil {
+				searchKeyword = "洗浴"
+				pages = 3
+			}
 			for _, anchor := range anchors {
-				venues, err := a.maps.places(ctx, areaKeyword, anchor, anchorSearchRadius)
+				venues, err := a.maps.placesPages(ctx, searchKeyword, anchor, anchorSearchRadius, pages)
 				if err != nil {
-					log.Printf("plan anchor search event=%d keyword=%q failed: %v", e.ID, areaKeyword, err)
+					log.Printf("plan anchor search event=%d keyword=%q failed: %v", e.ID, searchKeyword, err)
 					continue
 				}
 				if len(venues) > 0 {
