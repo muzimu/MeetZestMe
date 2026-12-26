@@ -403,15 +403,16 @@ func (a *app) createUser(r *http.Request, _ actor) (any, error) {
 }
 func (a *app) profile(r *http.Request, u actor) (any, error) {
 	var in struct {
-		ID                     int
-		Name                   string
-		Places                 []Place
-		Intercity              *IntercityPreferences
-		PlaceVisibility        *string
-		OrgInviteMode          *string
-		FriendRequestMode      *string
-		FriendPlaceVisible     *bool
-		DefaultGuestEditPlaces *bool
+		ID                       int
+		Name                     string
+		Places                   []Place
+		Intercity                *IntercityPreferences
+		PlaceVisibility          *string
+		OrgInviteMode            *string
+		FriendRequestMode        *string
+		FriendPlaceVisible       *bool
+		DefaultGuestEditPlaces   *bool
+		DefaultGuestRemoveGuests *bool
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -464,6 +465,9 @@ func (a *app) profile(r *http.Request, u actor) (any, error) {
 	}
 	if in.DefaultGuestEditPlaces != nil {
 		updates["default_guest_edit_places"] = *in.DefaultGuestEditPlaces
+	}
+	if in.DefaultGuestRemoveGuests != nil {
+		updates["default_guest_remove_guests"] = *in.DefaultGuestRemoveGuests
 	}
 	err := a.transaction(func(tx *gorm.DB) error {
 		var previous User

@@ -5472,6 +5472,10 @@ textarea {
   color: var(--muted);
   font-size: 12px;
 }
+.toggle-option + .toggle-option {
+  display: flex;
+  margin-top: 10px;
+}
 .advanced-bottom .btn {
   min-height: 35px;
   font-size: 13px;
@@ -5969,6 +5973,11 @@ textarea {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+.guest-edit-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .guest-edit-person > div {
   display: flex;

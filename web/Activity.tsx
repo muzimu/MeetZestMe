@@ -211,6 +211,7 @@ function GuestManager({
   const [addOpen, setAddOpen] = useState(false)
   const [defaultPrompt, setDefaultPrompt] = useState<Place | null>(null)
   const [defaultSaving, setDefaultSaving] = useState(false)
+  const [removeTarget, setRemoveTarget] = useState<Guest | null>(null)
   const org = state.orgs.find((item) => item.id === event.Org)
   const savedPlacesOf = (id: number) =>
     (state.users.find((user) => user.id === id)?.places || []).filter((item) => item?.Location)
@@ -292,6 +293,31 @@ function GuestManager({
       setSaving(false)
     }
   }
+  async function toggleGuestRemove(allow: boolean) {
+    setSaving(true)
+    try {
+      await api(`/api/event/${event.ID}/guest-edit`, { method: 'POST', body: { AllowRemove: allow } })
+      notify(allow ? '已允许参与人移除其他参与人' : '已改为仅你和平台管理员可移除参与人')
+      await onChanged()
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+  async function removeGuest(id: number) {
+    setSaving(true)
+    try {
+      await api(`/api/event/${event.ID}/guest`, { method: 'POST', body: { User: id, Remove: true } })
+      notify('已移除该参与人')
+      await onChanged()
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+    } finally {
+      setSaving(false)
+      setRemoveTarget(null)
+    }
+  }
   return (
     <>
       <Modal
@@ -330,6 +356,26 @@ function GuestManager({
             </span>
           </button>
         )}
+        {event.Owner === state.uid && (
+          <button
+            type="button"
+            className={`toggle-option ${event.AllowGuestRemoveGuests ? 'on' : ''}`}
+            role="switch"
+            aria-checked={event.AllowGuestRemoveGuests}
+            disabled={saving}
+            onClick={() => toggleGuestRemove(!event.AllowGuestRemoveGuests)}
+          >
+            <i><span /></i>
+            <span>
+              <b>允许参与人移除其他参与人</b>
+              <small>
+                {event.AllowGuestRemoveGuests
+                  ? '参与人可以移除其他参与人，你和平台管理员也可以'
+                  : '仅你和平台管理员可以移除参与人'}
+              </small>
+            </span>
+          </button>
+        )}
         <div className="guest-edit-list">
           {event.Guests.map((guest) => {
             const editable = guest.ID === state.uid || event.CanEditOthersPlaces
@@ -347,13 +393,25 @@ function GuestManager({
                       <small>{editable ? '修改仅用于本次活动' : '由成员本人或发起人设置本次出发点'}</small>
                     </div>
                   </div>
-                  {editable ? (
-                    <span className="editing-pill">可编辑</span>
-                  ) : (
-                    <span className="locked-pill">
-                      <LockKeyhole size={12} /> 本人可改
-                    </span>
-                  )}
+                  <span className="guest-edit-tools">
+                    {editable ? (
+                      <span className="editing-pill">可编辑</span>
+                    ) : (
+                      <span className="locked-pill">
+                        <LockKeyhole size={12} /> 本人可改
+                      </span>
+                    )}
+                    {event.CanRemoveGuests && guest.ID !== event.Owner && (
+                      <button
+                        type="button"
+                        className="text-btn danger delete-action"
+                        disabled={saving}
+                        onClick={() => setRemoveTarget(guest)}
+                      >
+                        <Trash2 size={14} /> 移除
+                      </button>
+                    )}
+                  </span>
                 </div>
                 {editable ? (
                   <>
@@ -456,6 +514,20 @@ function GuestManager({
         busy={defaultSaving}
         onConfirm={saveAsDefault}
         onClose={() => !defaultSaving && setDefaultPrompt(null)}
+      />
+      <Confirm
+        open={!!removeTarget}
+        title="移除这位参与人？"
+        text={
+          removeTarget
+            ? `移除后，「${removeTarget.Name}」将无法再访问这场聚会，其本次位置会被删除。${event.Org > 0 ? '发起人可以重新添加。' : '好友活动无法重新添加，只能删除活动后重建。'}已有方案会因参与人变化标为过期。`
+            : ''
+        }
+        confirmText="移除参与人"
+        danger
+        busy={saving}
+        onConfirm={() => removeTarget && removeGuest(removeTarget.ID)}
+        onClose={() => !saving && setRemoveTarget(null)}
       />
     </>
   )
@@ -980,7 +1052,11 @@ export default function Activity({
       return data
     } catch (err) {
       setError(errorMessage(err))
-      if (err instanceof ApiError && (err.status === 404 || err.status === 401)) refresh()
+      if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+        refresh()
+        // 被移出参与名单或活动已删除时，不能继续展示旧数据。
+        if (err.status === 404) setEvent(null)
+      }
       return null
     } finally {
       setLoading(false)

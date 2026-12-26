@@ -50,9 +50,11 @@ type User struct {
 	FriendRequestMode  string               `gorm:"size:16;not null;default:'approval'"`
 	FriendPlaceVisible *bool                `gorm:"not null;default:true"`
 	// 我发起的活动里，参与人能否改其他人本次位置的默认值。
-	DefaultGuestEditPlaces bool   `gorm:"not null;default:true"`
-	Quota                  int    `gorm:"not null;default:3"`
-	Caps                   string `gorm:"type:text;not null;default:'{}'"`
+	DefaultGuestEditPlaces bool `gorm:"not null;default:true"`
+	// 我发起的活动里，参与人能否移除其他参与人的默认值。
+	DefaultGuestRemoveGuests bool   `gorm:"not null;default:false"`
+	Quota                    int    `gorm:"not null;default:3"`
+	Caps                     string `gorm:"type:text;not null;default:'{}'"`
 }
 
 func parsePlaceVisibility(value string) (string, bool) {
@@ -216,7 +218,9 @@ type EventRow struct {
 	AllowGuestSetPlan *bool  `gorm:"not null;default:true"`
 	// 参与人能否改其他人本次位置；nil 视为开启。
 	AllowGuestEditPlaces *bool `gorm:"not null;default:true"`
-	Stale                bool  `gorm:"not null;default:false"`
+	// 参与人能否移除其他参与人。
+	AllowGuestRemoveGuests bool `gorm:"not null;default:false"`
+	Stale                  bool `gorm:"not null;default:false"`
 }
 
 func (EventRow) TableName() string { return "events" }

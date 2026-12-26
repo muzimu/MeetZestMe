@@ -43,6 +43,7 @@ export interface User extends Account {
   friend_request_mode: string
   friend_place_visible: boolean
   default_guest_edit_places?: boolean
+  default_guest_remove_guests?: boolean
   quota: number
   caps: Record<string, number>
   usage: Record<string, number>
@@ -230,6 +231,8 @@ export interface EventDetail {
   CanSetCurrentPlan: boolean
   AllowGuestEditPlaces: boolean
   CanEditOthersPlaces: boolean
+  AllowGuestRemoveGuests: boolean
+  CanRemoveGuests: boolean
   Plans: Plan[]
   Stale: boolean
   Chats: ChatTurn[]

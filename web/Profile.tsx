@@ -269,6 +269,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
     friend_request_mode: 'approval',
     friend_place_visible: true,
     default_guest_edit_places: true,
+    default_guest_remove_guests: false,
     quota: 3,
     usage: {},
   }
@@ -282,6 +283,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
   const [friendRequestMode, setFriendRequestMode] = useState(me.friend_request_mode || 'approval')
   const [friendPlaceVisible, setFriendPlaceVisible] = useState(me.friend_place_visible !== false)
   const [defaultGuestEdit, setDefaultGuestEdit] = useState(me.default_guest_edit_places !== false)
+  const [defaultGuestRemove, setDefaultGuestRemove] = useState(!!me.default_guest_remove_guests)
   const [saving, setSaving] = useState(false)
   const [placesSave, setPlacesSave] = useState('idle')
   const travelRef = useRef({ Places: places, Intercity: intercity })
@@ -336,7 +338,8 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
   }, [me.id, me.friend_place_visible])
   useEffect(() => {
     setDefaultGuestEdit(me.default_guest_edit_places !== false)
-  }, [me.id, me.default_guest_edit_places])
+    setDefaultGuestRemove(!!me.default_guest_remove_guests)
+  }, [me.id, me.default_guest_edit_places, me.default_guest_remove_guests])
   useEffect(() => {
     if (!countdown) return
     const timer = setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000)
@@ -409,6 +412,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
           FriendRequestMode: friendRequestMode,
           FriendPlaceVisible: friendPlaceVisible,
           DefaultGuestEditPlaces: defaultGuestEdit,
+          DefaultGuestRemoveGuests: defaultGuestRemove,
         },
       })
       clearTimeout(autoSaveRef.current.timer)
@@ -753,7 +757,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
                 <div className="privacy-subhead">
                   <div>
                     <h3>我发起的活动：成员位置权限</h3>
-                    <p>你发起活动时，参与人能否修改其他人的本次位置，默认开启。单个活动里可以再单独调整。</p>
+                    <p>你发起活动时，参与人能否修改其他人的本次位置默认开启，能否移除其他参与人默认关闭。单个活动里可以再单独调整。</p>
                   </div>
                 </div>
                 <button
@@ -770,6 +774,23 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
                       {defaultGuestEdit
                         ? '新发起的活动默认开启'
                         : '新发起的活动默认关闭，仅本人、你和平台管理员可改'}
+                    </small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`toggle-option ${defaultGuestRemove ? 'on' : ''}`}
+                  role="switch"
+                  aria-checked={defaultGuestRemove}
+                  onClick={() => setDefaultGuestRemove((allowed) => !allowed)}
+                >
+                  <i><span /></i>
+                  <span>
+                    <b>允许参与人移除其他参与人</b>
+                    <small>
+                      {defaultGuestRemove
+                        ? '新发起的活动默认开启'
+                        : '新发起的活动默认关闭，仅你和平台管理员可移除'}
                     </small>
                   </span>
                 </button>
