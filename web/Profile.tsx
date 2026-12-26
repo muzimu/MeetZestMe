@@ -268,6 +268,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
     org_invite_mode: 'direct',
     friend_request_mode: 'approval',
     friend_place_visible: true,
+    default_guest_edit_places: true,
     quota: 3,
     usage: {},
   }
@@ -280,6 +281,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
   const [orgInviteMode, setOrgInviteMode] = useState(me.org_invite_mode || 'direct')
   const [friendRequestMode, setFriendRequestMode] = useState(me.friend_request_mode || 'approval')
   const [friendPlaceVisible, setFriendPlaceVisible] = useState(me.friend_place_visible !== false)
+  const [defaultGuestEdit, setDefaultGuestEdit] = useState(me.default_guest_edit_places !== false)
   const [saving, setSaving] = useState(false)
   const [placesSave, setPlacesSave] = useState('idle')
   const travelRef = useRef({ Places: places, Intercity: intercity })
@@ -332,6 +334,9 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
   useEffect(() => {
     setFriendPlaceVisible(me.friend_place_visible !== false)
   }, [me.id, me.friend_place_visible])
+  useEffect(() => {
+    setDefaultGuestEdit(me.default_guest_edit_places !== false)
+  }, [me.id, me.default_guest_edit_places])
   useEffect(() => {
     if (!countdown) return
     const timer = setInterval(() => setCountdown((value) => Math.max(0, value - 1)), 1000)
@@ -403,6 +408,7 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
           OrgInviteMode: orgInviteMode,
           FriendRequestMode: friendRequestMode,
           FriendPlaceVisible: friendPlaceVisible,
+          DefaultGuestEditPlaces: defaultGuestEdit,
         },
       })
       clearTimeout(autoSaveRef.current.timer)
@@ -743,6 +749,30 @@ export default function Profile({ state, refresh, notify, initialTab }: PageProp
                     本次出发位置会与活动发起人和参与者共享。
                   </span>
                 </div>
+                <div className="privacy-divider" />
+                <div className="privacy-subhead">
+                  <div>
+                    <h3>我发起的活动：成员位置权限</h3>
+                    <p>你发起活动时，参与人能否修改其他人的本次位置，默认开启。单个活动里可以再单独调整。</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle-option ${defaultGuestEdit ? 'on' : ''}`}
+                  role="switch"
+                  aria-checked={defaultGuestEdit}
+                  onClick={() => setDefaultGuestEdit((allowed) => !allowed)}
+                >
+                  <i><span /></i>
+                  <span>
+                    <b>允许参与人修改其他人的本次位置</b>
+                    <small>
+                      {defaultGuestEdit
+                        ? '新发起的活动默认开启'
+                        : '新发起的活动默认关闭，仅本人、你和平台管理员可改'}
+                    </small>
+                  </span>
+                </button>
                 <div className="privacy-divider" />
                 <div className="privacy-subhead">
                   <div>

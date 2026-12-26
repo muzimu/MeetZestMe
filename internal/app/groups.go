@@ -14,20 +14,21 @@ import (
 )
 
 type userView struct {
-	ID                 int                  `json:"id"`
-	Name               string               `json:"name"`
-	Username           string               `json:"username"`
-	Avatar             string               `json:"avatar"`
-	Email              string               `json:"email"`
-	Places             []Place              `json:"places"`
-	Intercity          IntercityPreferences `json:"intercity"`
-	PlaceVisibility    string               `json:"place_visibility"`
-	OrgInviteMode      string               `json:"org_invite_mode"`
-	FriendRequestMode  string               `json:"friend_request_mode"`
-	FriendPlaceVisible bool                 `json:"friend_place_visible"`
-	Quota              int                  `json:"quota"`
-	Caps               map[string]int       `json:"caps"`
-	Usage              map[string]int       `json:"usage"`
+	ID                     int                  `json:"id"`
+	Name                   string               `json:"name"`
+	Username               string               `json:"username"`
+	Avatar                 string               `json:"avatar"`
+	Email                  string               `json:"email"`
+	Places                 []Place              `json:"places"`
+	Intercity              IntercityPreferences `json:"intercity"`
+	PlaceVisibility        string               `json:"place_visibility"`
+	OrgInviteMode          string               `json:"org_invite_mode"`
+	FriendRequestMode      string               `json:"friend_request_mode"`
+	FriendPlaceVisible     bool                 `json:"friend_place_visible"`
+	DefaultGuestEditPlaces bool                 `json:"default_guest_edit_places"`
+	Quota                  int                  `json:"quota"`
+	Caps                   map[string]int       `json:"caps"`
+	Usage                  map[string]int       `json:"usage"`
 }
 type memberView struct {
 	ID              int    `json:"id"`
@@ -240,20 +241,21 @@ func (a *app) state(_ *http.Request, u actor) (any, error) {
 			needsPasswordSetup = email != "" && user.Password == "" && !user.PasswordSetupSeen
 		}
 		view := userView{
-			ID:                 user.ID,
-			Name:               user.Name,
-			Username:           user.Username,
-			Avatar:             user.Avatar,
-			Email:              email,
-			Places:             decodePlaces(user.Places),
-			Intercity:          user.Intercity.withDefaults(IntercityPreferences{}),
-			PlaceVisibility:    normalizePlaceVisibility(user.PlaceVisibility),
-			OrgInviteMode:      normalizeOrgInviteMode(user.OrgInviteMode),
-			FriendRequestMode:  normalizeFriendRequestMode(user.FriendRequestMode),
-			FriendPlaceVisible: friendPlaceVisibleToFriends(user),
-			Quota:              user.Quota,
-			Caps:               decodeCaps(user.Caps),
-			Usage:              map[string]int{},
+			ID:                     user.ID,
+			Name:                   user.Name,
+			Username:               user.Username,
+			Avatar:                 user.Avatar,
+			Email:                  email,
+			Places:                 decodePlaces(user.Places),
+			Intercity:              user.Intercity.withDefaults(IntercityPreferences{}),
+			PlaceVisibility:        normalizePlaceVisibility(user.PlaceVisibility),
+			OrgInviteMode:          normalizeOrgInviteMode(user.OrgInviteMode),
+			FriendRequestMode:      normalizeFriendRequestMode(user.FriendRequestMode),
+			FriendPlaceVisible:     friendPlaceVisibleToFriends(user),
+			DefaultGuestEditPlaces: user.DefaultGuestEditPlaces,
+			Quota:                  user.Quota,
+			Caps:                   decodeCaps(user.Caps),
+			Usage:                  map[string]int{},
 		}
 		var usages []DailyUsage
 		a.db.Where("uid = ? AND day = ?", user.ID, day).Find(&usages)
@@ -819,10 +821,15 @@ func (a *app) newEvent(r *http.Request, u actor) (any, error) {
 	}
 	// 旧客户端未传此字段时，发起人仍默认参加。
 	includeOwner := in.OwnerParticipates == nil || *in.OwnerParticipates
+	var owner User
+	if err := a.db.Select("default_guest_edit_places").First(&owner, u.ID).Error; err != nil {
+		return 0, err
+	}
 	event := EventRow{
 		Org: in.Org, Title: strings.TrimSpace(in.Title), Owner: u.ID, Starts: in.Starts,
 		Visibility: visibility, Details: details, Location: location, Contact: contact,
-		AllowGuestSetPlan: in.AllowGuestSetPlan,
+		AllowGuestSetPlan:    in.AllowGuestSetPlan,
+		AllowGuestEditPlaces: &owner.DefaultGuestEditPlaces,
 	}
 	err = a.transaction(func(tx *gorm.DB) error {
 		if in.Org == 0 {
@@ -1018,27 +1025,29 @@ type PlanView struct {
 	Updated int64                `json:"Updated"`
 }
 type Event struct {
-	Preferences       map[string]string `json:"Preferences,omitempty"`
-	guestRevision     int
-	ID                int        `json:"ID"`
-	Org               int        `json:"Org"`
-	Owner             int        `json:"Owner"`
-	Revision          int        `json:"Revision"`
-	Title             string     `json:"Title"`
-	Starts            string     `json:"Starts"`
-	Visibility        string     `json:"Visibility"`
-	Details           string     `json:"Details"`
-	Location          string     `json:"Location"`
-	Contact           string     `json:"Contact"`
-	Guests            []Guest    `json:"Guests"`
-	Result            *Result    `json:"Result"`
-	ActivePlan        int        `json:"ActivePlan"` // 本人正在查看的方案
-	Sort              string     `json:"Sort"`
-	CurrentPlan       int        `json:"CurrentPlan"` // 活动共同选定的方案
-	CanSetCurrentPlan bool       `json:"CanSetCurrentPlan"`
-	Plans             []PlanView `json:"Plans"`
-	Stale             bool       `json:"Stale"`
-	Chats             []ChatView `json:"Chats"`
+	Preferences          map[string]string `json:"Preferences,omitempty"`
+	guestRevision        int
+	ID                   int        `json:"ID"`
+	Org                  int        `json:"Org"`
+	Owner                int        `json:"Owner"`
+	Revision             int        `json:"Revision"`
+	Title                string     `json:"Title"`
+	Starts               string     `json:"Starts"`
+	Visibility           string     `json:"Visibility"`
+	Details              string     `json:"Details"`
+	Location             string     `json:"Location"`
+	Contact              string     `json:"Contact"`
+	Guests               []Guest    `json:"Guests"`
+	Result               *Result    `json:"Result"`
+	ActivePlan           int        `json:"ActivePlan"` // 本人正在查看的方案
+	Sort                 string     `json:"Sort"`
+	CurrentPlan          int        `json:"CurrentPlan"` // 活动共同选定的方案
+	CanSetCurrentPlan    bool       `json:"CanSetCurrentPlan"`
+	AllowGuestEditPlaces bool       `json:"AllowGuestEditPlaces"`
+	CanEditOthersPlaces  bool       `json:"CanEditOthersPlaces"`
+	Plans                []PlanView `json:"Plans"`
+	Stale                bool       `json:"Stale"`
+	Chats                []ChatView `json:"Chats"`
 }
 
 func (a *app) loadEvent(id int, u actor) (Event, error) {
@@ -1051,7 +1060,13 @@ func (a *app) loadEvent(id int, u actor) (Event, error) {
 		Starts: record.Starts, Visibility: normalizeEventVisibility(record.Visibility), Details: record.Details,
 		Location: record.Location, Contact: record.Contact, Stale: record.Stale,
 		guestRevision: record.GuestRevision, CurrentPlan: record.ActivePlan, CanSetCurrentPlan: canSet,
+		AllowGuestEditPlaces: record.AllowGuestEditPlaces == nil || *record.AllowGuestEditPlaces,
 	}
+	canEditOthers, err := canEditOthersPlaces(a.db, record, u)
+	if err != nil {
+		return event, err
+	}
+	event.CanEditOthersPlaces = canEditOthers
 	var plans []EventPlan
 	if err := a.db.Where("event = ?", id).Order("created DESC, id DESC").Find(&plans).Error; err != nil {
 		return event, err
@@ -1205,8 +1220,14 @@ func (a *app) guest(r *http.Request, u actor) (any, error) {
 				return err
 			}
 		} else {
-			if u.ID != in.User && (event.Org == 0 || !u.Admin) {
-				return forbidden
+			if u.ID != in.User {
+				allowed, err := canEditOthersPlaces(tx, event, u)
+				if err != nil {
+					return err
+				}
+				if !allowed {
+					return forbidden
+				}
 			}
 			if err := in.Place.validate(); err != nil {
 				return err
@@ -1229,4 +1250,40 @@ func (a *app) guest(r *http.Request, u actor) (any, error) {
 		}
 		return bumpGuestRevision(tx, event.ID)
 	})
+}
+
+// 改其他人本次位置：平台管理员与发起人始终可以，其余参与人看发起人开关。
+func canEditOthersPlaces(db *gorm.DB, event EventRow, u actor) (bool, error) {
+	if u.Admin || event.Owner == u.ID {
+		return true, nil
+	}
+	if event.AllowGuestEditPlaces != nil && !*event.AllowGuestEditPlaces {
+		return false, nil
+	}
+	var guests int64
+	if err := db.Model(&EventGuest{}).Where("event = ? AND uid = ?", event.ID, u.ID).Count(&guests).Error; err != nil {
+		return false, err
+	}
+	return guests > 0, nil
+}
+
+func (a *app) updateGuestEditPlaces(r *http.Request, u actor) (any, error) {
+	var in struct{ Allow bool }
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	var record EventRow
+	if err := a.db.First(&record, integer(r.PathValue("id"))).Error; err != nil {
+		return nil, err
+	}
+	if record.Owner != u.ID {
+		return nil, forbidden
+	}
+	if err := a.db.Model(&record).Updates(map[string]any{
+		"allow_guest_edit_places": in.Allow,
+		"revision":                gorm.Expr("revision + 1"),
+	}).Error; err != nil {
+		return nil, err
+	}
+	return true, nil
 }

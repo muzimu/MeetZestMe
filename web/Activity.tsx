@@ -280,6 +280,18 @@ function GuestManager({
       setAddOpen(false)
     }
   }
+  async function toggleGuestEdit(allow: boolean) {
+    setSaving(true)
+    try {
+      await api(`/api/event/${event.ID}/guest-edit`, { method: 'POST', body: { Allow: allow } })
+      notify(allow ? '已允许参与人互相修改本次位置' : '已改为仅本人、你和平台管理员可改')
+      await onChanged()
+    } catch (error) {
+      notify(errorMessage(error), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <>
       <Modal
@@ -293,12 +305,34 @@ function GuestManager({
           <p>
             这里修改的只是<strong>本次活动</strong>
             的出发位置，不会自动改动成员的个人默认位置，保存后可选择把本次位置设为你的默认位置。
-            {event.Org === 0 ? '好友活动里，只有本人可以修改自己的本次位置。' : '只有你自己和平台管理员可以修改你的本次位置。'}
+            {event.CanEditOthersPlaces
+              ? '你也可以修改其他参与人的本次位置。'
+              : '其他人的本次位置只有本人、发起人和平台管理员可以修改。'}
           </p>
         </div>
+        {event.Owner === state.uid && (
+          <button
+            type="button"
+            className={`toggle-option ${event.AllowGuestEditPlaces ? 'on' : ''}`}
+            role="switch"
+            aria-checked={event.AllowGuestEditPlaces}
+            disabled={saving}
+            onClick={() => toggleGuestEdit(!event.AllowGuestEditPlaces)}
+          >
+            <i><span /></i>
+            <span>
+              <b>允许参与人修改其他人的本次位置</b>
+              <small>
+                {event.AllowGuestEditPlaces
+                  ? '参与人可以互相修改本次位置，你和平台管理员也可以'
+                  : '仅本人、你和平台管理员可以修改'}
+              </small>
+            </span>
+          </button>
+        )}
         <div className="guest-edit-list">
           {event.Guests.map((guest) => {
-            const editable = guest.ID === state.uid || (state.admin && event.Org !== 0)
+            const editable = guest.ID === state.uid || event.CanEditOthersPlaces
             const place = chosen[guest.ID] || guest.Place
             return (
               <article className="guest-edit-card" key={guest.ID}>
@@ -310,7 +344,7 @@ function GuestManager({
                         {guest.Name}
                         {guest.ID === state.uid && <em>我</em>}
                       </b>
-                      <small>{editable ? '修改仅用于本次活动' : '由成员本人设置本次出发点'}</small>
+                      <small>{editable ? '修改仅用于本次活动' : '由成员本人或发起人设置本次出发点'}</small>
                     </div>
                   </div>
                   {editable ? (

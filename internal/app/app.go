@@ -155,6 +155,7 @@ func (a *app) serve() http.Handler {
 		"POST /api/org":            a.org, "POST /api/event": a.newEvent, "GET /api/event/{id}": a.event, "POST /api/event/{id}/guest": a.guest,
 		"DELETE /api/event/{id}":             a.deleteEvent,
 		"POST /api/event/{id}/visibility":    a.updateEventVisibility,
+		"POST /api/event/{id}/guest-edit":    a.updateGuestEditPlaces,
 		"POST /api/event/{id}/plan":          a.selectPlan,
 		"POST /api/event/{id}/local-chat":    a.syncLocalChat,
 		"DELETE /api/event/{id}/plan/{plan}": a.deletePlan,
