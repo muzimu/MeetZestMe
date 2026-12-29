@@ -1223,6 +1223,22 @@ textarea {
 .sidebar-logout:hover {
   color: #b54b3b;
 }
+.auth-foot a {
+  color: inherit;
+  text-decoration: underline;
+}
+.about-card .about-link {
+  display: inline-block;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--green-soft);
+  color: var(--forest);
+  font-weight: 600;
+  text-decoration: none;
+}
+.about-card .about-link:hover {
+  text-decoration: underline;
+}
 .sidebar-scrim {
   display: none;
 }
@@ -7001,6 +7017,7 @@ textarea {
     padding: 6px 17px env(safe-area-inset-bottom);
     align-items: center;
     justify-content: space-around;
+    gap: 2px;
     background: rgba(255, 253, 248, 0.97);
     backdrop-filter: blur(16px);
     border-top: 1px solid var(--line);
@@ -7016,7 +7033,8 @@ textarea {
     justify-content: center;
     gap: 3px;
     color: #8c928c;
-    font-size: 12.5px;
+    font-size: 12px;
+    white-space: nowrap;
     height: 48px;
   }
   .mobile-nav > button.active {

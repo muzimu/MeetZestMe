@@ -422,7 +422,12 @@ export default function Auth({
             <span>
               <i /> 高德地图提供地点与路线
             </span>
-            <span>© 2026 MeetZestMe</span>
+            <span>
+              © 2026{' '}
+              <a href="https://github.com/muzimu/MeetZestMe" target="_blank" rel="noreferrer">
+                MeetZestMe
+              </a>
+            </span>
           </footer>
         </div>
       </section>

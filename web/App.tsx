@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ChevronRight,
   Home,
+  Info,
   LogOut,
   Menu,
   Plus,
@@ -24,13 +25,14 @@ import Activity from './Activity.tsx'
 import Profile, { Onboarding } from './Profile.tsx'
 import Friends from './Friends.tsx'
 import Admin from './Admin.tsx'
+import About from './About.tsx'
 import { GuestPortal, PublicActivity, PublicExplorePage } from './Public.tsx'
 import { Avatar, Button, Logo, Spinner, Toasts } from './ui.tsx'
 
 function parseRoute() {
   const raw = window.location.hash.replace(/^#\/?/, '')
   const [name = 'home', id = ''] = raw.split('/')
-  const known = ['home', 'events', 'activity', 'public', 'explore', 'friends', 'organizations', 'profile', 'admin']
+  const known = ['home', 'events', 'activity', 'public', 'explore', 'friends', 'organizations', 'profile', 'admin', 'about']
   return { name: known.includes(name) ? name : 'home', id: id ? Number(id) || id : '' }
 }
 
@@ -107,6 +109,17 @@ function AppShell({
               {route.name === item.key && <i />}
             </button>
           ))}
+          <button
+            className={route.name === 'about' ? 'active' : ''}
+            onClick={() => {
+              navigate('about')
+              setMobileMenu(false)
+            }}
+          >
+            <Info size={19} />
+            <span>关于</span>
+            {route.name === 'about' && <i />}
+          </button>
         </nav>
         <button
           className="sidebar-create"
@@ -181,7 +194,7 @@ function AppShell({
       </div>
       <nav className="mobile-nav" aria-label="主导航">
         {nav
-          .filter((item) => item.key !== 'admin')
+          .filter((item) => ['home', 'events', 'friends', 'organizations'].includes(item.key) || (state.admin && item.key === 'admin'))
           .map((item) => (
             <button
               key={item.key}
@@ -191,9 +204,17 @@ function AppShell({
               onClick={() => navigate(item.key)}
             >
               <item.icon size={20} />
-              <span>{item.key === 'organizations' ? '组织' : item.key === 'events' ? '聚会' : item.label}</span>
+              <span>{item.key === 'events' ? '聚会' : item.label}</span>
             </button>
           ))}
+        <button className={route.name === 'about' ? 'active' : ''} onClick={() => navigate('about')}>
+          <Info size={20} />
+          <span>关于</span>
+        </button>
+        <button className={route.name === 'profile' ? 'active' : ''} onClick={() => navigate('profile')}>
+          <UserRound size={20} />
+          <span>我的</span>
+        </button>
         {state.admin && (
           <button className={route.name === 'admin' ? 'active' : ''} onClick={() => navigate('admin')}>
             <ShieldCheck size={20} />
@@ -401,6 +422,9 @@ export default function App() {
       break
     case 'profile':
       page = <Profile state={state} refresh={refresh} notify={notify} initialTab={route.id === 'ai' ? 'ai' : 'info'} />
+      break
+    case 'about':
+      page = <About />
       break
     case 'admin':
       page = state.admin ? (

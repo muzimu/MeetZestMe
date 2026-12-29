@@ -18,6 +18,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { api, errorMessage } from './api.ts'
+import About from './About.tsx'
 import { formatDate } from './Events.tsx'
 import { Button, EmptyState, Logo, Spinner } from './ui.tsx'
 
@@ -357,6 +358,7 @@ function GuestShell({ children, navigate, onLogin, onCreate }: GuestActions & { 
         </button>
         <nav>
           <button onClick={() => navigate('home')}>发现活动</button>
+          <button onClick={() => navigate('about')}>关于</button>
           <button className="public-nav-create" onClick={onCreate}>
             <Plus size={17} /> 发起活动
           </button>
@@ -544,6 +546,8 @@ export function GuestPortal({
         navigate={navigate}
       />
     )
+  } else if (route.name === 'about') {
+    page = <About />
   } else {
     page = (
       <PublicLanding
