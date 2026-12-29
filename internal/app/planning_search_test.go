@@ -548,3 +548,59 @@ func TestPlanEnforcesExclusiveBoundsAndDoesNotReuseUnfilteredCandidates(t *testi
 		t.Fatalf("stored options = %+v, want exclusive flags retained", filtered.Options)
 	}
 }
+
+func TestPlanSearchesChoiceCategories(t *testing.T) {
+	guests := planTestGuests()
+	a, e := newPlanTestApp(t, guests...)
+	var searched []string
+	a.maps = fakeMapClient(func(r *http.Request) any {
+		if strings.HasSuffix(r.URL.Path, "/v5/place/around") {
+			keyword := r.URL.Query().Get("keywords")
+			searched = append(searched, keyword)
+			switch keyword {
+			case "云南菜":
+				return aroundBody(aroundPOI("yn-1", "滇香云南菜", "116.340000,40.070000", 4.5, 80))
+			case "江西菜":
+				return aroundBody(aroundPOI("jx-1", "赣味江西菜", "116.350000,40.075000", 4.3, 60))
+			}
+			return aroundBody()
+		}
+		if strings.HasSuffix(r.URL.Path, "/v5/direction/transit/integrated") {
+			return map[string]any{"status": "1", "route": map[string]any{"transits": []map[string]any{{
+				"cost": map[string]any{"duration": "1600"}, "distance": "12000",
+			}}}}
+		}
+		return map[string]any{"status": "0", "info": "unexpected path"}
+	})
+
+	result, err := a.plan(context.Background(), actor{ID: 1}, e, Options{Keyword: "云南菜或者江西菜"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(searched, "云南菜") || !slices.Contains(searched, "江西菜") || slices.Contains(searched, "云南菜或者江西菜") {
+		t.Fatalf("searched keywords = %v, want 云南菜 and 江西菜", searched)
+	}
+	if len(result.Candidates) != 2 {
+		t.Fatalf("candidates = %d, want 2", len(result.Candidates))
+	}
+	ids := []string{result.Candidates[0].Place.ID, result.Candidates[1].Place.ID}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"jx-1", "yn-1"}) {
+		t.Fatalf("candidate IDs = %v, want [jx-1 yn-1]", ids)
+	}
+}
+
+func TestSplitChoiceKeywords(t *testing.T) {
+	for keyword, want := range map[string][]string{
+		"云南菜或者江西菜": {"云南菜", "江西菜"},
+		"云南菜或江西菜":  {"云南菜", "江西菜"},
+		"云南菜、江西菜":  {"云南菜", "江西菜"},
+		"云南菜还是江西菜": {"云南菜", "江西菜"},
+		"牛New寿喜烧":  nil,
+		"汤泉/洗浴":    nil,
+	} {
+		if got := splitChoiceKeywords(keyword); !slices.Equal(got, want) {
+			t.Fatalf("splitChoiceKeywords(%q) = %v, want %v", keyword, got, want)
+		}
+	}
+}

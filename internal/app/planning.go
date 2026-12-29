@@ -16,21 +16,21 @@ import (
 )
 
 type Options struct {
-	Brand              string   `json:"brand,omitempty"`
+	Brand              string `json:"brand,omitempty"`
 	excluded           map[string]bool
 	Keyword            string   `json:"keyword"`
 	Keywords           []string `json:"keywords,omitempty"`
-	Count              int     `json:"count,omitempty"`
-	Sort               string  `json:"sort,omitempty"`
-	MinRating          float64 `json:"minRating,omitempty"`
-	MinRatingExclusive bool    `json:"minRatingExclusive,omitempty"`
-	MinCost            float64 `json:"minCost,omitempty"`
-	MinCostExclusive   bool    `json:"minCostExclusive,omitempty"`
-	MaxCost            float64 `json:"maxCost,omitempty"`
-	MaxCostExclusive   bool    `json:"maxCostExclusive,omitempty"`
-	Traffic            bool    `json:"traffic,omitempty"`
-	Departure          string  `json:"departure,omitempty"`
-	Reuse              bool    `json:"reuse,omitempty"`
+	Count              int      `json:"count,omitempty"`
+	Sort               string   `json:"sort,omitempty"`
+	MinRating          float64  `json:"minRating,omitempty"`
+	MinRatingExclusive bool     `json:"minRatingExclusive,omitempty"`
+	MinCost            float64  `json:"minCost,omitempty"`
+	MinCostExclusive   bool     `json:"minCostExclusive,omitempty"`
+	MaxCost            float64  `json:"maxCost,omitempty"`
+	MaxCostExclusive   bool     `json:"maxCostExclusive,omitempty"`
+	Traffic            bool     `json:"traffic,omitempty"`
+	Departure          string   `json:"departure,omitempty"`
+	Reuse              bool     `json:"reuse,omitempty"`
 }
 type Candidate struct {
 	Place       Place
@@ -934,6 +934,20 @@ func (m *mapClient) nearbyFiltered(ctx context.Context, keyword, center string, 
 	}
 }
 
+// “云南菜或者江西菜”这类二选一关键词拆成多个品类词，逐个搜索再合并，不改变“点名地点”的回答意图。
+func splitChoiceKeywords(keyword string) []string {
+	parts := strings.Split(strings.NewReplacer("或者", "或", "还是", "或", "、", "或").Replace(keyword), "或")
+	if len(parts) < 2 || len(parts) > 5 {
+		return nil
+	}
+	for i, part := range parts {
+		if parts[i] = strings.TrimSpace(part); len([]rune(parts[i])) < 2 {
+			return nil
+		}
+	}
+	return parts
+}
+
 // 点名的多个地点各搜一次，再轮流取候选，让每个关键词都有机会进入前排。
 func (m *mapClient) namedVenues(ctx context.Context, center string, radius int, opts Options) ([]Place, bool) {
 	var queues [][]Place
@@ -1073,6 +1087,10 @@ func (a *app) planWithQuestion(ctx context.Context, u actor, e Event, opts Optio
 		var found bool
 		if len(opts.Keywords) > 0 {
 			venues, found = a.maps.namedVenues(ctx, center, radius, opts)
+		} else if choices := splitChoiceKeywords(opts.Keyword); len(choices) > 1 {
+			scoped := opts
+			scoped.Keywords = choices
+			venues, found = a.maps.namedVenues(ctx, center, radius, scoped)
 		} else {
 			venues, found, err = a.maps.nearbyFiltered(ctx, opts.Keyword, center, radius, opts, opts.Count)
 			if err != nil {
