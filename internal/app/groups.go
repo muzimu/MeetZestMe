@@ -491,12 +491,18 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 			}
 			term := strings.ToLower(username)
 			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(term)
+			like := "%" + escaped + "%"
 			var targets []User
 			err := tx.Select("id", "name", "username", "avatar").
-				Where(`LOWER(username) LIKE ? ESCAPE '\'`, "%"+escaped+"%").
+				Where(`LOWER(username) LIKE ? ESCAPE '\' OR LOWER(name) LIKE ? ESCAPE '\'`, like, like).
 				Order(clause.Expr{
-					SQL:                `CASE WHEN LOWER(username) = ? THEN 0 WHEN LOWER(username) LIKE ? ESCAPE '\' THEN 1 ELSE 2 END`,
-					Vars:               []any{term, escaped + "%"},
+					SQL: `CASE
+						WHEN LOWER(username) = ? THEN 0
+						WHEN LOWER(name) = ? THEN 0
+						WHEN LOWER(username) LIKE ? ESCAPE '\' THEN 1
+						WHEN LOWER(name) LIKE ? ESCAPE '\' THEN 1
+						ELSE 2 END`,
+					Vars:               []any{term, term, escaped + "%", escaped + "%"},
 					WithoutParentheses: true,
 				}).
 				Order("username").
@@ -545,8 +551,14 @@ func (a *app) org(r *http.Request, u actor) (any, error) {
 				if !valid(username, 64) {
 					return bad("请选择要邀请的用户")
 				}
+				term := strings.ToLower(username)
 				err = lock(tx).Select("id", "name", "org_invite_mode").
-					Where("LOWER(username) = ?", strings.ToLower(username)).
+					Where("LOWER(username) = ? OR LOWER(name) = ?", term, term).
+					Order(clause.Expr{
+						SQL:                `CASE WHEN LOWER(username) = ? THEN 0 ELSE 1 END`,
+						Vars:               []any{term},
+						WithoutParentheses: true,
+					}).
 					First(&target).Error
 			}
 			if errors.Is(err, gorm.ErrRecordNotFound) {
