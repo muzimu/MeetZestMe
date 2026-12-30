@@ -25,7 +25,7 @@
 - 前端：TypeScript、React 19、Vite 8、Lucide、原生 CSS
 - 后端：Go 标准库 HTTP 服务、GORM、SQLite / PostgreSQL
 - 地图：高德地图 JS API v2（后端代理）+ Web 服务 API（地点搜索、路线规划）
-- AI：Magpie 或任意 OpenAI 兼容接口，SSE 流式输出
+- AI：平台通过 [CloudWeGo Eino](https://github.com/cloudwego/eino) 编排意图解析、选址和流式回答，默认支持 Magpie 和 OpenAI 兼容接口。接入其他协议时，可在 [settings.chatModels](internal/app/ai.go) 中提供 Eino 的 `model.BaseChatModel` 实现。若服务拒绝 JSON 模式参数，适配器应返回或包装 `errors.ErrUnsupported`，触发一次普通模式重试。
 - 部署：Docker 多阶段构建，Caddy 反向代理
 
 ## 本地运行

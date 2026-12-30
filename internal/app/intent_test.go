@@ -8,6 +8,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 )
 
 func intentPointer[T any](value T) *T {
@@ -382,22 +385,22 @@ func TestChatMessagesUseLastFourTurnsInOrder(t *testing.T) {
 	in := chatInput{Question: "这几家哪家口碑好？"}
 	for _, system := range []string{planner, guide} {
 		msgs := messages(system, e, in, nil)
-		if len(msgs) != 10 || msgs[0]["role"] != "system" || msgs[0]["content"] != system {
+		if len(msgs) != 10 || msgs[0].Role != "system" || msgs[0].Content != system {
 			t.Fatalf("unexpected conversation: %#v", msgs)
 		}
 		for i, turn := range e.Chats[1:] {
 			question, answer := msgs[2*i+1], msgs[2*i+2]
-			if question["role"] != "user" || question["content"] != turn.Question ||
-				answer["role"] != "assistant" || answer["content"] != turn.Answer {
+			if question.Role != "user" || question.Content != turn.Question ||
+				answer.Role != "assistant" || answer.Content != turn.Answer {
 				t.Fatalf("turn %d: %#v %#v", i, question, answer)
 			}
 		}
 		last := msgs[len(msgs)-1]
 		var data object
-		if err := json.Unmarshal([]byte(last["content"].(string)), &data); err != nil {
+		if err := json.Unmarshal([]byte(last.Content), &data); err != nil {
 			t.Fatal(err)
 		}
-		if last["role"] != "user" || data["需求"] != in.Question || data["最近对话"] != nil {
+		if last.Role != "user" || data["需求"] != in.Question || data["最近对话"] != nil {
 			t.Fatalf("unexpected final turn: %#v", last)
 		}
 	}
@@ -417,7 +420,7 @@ func TestRecommendationVenues(t *testing.T) {
 		Count  int      `json:"推荐数量"`
 		Venues []object `json:"候选"`
 	}
-	if err := json.Unmarshal([]byte(msgs[1]["content"].(string)), &data); err != nil {
+	if err := json.Unmarshal([]byte(msgs[1].Content), &data); err != nil {
 		t.Fatal(err)
 	}
 	if data.Count != 5 || len(data.Venues) != 5 || data.Venues[0]["品类"] != "川菜" || data.Venues[4]["地点"] != "戊店" {
@@ -460,7 +463,7 @@ func TestIntentProviders(t *testing.T) {
 		if got := providerURL(tt.url); got != tt.base {
 			t.Errorf("%s: got base %q, want %q", tt.url, got, tt.base)
 		}
-		if got := s.completionPayload(nil, false, 1200)["model"]; got != tt.model {
+		if got := s.completionPayload(nil, false)["model"]; got != tt.model {
 			t.Errorf("model ID changed from %q to %q", tt.model, got)
 		}
 		if got := encode(s.intentJSONOptions()); got != tt.options {
@@ -484,6 +487,35 @@ func TestCompletionDisablesRelayReasoning(t *testing.T) {
 		if ok != tt.want {
 			t.Errorf("%s %s: reasoning_effort present=%v, want %v", tt.url, tt.model, ok, tt.want)
 		}
+	}
+}
+
+type intentModelStub struct {
+	message *schema.Message
+	err     error
+}
+
+func (m intentModelStub) Generate(context.Context, []*schema.Message, ...model.Option) (*schema.Message, error) {
+	return m.message, m.err
+}
+
+func (intentModelStub) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	return nil, errors.ErrUnsupported
+}
+
+func TestInterpretWithAlternateModel(t *testing.T) {
+	models := chatModels{
+		json:  intentModelStub{err: errors.Join(errors.New("JSON mode"), errors.ErrUnsupported)},
+		plain: intentModelStub{message: schema.AssistantMessage(`{"intent":"search","keyword":"KTV"}`, nil)},
+	}
+	in := chatInput{Question: "找KTV"}
+	decision, err := models.interpret(t.Context(), intentTestEvent(nil), in)
+	if err != nil || decision.Keyword != "KTV" {
+		t.Fatalf("decision = %+v, err = %v", decision, err)
+	}
+	models.json = intentModelStub{err: context.Canceled}
+	if _, err := models.interpret(t.Context(), intentTestEvent(nil), in); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled request fell back, err = %v", err)
 	}
 }
 
@@ -524,7 +556,7 @@ func TestInterpretUsesJSONModeAndFallsBack(t *testing.T) {
 		Options:  Options{Keyword: "KTV", Count: 5, Sort: "balanced", MinCost: 80, MaxCost: 150, MinRating: 4.0, Traffic: true},
 		Manual:   &manualOptions{},
 	}
-	opts, err := (settings{URL: server.URL, Key: "test-key", Model: "deepseek-flash"}).
+	opts, err := (settings{URL: server.URL, Key: "test-key", Model: "deepseek-flash"}).chatModels().
 		interpret(context.Background(), intentTestEvent(existing), in)
 	if err != nil {
 		t.Fatal(err)
@@ -614,7 +646,7 @@ func TestInterpretRejectsInvalidOrIncompleteModelOutput(t *testing.T) {
 				Options:  Options{Keyword: "美食", Count: 5, Sort: "balanced", Traffic: true},
 				Manual:   &manualOptions{},
 			}
-			_, err := (settings{URL: server.URL, Key: "test-key", Model: "deepseek-flash"}).
+			_, err := (settings{URL: server.URL, Key: "test-key", Model: "deepseek-flash"}).chatModels().
 				interpret(context.Background(), intentTestEvent(existing), in)
 			if err == nil {
 				t.Fatal("expected interpretation error")

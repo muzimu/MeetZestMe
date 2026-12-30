@@ -106,7 +106,7 @@ function mockChat({
 }: {
   intents: string[]
   fallbackOnResponseFormat?: boolean
-  answer?: string
+  answer?: string | Response
   venues?: string[]
 }) {
   const state = {
@@ -121,7 +121,7 @@ function mockChat({
     const body: MockRequest['body'] = JSON.parse(String(init.body))
     if (target.includes('/chat/completions')) {
       state.provider.push({ url: target, headers, body })
-      if (body.stream) return sseAnswer(answer)
+      if (body.stream) return typeof answer === 'string' ? sseAnswer(answer) : answer
       if (fallbackOnResponseFormat && body.response_format && state.provider.length === 1) {
         return new Response(JSON.stringify({ error: { message: 'response_format unsupported' } }), {
           status: 400,
@@ -424,6 +424,17 @@ test('unchanged results may use current_venues without filtering bypass', async 
   const call = toolCall(state)
   assert.equal(call.name, 'current_venues')
   assert.deepEqual(call.arguments, { plan: 17 })
+})
+
+test('个人模型被过滤的部分回答不能作为完整对话返回', async () => {
+  const stream = new Response(
+    'data: {"choices":[{"delta":{"content":"半句"}}]}\n\ndata: {"choices":[{"finish_reason":"content_filter"}]}\n\ndata: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } },
+  )
+  for (const answer of [stream, providerJSON('半句', 'content_filter')]) {
+    mockChat({ intents: ['{"intent":"search","keyword":"KTV"}'], answer })
+    await assert.rejects(streamLocalChat(testEvent(), '找KTV', baseOptions(), () => {}), /安全过滤/)
+  }
 })
 
 test('local JSON mode falls back once when response_format is rejected', async () => {

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
@@ -430,15 +432,15 @@ func (a *app) chatContext(r *http.Request, u actor) (Event, chatInput, settings,
 	return e, in, s, err
 }
 
-func messages(system string, e Event, in chatInput, candidates []Candidate) []object {
-	msgs := []object{{"role": "system", "content": system}}
+func messages(system string, e Event, in chatInput, candidates []Candidate) []*schema.Message {
+	msgs := []*schema.Message{schema.SystemMessage(system)}
 	var lastOrder []string
 	history := slices.DeleteFunc(slices.Clone(e.Chats), func(chat ChatView) bool { return chat.Answer == "" })
 	for _, chat := range history[max(0, len(history)-4):] {
 		lastOrder = chat.VenueOrder
 		msgs = append(msgs,
-			object{"role": "user", "content": chat.Question},
-			object{"role": "assistant", "content": chat.Answer},
+			schema.UserMessage(chat.Question),
+			schema.AssistantMessage(chat.Answer, nil),
 		)
 	}
 	var previous string
@@ -468,7 +470,7 @@ func messages(system string, e Event, in chatInput, candidates []Candidate) []ob
 		data["候选"] = summary(candidates)
 		data["推荐数量"] = len(candidates)
 	}
-	return append(msgs, object{"role": "user", "content": encode(data)})
+	return append(msgs, schema.UserMessage(encode(data)))
 }
 
 func recommendationVenues(result *Result) []Candidate {
@@ -551,12 +553,30 @@ func (s settings) providerHost() string {
 	return strings.ToLower(u.Hostname())
 }
 
-func (s settings) completionPayload(msgs []object, stream bool, limit int) object {
-	key := "max_tokens"
-	if s.providerHost() == "api.openai.com" {
-		key = "max_completion_tokens"
+// 网关适配器保留拒答、响应大小和流结束标记的检查。
+type gatewayModel struct {
+	settings
+	extra object
+}
+
+func (s settings) chatModels() chatModels {
+	models := chatModels{plain: gatewayModel{settings: s}}
+	if options := s.intentJSONOptions(); options != nil {
+		models.json = gatewayModel{settings: s, extra: options}
 	}
-	return object{"messages": msgs, "model": s.Model, "stream": stream, key: limit}
+	return models
+}
+
+func (s settings) completionPayload(msgs []*schema.Message, stream bool, opts ...model.Option) object {
+	payload := object{"messages": msgs, "model": s.Model, "stream": stream}
+	if limit := model.GetCommonOptions(nil, opts...).MaxTokens; limit != nil {
+		key := "max_tokens"
+		if s.providerHost() == "api.openai.com" {
+			key = "max_completion_tokens"
+		}
+		payload[key] = *limit
+	}
+	return payload
 }
 
 // Magpie 通过渠道前缀路由。只提取模型名做能力匹配，请求仍使用原始 ID。
@@ -568,12 +588,6 @@ func (s settings) modelFamily() string {
 		}
 	}
 	return model
-}
-
-func (s settings) completion(ctx context.Context, msgs []object, stream bool) (io.ReadCloser, error) {
-	payload := s.completionPayload(msgs, stream, 1800)
-	maps.Copy(payload, s.completionExtras())
-	return s.request(ctx, "/chat/completions", payload)
 }
 
 // 中转的 deepseek 模型会忽略 thinking，需显式关闭推理，避免推理占满 max_tokens 后回答被截断。
@@ -623,43 +637,23 @@ func (s settings) intentJSONOptions() object {
 	return opts
 }
 
-func (s settings) interpret(ctx context.Context, e Event, in chatInput) (chatDecision, error) {
-	base := s.completionPayload(messages(planner, e, in, nil), false, 1200)
-	if payload := s.intentJSONOptions(); payload != nil {
-		maps.Copy(payload, base)
-		body, status, err := s.requestRaw(ctx, "/chat/completions", payload)
-		if err != nil {
-			return chatDecision{}, err
-		}
-		if status == http.StatusOK {
-			patch, err := readIntent(body)
-			if err == nil {
-				return resolveIntent(e, in, patch)
-			}
-		} else {
-			_ = body.Close()
-			if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
-				return chatDecision{}, bad(fmt.Sprintf("模型服务返回 %d，请检查配置或稍后重试", status))
-			}
-		}
-	}
-	// 直接使用基础请求，或在参数遭拒、输出无法解析时以基础请求重试一次。
-	body, err := s.request(ctx, "/chat/completions", base)
+func (m gatewayModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	payload := m.completionPayload(msgs, false, opts...)
+	maps.Copy(payload, m.extra)
+	body, status, err := m.requestRaw(ctx, "/chat/completions", payload)
 	if err != nil {
-		return chatDecision{}, err
+		return nil, err
 	}
-	patch, err := readIntent(body)
-	if err != nil {
-		return chatDecision{}, err
+	defer body.Close()
+	if status != http.StatusOK {
+		if m.extra != nil && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
+			return nil, errors.ErrUnsupported
+		}
+		return nil, bad(fmt.Sprintf("模型服务返回 %d，请检查配置或稍后重试", status))
 	}
-	return resolveIntent(e, in, patch)
-}
-
-func readIntent(body io.ReadCloser) (intentPatch, error) {
-	defer func() { _ = body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(body, 128<<10))
 	if err != nil {
-		return intentPatch{}, err
+		return nil, bad("模型响应中断，请重试")
 	}
 	var response struct {
 		Choices []struct {
@@ -670,23 +664,42 @@ func readIntent(body io.ReadCloser) (intentPatch, error) {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := json.Unmarshal(data, &response); err != nil || len(response.Choices) == 0 {
-		return intentPatch{}, bad("模型服务响应格式有误，请检查配置或稍后重试")
+	if json.Unmarshal(data, &response) != nil || len(response.Choices) == 0 {
+		if m.extra != nil {
+			return nil, fmt.Errorf("JSON 模式响应格式有误: %w", errors.ErrUnsupported)
+		}
+		return nil, bad("模型服务响应格式有误，请检查配置或稍后重试")
 	}
 	first := response.Choices[0]
-	if first.FinishReason == "content_filter" || first.Message.Refusal != "" {
-		return intentPatch{Reject: true}, nil
+	if first.Message.Refusal != "" {
+		first.FinishReason = "content_filter"
 	}
-	if first.FinishReason == "length" {
-		return intentPatch{}, bad("模型返回的需求解析不完整，请重试")
-	}
-	return parseIntentContent(first.Message.Content)
+	msg := schema.AssistantMessage(first.Message.Content, nil)
+	msg.ResponseMeta = &schema.ResponseMeta{FinishReason: first.FinishReason}
+	return msg, nil
 }
 
-func readStream(body io.Reader, emit func(string) error) (string, error) {
+func (m gatewayModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	payload := m.completionPayload(msgs, true, opts...)
+	maps.Copy(payload, m.completionExtras())
+	body, err := m.request(ctx, "/chat/completions", payload)
+	if err != nil {
+		return nil, err
+	}
+	reader, writer := schema.Pipe[*schema.Message](1)
+	go func() {
+		defer body.Close()
+		defer writer.Close()
+		if err := streamGateway(body, writer); err != nil {
+			writer.Send(nil, err)
+		}
+	}()
+	return reader, nil
+}
+
+func streamGateway(body io.Reader, writer *schema.StreamWriter[*schema.Message]) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(nil, 1<<20)
-	var answer strings.Builder
 	finished := false
 	for scanner.Scan() {
 		line, ok := strings.CutPrefix(scanner.Text(), "data:")
@@ -699,30 +712,29 @@ func readStream(body io.Reader, emit func(string) error) (string, error) {
 			break
 		}
 		if gjson.Get(line, "error").Exists() {
-			return "", bad("模型响应错误")
+			return bad("模型响应错误")
 		}
-		switch gjson.Get(line, "choices.0.finish_reason").String() {
-		case "length":
-			return "", bad("模型回答被截断，请重试")
-		case "stop":
+		reason := gjson.Get(line, "choices.0.finish_reason").String()
+		if gjson.Get(line, "choices.0.delta.refusal").String() != "" {
+			reason = "content_filter"
+		}
+		if reason == "stop" {
 			finished = true
 		}
 		delta := gjson.Get(line, "choices.0.delta.content").String()
-		if delta == "" {
+		if delta == "" && reason == "" {
 			continue
 		}
-		if answer.Len()+len(delta) > 32000 {
-			return "", bad("模型响应过长")
-		}
-		answer.WriteString(delta)
-		if err := emit(delta); err != nil {
-			return "", err
+		msg := schema.AssistantMessage(delta, nil)
+		msg.ResponseMeta = &schema.ResponseMeta{FinishReason: reason}
+		if writer.Send(msg, nil) {
+			return nil
 		}
 	}
-	if !finished || answer.Len() == 0 || scanner.Err() != nil {
-		return "", bad("模型响应中断，请重试")
+	if !finished || scanner.Err() != nil {
+		return bad("模型响应中断，请重试")
 	}
-	return answer.String(), nil
+	return nil
 }
 
 func (a *app) chat(w http.ResponseWriter, r *http.Request) {
@@ -769,83 +781,20 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.NewResponseController(w).Flush()
 	}
-	emit := func(kind, value string) error { return send(object{kind: value}) }
-	fail := func(err error) {
+	turn := &chatTurn{
+		app: a, user: u, event: e, input: in, models: s.chatModels(), send: send,
+		decision: decision, quick: quick,
+	}
+	if err := turn.run(r.Context()); err != nil {
+		message := "选址中断，请稍后重试"
 		if issue, ok := errors.AsType[problem](err); ok {
-			_ = emit("error", issue.message)
-		} else {
-			_ = emit("error", "选址中断，请稍后重试")
+			message = issue.message
 		}
-	}
-	if !quick {
-		_ = emit("status", "正在理解聚会需求…")
-		decision, err = s.interpret(r.Context(), e, in)
-		if err != nil {
-			fail(err)
-			return
-		}
-	}
-	if !decision.Reuse {
-		_ = emit("status", "正在查询高德并计算全员路线…")
-		if decision.Intent == "search" {
-			e.Preferences = nil
-		}
-	}
-	e.Preferences = mergePreferences(e.Preferences, decision.Preferences)
-	chat := ChatLog{Event: e.ID, UID: u.ID, Question: in.Question, Model: in.Model, Created: time.Now().Unix(), Intent: decision.Intent}
-	request := venueRequest{Options: decision.Options, Refresh: decision.Intent == "refresh", CopyHistory: decision.CopyHistory}
-	result, err := a.chatResult(r.Context(), u, e, request, &chat)
-	if err != nil {
-		fail(err)
-		return
-	}
-	chat.Plan = result.planID
-	_ = send(object{"plan": fmt.Sprint(chat.Plan), "copyHistory": decision.CopyHistory})
-	in.Options, in.intent = result.Options, decision.Intent
-	if !decision.Reuse {
-		// 新方案的推荐仅使用本轮候选。
-		e.Chats = nil
-		e.Result = nil
-	}
-	venues := result.Candidates
-	switch decision.Intent {
-	case "sort":
-		chat.Answer = sortAnswer(result)
-		_ = emit("text", chat.Answer)
-	case "followup", "compare":
-		_ = emit("status", "正在查看当前方案…")
-	default:
-		venues = recommendationVenues(result)
-		_ = emit("status", "正在比较各地点的优缺点…")
-	}
-	if decision.Intent != "sort" {
-		body, err := s.completion(r.Context(), messages(guide, e, in, venues), true)
-		if err != nil {
-			fail(err)
-			return
-		}
-		defer func() { _ = body.Close() }()
-		chat.Answer, err = readStream(body, func(delta string) error { return emit("text", delta) })
-		if err != nil {
-			fail(err)
-			return
-		}
-		if !decision.Reuse {
-			if extra := omittedVenues(chat.Answer, venues); extra != "" {
-				if err := emit("text", extra); err != nil {
-					return
-				}
-				chat.Answer += extra
-			}
-		}
-	}
-	chat.VenueOrder = encode(venueOrder(venues))
-	if err := a.finishChat(u, chat, decision.Preferences); err != nil {
-		fail(err)
+		_ = send(object{"error": message})
 		return
 	}
 	charged = true
-	_ = emit("done", "ok")
+	_ = send(object{"done": "ok"})
 }
 
 type venueRequest struct {

@@ -168,18 +168,24 @@ export async function readSSE(response: Response, onData: (block: { event: strin
       buffer = buffer.slice(boundary + 2)
       const parsed = parseSSEBlock(block)
       if (parsed?.data === '[DONE]') return true
-      if (parsed && parsed.data && parsed.data !== '[DONE]') onData(parsed)
+      if (parsed?.data) onData(parsed)
     }
     return false
   }
-  while (true) {
-    const { done, value } = await reader.read()
-    buffer += decoder.decode(value || new Uint8Array(), { stream: !done })
-    if (consume() || done) break
-  }
-  if (buffer.trim()) {
-    const parsed = parseSSEBlock(buffer)
-    if (parsed?.data && parsed.data !== '[DONE]') onData(parsed)
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done })
+      if (consume()) return
+      if (done) break
+    }
+    if (buffer.trim()) {
+      const parsed = parseSSEBlock(buffer)
+      if (parsed?.data && parsed.data !== '[DONE]') onData(parsed)
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
 }
 
@@ -954,28 +960,32 @@ export async function streamLocalChat(
   })
   const type = response.headers.get('content-type') || ''
   let answer = ''
-  let truncated = false
+  const checkFinish = (reason?: string, refusal?: string) => {
+    if (reason === 'content_filter' || refusal) throw new ApiError('模型回答被安全过滤，请调整需求后重试')
+    if (reason === 'length') throw new ApiError('你的模型回答被截断，请重试')
+  }
   if (type.includes('text/event-stream')) {
     await readSSE(response, ({ data }) => {
-      if (data === '[DONE]') return
+      let choice
       try {
-        const packet = JSON.parse(data)
-        if (packet.choices?.[0]?.finish_reason === 'length') truncated = true
-        const delta = packet.choices?.[0]?.delta?.content
-        if (delta) {
-          answer += delta
-          onEvent({ text: delta })
-        }
-      } catch {}
+        choice = JSON.parse(data)?.choices?.[0]
+      } catch {
+        return
+      }
+      checkFinish(choice?.finish_reason, choice?.delta?.refusal)
+      const delta = choice?.delta?.content
+      if (delta) {
+        answer += delta
+        onEvent({ text: delta })
+      }
     })
   } else {
-    const data = await response.json()
-    truncated = data.choices?.[0]?.finish_reason === 'length'
-    answer = data.choices?.[0]?.message?.content || ''
+    const choice = (await response.json())?.choices?.[0]
+    checkFinish(choice?.finish_reason, choice?.message?.refusal)
+    answer = choice?.message?.content || ''
     if (!answer) throw new ApiError('你的模型没有返回回答')
     onEvent({ text: answer })
   }
-  if (truncated) throw new ApiError('你的模型回答被截断，请重试')
   if (!answer) throw new ApiError('你的模型流式响应中断，请重试')
   if (resolved.reuse) return {...context, answer}
   const text = normalizeVenueText(answer)

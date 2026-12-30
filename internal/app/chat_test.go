@@ -240,6 +240,68 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 	}
 }
 
+func TestPlatformChatRefundsInterruptedStream(t *testing.T) {
+	for _, tt := range []struct{ name, lastChoice, message string }{
+		{"disconnect", "", "模型响应中断，请重试"},
+		{"length", `{"finish_reason":"length"}`, "模型回答被截断，请重试"},
+		{"filter", `{"finish_reason":"content_filter"}`, "模型回答被安全过滤，请调整需求后重试"},
+		{"refusal", `{"delta":{"refusal":"refused"},"finish_reason":"stop"}`, "模型回答被安全过滤，请调整需求后重试"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			checkChatRefund(t, tt.lastChoice, tt.message)
+		})
+	}
+}
+
+func checkChatRefund(t *testing.T, lastChoice, message string) {
+	t.Helper()
+	a, post := chatTestApp(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Stream bool
+			Limit  int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if !req.Stream {
+			if req.Limit != 1200 {
+				t.Errorf("intent limit = %d", req.Limit)
+			}
+			_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": `{"intent":"search","keyword":"KTV"}`}}}})
+			return
+		}
+		if req.Limit != 1800 {
+			t.Errorf("answer limit = %d", req.Limit)
+		}
+		fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"半句"}}]}`)
+		if lastChoice != "" {
+			fmt.Fprintf(w, "\ndata: {\"choices\":[%s]}\n\ndata: [DONE]\n\n", lastChoice)
+		}
+	}))
+	defer server.Close()
+	if err := a.db.Model(&Setting{}).Where("id = 1").Update("data", encode(settings{URL: server.URL, Models: []string{"test"}})).Error; err != nil {
+		t.Fatal(err)
+	}
+	result := post("/api/event/1/chat", object{"Plan": 0, "Question": "找KTV", "Model": "test"})
+	if !strings.Contains(result, `"text":"半句"`) || !strings.Contains(result, encode(object{"error": message})) || strings.Contains(result, `"done"`) {
+		t.Fatal(result)
+	}
+	var chat ChatLog
+	if err := a.db.First(&chat).Error; err != nil || chat.Answer != "" {
+		t.Fatalf("saved answer = %q, err = %v", chat.Answer, err)
+	}
+	var usage DailyUsage
+	if err := a.db.First(&usage).Error; err != nil || usage.Count != 0 {
+		t.Fatalf("usage = %d, err = %v", usage.Count, err)
+	}
+	var logs int64
+	if err := a.db.Model(&AIUsageLog{}).Count(&logs).Error; err != nil || logs != 0 {
+		t.Fatalf("usage logs = %d, err = %v", logs, err)
+	}
+}
+
 func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	a, post := chatTestApp(t)
 	if err := a.db.Model(&User{}).Where("id = 1").Update("quota", 5).Error; err != nil {
