@@ -573,8 +573,11 @@ func resolveIntent(e Event, in chatInput, patch intentPatch) (chatDecision, erro
 	if patch.Departure != nil {
 		opts.Departure = *patch.Departure
 	}
-	applyConstraintPatch(&opts, patch.Constraints)
-	applyInferredFilters(&opts, patch.Constraints, patch.Inferred, manual)
+	// 追问、比较和排序只读取当前候选，模型即使返回条件也不改变筛选。
+	if patch.Intent != "followup" && patch.Intent != "compare" && patch.Intent != "sort" {
+		applyConstraintPatch(&opts, patch.Constraints)
+		applyInferredFilters(&opts, patch.Constraints, patch.Inferred, manual)
+	}
 	intent := patch.Intent
 	// 兼容只返回 reuse 或只返回筛选字段的模型。显式新搜索和换一批总是新建。
 	if intent == "" && patch.Reuse != nil && !*patch.Reuse && patch.Keyword != nil {

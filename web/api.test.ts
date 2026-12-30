@@ -637,3 +637,17 @@ test('你可能想问生成失败不影响方案返回', async () => {
   assert.deepEqual(result.followups, [])
   assert.equal(result.answer, '推荐测试地点')
 })
+
+test('追问现有候选时忽略模型返回的筛选条件', async () => {
+  const state = mockChat({
+    intents: [JSON.stringify({ intent: 'followup', constraints: { maxCost: { value: 120 } } })],
+  })
+  await streamLocalChat(
+    testEvent({ maxCost: 80 }),
+    '人均一百二以内的有哪几家？',
+    baseOptions({ maxCost: 80 }),
+    () => {},
+    {},
+  )
+  assert.equal(toolCall(state).name, 'current_venues')
+})

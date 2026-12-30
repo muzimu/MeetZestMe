@@ -701,3 +701,23 @@ func TestChatInputDecodesManualFlags(t *testing.T) {
 		t.Fatalf("manual flags = %+v, want only minCost", input.Manual)
 	}
 }
+
+func TestFollowupDoesNotChangeFilters(t *testing.T) {
+	existing := &Result{
+		Options:    Options{Keyword: "美食", Count: 5, Sort: "mean", MaxCost: 80},
+		Candidates: []Candidate{{}, {}},
+	}
+	e := intentTestEvent(existing)
+	e.ActivePlan = 1
+	in := chatInput{
+		Question: "人均一百二以内的有哪几家？",
+		Options:  Options{Keyword: "美食", Count: 5, Sort: "mean", MaxCost: 80},
+	}
+	decision, err := resolveIntent(e, in, intentPatch{
+		Intent:      "followup",
+		Constraints: constraintPatch{MaxCost: &numberPatch{Value: 120}},
+	})
+	if err != nil || !decision.Reuse || decision.Intent != "followup" || decision.MaxCost != 80 {
+		t.Fatalf("decision=%+v err=%v", decision, err)
+	}
+}
