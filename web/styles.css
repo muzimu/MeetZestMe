@@ -5750,9 +5750,39 @@ textarea {
   margin-top: 1px;
   color: #c49343;
 }
-.candidate-insight p {
+.candidate-insight p,
+.candidate-insight > div {
   font-size: 12.5px;
   line-height: 1.65;
+}
+.candidate-insight > div {
+  flex: 1;
+  min-width: 0;
+}
+.feature-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 5px;
+}
+.feature-chips span {
+  border: 1px solid #ecd9b4;
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.feature-more {
+  border: 0;
+  background: transparent;
+  color: #ad7924;
+  font-size: 12px;
+  padding: 1px 4px;
+  border-radius: 6px;
+}
+.feature-more:hover {
+  background: rgba(255, 255, 255, 0.72);
 }
 .route-list {
   display: grid;

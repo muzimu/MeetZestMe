@@ -614,6 +614,12 @@ function RouteRow({
   )
 }
 
+const featurePreviewCount = 6
+
+function splitFeatures(raw?: string) {
+  return [...new Set((raw || '').split(/[,，;；、\n]+/).map((item) => item.trim()).filter(Boolean))]
+}
+
 function CandidateCard({
   candidate,
   rank,
@@ -632,6 +638,10 @@ function CandidateCard({
   setHighlightGuest: (id: number | null) => void
 }) {
   const [open, setOpen] = useState(rank === 0)
+  const [showAllFeatures, setShowAllFeatures] = useState(false)
+  const features = splitFeatures(candidate.Place.Features)
+  const visibleFeatures = showAllFeatures ? features : features.slice(0, featurePreviewCount)
+  const insightText = [candidate.Place.Floor, candidate.Place.Facilities && '关联设施 ' + candidate.Place.Facilities].filter(Boolean).join(' · ')
   const complete = candidate.Missing === 0
   const score = candidate.Place.Rating
   const worst =
@@ -703,16 +713,29 @@ function CandidateCard({
       </button>
       {open && (
         <div className="candidate-details">
-          {(candidate.Place.Features || candidate.Place.Facilities || candidate.Place.OpenHours || candidate.Place.Floor) && (
+          {(features.length > 0 || insightText || candidate.Place.OpenHours) && (
             <div className="candidate-insight">
               <Info size={16} />
               <div>
-                {[
-                  candidate.Place.Features,
-                  candidate.Place.Floor,
-                  candidate.Place.Facilities && '关联设施 ' + candidate.Place.Facilities,
-                ].filter(Boolean).join(' · ')}
-                {candidate.Place.OpenHours && <div>营业时间参考 {candidate.Place.OpenHours}</div>}
+                {features.length > 0 && (
+                  <div className="feature-chips">
+                    {visibleFeatures.map((feature) => (
+                      <span key={feature}>{feature}</span>
+                    ))}
+                    {features.length > featurePreviewCount && (
+                      <button type="button" className="feature-more" onClick={() => setShowAllFeatures((value) => !value)}>
+                        {showAllFeatures ? '收起' : `+${features.length - featurePreviewCount} 更多`}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {insightText && <div>{insightText}</div>}
+                {candidate.Place.OpenHours && (
+                  <div>
+                    <span>营业时间参考</span>
+                    <div>{candidate.Place.OpenHours}</div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1230,6 +1253,7 @@ export default function Activity({
       Manual: manualOptions,
     }
     setChatting(true)
+    setQuestion('')
     setSearchError('')
     setLive({
       plan: event.ActivePlan,
@@ -1293,7 +1317,6 @@ export default function Activity({
       }
       await switching
       await fetchEvent(true)
-      setQuestion((value) => value.trim() === content ? '' : value)
       setLive(null)
       await refresh()
     } catch (err) {
@@ -1334,6 +1357,8 @@ export default function Activity({
     !!lastTurn.local === live.local && (!lastTurn.answer || (chatting && lastTurn.answer === live.answer))
   const visibleTurns = liveSaved ? turns.slice(0, -1) : turns
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
+  const quickIntent = quickChatIntent(event, question, options, manualOptions)?.intent
+  const sendLabel = newChat || (!viewedPlan && !result) ? '让AI帮我选地方' : '发送'
   const isOwner = event.Owner === state.uid
   const canSetVisibility = isOwner || (state.admin && event.Org !== 0)
   return (
@@ -1546,13 +1571,19 @@ export default function Activity({
                 rows={3}
                 maxLength={800}
                 aria-label="输入聚会需求"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault()
+                    sendQuestion()
+                  }
+                }}
               />
               <div className="composer-foot">
                 <small>
-                  {quickChatIntent(event, question, options, manualOptions)?.intent === 'sort' ? '直接排序 · 不扣额度' : localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
+                  {quickIntent === 'sort' ? '直接排序 · 不扣额度' : localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
                 </small>
                 <Button type="submit" loading={chatting} icon={localAI.enabled ? Sparkles : Send} className="send-btn" disabled={busy}>
-                  {localAI.enabled ? '本地 AI 帮我选' : '让 AI 帮我选地方'}
+                  {sendLabel}
                 </Button>
               </div>
             </form>
