@@ -150,11 +150,14 @@ func (a *app) syncLocalChat(r *http.Request, u actor) (any, error) {
 		LocalID: in.LocalID, Model: strings.TrimSpace(in.Model), Question: in.Question, Answer: in.Answer,
 		Intent: in.Intent, VenueOrder: encode(in.VenueOrder), Followups: encode(in.Followups),
 	}
-	return nil, a.finishChat(u, chat, in.Preferences)
+	if err := a.finishChat(u, &chat, in.Preferences); err != nil {
+		return nil, err
+	}
+	return object{"id": chat.ID}, nil
 }
 
 // 生成回答期间用户可能切换了方案。始终写入这次计算返回的方案，并和删除操作串行。
-func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error {
+func (a *app) finishChat(u actor, chat *ChatLog, changes map[string]string) error {
 	return a.transaction(func(tx *gorm.DB) error {
 		if _, _, err := eventForUser(tx, chat.Event, u, true); err != nil {
 			return err
@@ -173,16 +176,17 @@ func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error
 				if existing.Question != chat.Question || existing.Answer != chat.Answer || existing.Model != chat.Model {
 					return bad("该对话已同步，内容不一致")
 				}
+				chat.ID = existing.ID
 				return nil
 			}
 		}
 		newTurn := chat.ID == 0
 		if newTurn {
-			if err := tx.Create(&chat).Error; err != nil {
+			if err := tx.Create(chat).Error; err != nil {
 				return err
 			}
 		} else {
-			if err := tx.Model(&chat).Updates(map[string]any{"answer": chat.Answer, "venue_order": chat.VenueOrder, "followups": chat.Followups}).Error; err != nil {
+			if err := tx.Model(chat).Updates(map[string]any{"answer": chat.Answer, "venue_order": chat.VenueOrder, "followups": chat.Followups}).Error; err != nil {
 				return err
 			}
 		}

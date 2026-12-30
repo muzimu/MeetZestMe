@@ -262,7 +262,7 @@ export default function Admin({ state, refresh, notify }: PageProps) {
   const [newUserOpen, setNewUserOpen] = useState(false)
   const [newUser, setNewUser] = useState({ Username: '', Password: '' })
   const [creatingUser, setCreatingUser] = useState(false)
-  const [settings, setSettings] = useState<AISettings>({ URL: '', Key: '', Model: '', Models: [], Prompts: {} })
+  const [settings, setSettings] = useState<AISettings>({ URL: '', Key: '', Model: '', SuggestModel: '', Models: [], Prompts: {} })
   const [syncModels, setSyncModels] = useState<string[]>([])
   const [syncing, setSyncing] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -279,11 +279,20 @@ export default function Admin({ state, refresh, notify }: PageProps) {
       URL: ai.URL || '',
       Key: '',
       Model: ai.Model || '',
+      SuggestModel: ai.SuggestModel || '',
       Models: ai.Models || [],
       Prompts: { ...(ai.Prompts || {}) },
     })
     setSyncModels(ai.Models || [])
-  }, [state.ai?.URL, state.ai?.Model, state.ai?.Models?.join('|')])
+  }, [state.ai?.URL, state.ai?.Model, state.ai?.SuggestModel, state.ai?.Models?.join('|')])
+  const suggestModels = useMemo(
+    () => [...new Set([
+      ...(syncModels.length ? syncModels : settings.Models),
+      ...settings.Models,
+      ...(settings.SuggestModel ? [settings.SuggestModel] : []),
+    ])],
+    [syncModels, settings.Models, settings.SuggestModel],
+  )
   const users = useMemo(
     () =>
       state.users.filter((user) =>
@@ -327,6 +336,7 @@ export default function Admin({ state, refresh, notify }: PageProps) {
           URL: settings.URL.trim(),
           Key: settings.Key,
           Model: settings.Model,
+          SuggestModel: settings.SuggestModel,
           Models: settings.Models,
           Prompts: settings.Prompts,
         },
@@ -371,6 +381,7 @@ export default function Admin({ state, refresh, notify }: PageProps) {
           URL: settings.URL.trim(),
           Key: settings.Key,
           Model: settings.Model,
+          SuggestModel: settings.SuggestModel,
           Models: settings.Models,
           Prompts: settings.Prompts,
         },
@@ -744,6 +755,20 @@ export default function Admin({ state, refresh, notify }: PageProps) {
                 >
                   <option value="">请选择默认模型</option>
                   {settings.Models.map((model) => (
+                    <option key={model} value={model}>
+                      {model}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="推荐问题模型" hint="「你可能想问」全站使用该模型，不采用用户所选模型；留空跟随默认模型">
+                <Select
+                  value={settings.SuggestModel}
+                  onChange={(event) => setSettings((prev) => ({ ...prev, SuggestModel: event.target.value }))}
+                  disabled={!suggestModels.length}
+                >
+                  <option value="">跟随平台默认模型</option>
+                  {suggestModels.map((model) => (
                     <option key={model} value={model}>
                       {model}
                     </option>

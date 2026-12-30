@@ -99,6 +99,7 @@ export interface AISettings {
   URL: string
   Key: string
   Model: string
+  SuggestModel: string
   Models: string[]
   Prompts: Record<string, string>
 }

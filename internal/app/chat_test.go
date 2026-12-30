@@ -161,7 +161,7 @@ func TestLocalChatSync(t *testing.T) {
 		"preferences": object{"area": "西单"},
 	}
 	post("/api/event/1/local-chat", payload)
-	post("/api/event/1/local-chat", payload)
+	synced := post("/api/event/1/local-chat", payload)
 	after, err := a.loadEvent(1, guest)
 	if err != nil || len(after.Chats) != 1 || after.Revision != before.Revision+1 {
 		t.Fatalf("guest saw %v after retry, revision %d, err=%v", after.Chats, after.Revision, err)
@@ -207,6 +207,15 @@ func TestLocalChatSync(t *testing.T) {
 	if request(owner) == nil {
 		t.Fatal("accepted overlong followup")
 	}
+	chatID := gjson.Get(synced, "id").Int()
+	if chatID != int64(turn.ID) {
+		t.Fatalf("synced chat id = %d, want %d", chatID, turn.ID)
+	}
+	other := httptest.NewRequest(http.MethodPost, "/api/event/1/suggest", strings.NewReader(encode(object{"Chat": chatID})))
+	other.SetPathValue("id", "1")
+	if _, err := a.suggestChat(other, actor{ID: 2}); err == nil {
+		t.Fatal("other participant generated followups for someone else's chat")
+	}
 }
 
 func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
@@ -226,7 +235,7 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 		if messages, ok := req["messages"].([]any); ok && len(messages) > 0 {
 			if first, ok := messages[0].(map[string]any); ok {
 				if system, _ := first["content"].(string); strings.Contains(system, "最可能想问") {
-					attempts = append(attempts, "suggest")
+					attempts = append(attempts, "suggest:"+fmt.Sprint(req["model"]))
 					_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": `{"questions":["哪家评分最高？","换一批"]}`}}}})
 					return
 				}
@@ -242,19 +251,24 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": content}}}})
 	}))
 	defer model.Close()
-	if err := a.db.Model(&Setting{}).Where("id = 1").Update("data", encode(settings{URL: model.URL, Models: []string{"test"}})).Error; err != nil {
+	if err := a.db.Model(&Setting{}).Where("id = 1").Update("data", encode(settings{URL: model.URL, Model: "test", SuggestModel: "fast", Models: []string{"test"}})).Error; err != nil {
 		t.Fatal(err)
 	}
 	result := post("/api/event/1/chat", object{"Plan": 0, "Question": "找KTV", "Model": "test", "Options": Options{Count: 5}})
-	if !strings.Contains(result, `"done":"ok"`) || strings.Join(attempts, ",") != "json,plain,answer,suggest" {
+	if !strings.Contains(result, `"done":"ok"`) || strings.Join(attempts, ",") != "json,plain,answer" {
 		t.Fatalf("attempts=%v result=%s", attempts, result)
 	}
-	if !strings.Contains(result, `"followups":["哪家评分最高？","换一批"]`) {
-		t.Fatal(result)
-	}
 	e, err := a.loadEvent(1, actor{ID: 1})
-	if err != nil || len(e.Plans) != 1 || len(e.Chats) != 1 || len(e.Chats[0].Followups) != 2 || e.Chats[0].Followups[0] != "哪家评分最高？" {
+	if err != nil || len(e.Plans) != 1 || len(e.Chats) != 1 || len(e.Chats[0].Followups) != 0 {
 		t.Fatalf("plans=%d chats=%+v err=%v", len(e.Plans), e.Chats, err)
+	}
+	suggested := post("/api/event/1/suggest", object{"Chat": e.Chats[0].ID})
+	if !strings.Contains(suggested, `"followups":["哪家评分最高？","换一批"]`) || strings.Join(attempts, ",") != "json,plain,answer,suggest:fast" {
+		t.Fatalf("attempts=%v suggested=%s", attempts, suggested)
+	}
+	e, err = a.loadEvent(1, actor{ID: 1})
+	if err != nil || len(e.Chats) != 1 || len(e.Chats[0].Followups) != 2 || e.Chats[0].Followups[0] != "哪家评分最高？" {
+		t.Fatalf("chats=%+v err=%v", e.Chats, err)
 	}
 	var usage DailyUsage
 	if err := a.db.Where("uid = 1 AND model = ?", "test").First(&usage).Error; err != nil || usage.Count != 1 {

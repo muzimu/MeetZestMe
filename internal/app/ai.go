@@ -22,9 +22,22 @@ import (
 )
 
 type settings struct {
-	URL, Key, Model string
-	Models          []string
-	Prompts         map[string]string
+	URL, Key, Model, SuggestModel string
+	Models                        []string
+	Prompts                       map[string]string
+}
+
+// 「你可能想问」全站使用管理员指定的模型，未指定时跟随默认模型。
+func (s settings) suggestModel() string {
+	for _, model := range []string{s.SuggestModel, s.Model} {
+		if model = strings.TrimSpace(model); model != "" {
+			return model
+		}
+	}
+	if len(s.Models) > 0 {
+		return s.Models[0]
+	}
+	return ""
 }
 
 func initialSettings(cfg config) settings {
@@ -82,6 +95,10 @@ func (a *app) readSettings(r *http.Request) (settings, error) {
 	}
 	if !valid(s.Key, 4096) {
 		return s, bad("请填写 API Key")
+	}
+	s.SuggestModel = strings.TrimSpace(s.SuggestModel)
+	if s.SuggestModel != "" && !valid(s.SuggestModel, 180) {
+		return s, bad("请检查推荐问题模型")
 	}
 	return s, nil
 }
@@ -808,7 +825,7 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	charged = true
-	_ = send(object{"done": "ok"})
+	_ = send(object{"done": "ok", "chat": turn.chat.ID})
 }
 
 type venueRequest struct {

@@ -158,6 +158,7 @@ func (a *app) serve() http.Handler {
 		"POST /api/event/{id}/guest-edit":    a.updateGuestPermissions,
 		"POST /api/event/{id}/plan":          a.selectPlan,
 		"POST /api/event/{id}/local-chat":    a.syncLocalChat,
+		"POST /api/event/{id}/suggest":       a.suggestChat,
 		"DELETE /api/event/{id}/plan/{plan}": a.deletePlan,
 		"POST /api/event/{id}/search":        a.search, "POST /api/event/{id}/prepare": a.prepare,
 		"POST /api/admin/settings": a.updateSettings, "POST /api/admin/models": a.models, "GET /api/admin/usage": a.aiUsage, "GET /api/map": a.lookup,

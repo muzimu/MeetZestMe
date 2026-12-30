@@ -26,7 +26,7 @@ export type ChatPacket = {
   copyHistory?: boolean
   intent?: ChatIntent
   preferences?: ChatPreferences
-  followups?: string[]
+  chat?: number
   status?: string
   text?: string
   error?: string
@@ -400,14 +400,6 @@ const localGuide = `你是「碰个面」的聚会选址助手。像在朋友群
 语气可以像“想省点就选这家”“这家口碑更好，就是贵一点”。结合大家的需求，优先比较品类、预算、评分、所在商圈或街区，有明显短板就直说。说清哪家更适合谁，别逐项报数或重复开头的理由。资料不足就坦白说，别从店名或评分猜口味、环境、包间、排队、营业时间或交通便利程度。评分和人均为 0 表示未知。
 跨城聚会先看全员可达性、最远成员用时和时间差，再看店铺。点明实际跨城交通和未匹配的偏好。用时仅覆盖去程，班次、余票和散场返程需另行确认，不能推断能赶上末班车。
 路上用时相近时，合起来说一句或略过。只有差距明显或用户追问时，才点出关键的平均或最长用时，取整到分钟。路线不全要标明，不能当作零分钟或据此说最快。不列方差、不算综合分、不写表格，尽量在 300 字内。`
-
-const localSuggestPrompt = `你是「碰个面」的聚会选址助手。根据本轮方案、用户需求和候选地点，站在用户角度写出 3 个接下来最可能想问的问题。
-只输出一个合法 JSON 对象，不要输出 Markdown、解释或代码块。格式：{"questions":["问题1","问题2","问题3"]}。
-规则：
-1. 每个问题用自然口语，不超过 24 个汉字，不加编号和引号。
-2. 问题必须能根据本轮候选回答，或是可直接执行的追问或操作（比较、哪家更合适、评分、预算、用时、设施、换一批或调整筛选）。
-3. 不要重复用户已问过的问题，不要虚构候选里没有的店名、菜品或设施，也不要询问排队、余位、电话、停车位等实时信息。
-4. 结合用户需求和候选特点，优先问最影响选择的问题。`
 
 function keywordMentioned(text: string, keyword: string) {
   const haystack = String(text || '').trim().toLowerCase()
@@ -805,30 +797,6 @@ export function quickChatIntent(
   if (['换一批', '再换一批', '换一批地点'].includes(text)) return {...base, intent: 'refresh'}
 }
 
-function parseQuestionsContent(text: string) {
-  const content = String(text || '').trim()
-  let raw: unknown
-  try {
-    raw = JSON.parse(content)
-  } catch {
-    throw new ApiError('你的模型返回的问题格式有误，请重试')
-  }
-  checkKeys(raw, new Set(['questions']), 'questions')
-  const items = raw.questions
-  if (!Array.isArray(items) || !items.every((item): item is string => typeof item === 'string')) {
-    throw new ApiError('你的模型返回的问题格式有误，请重试')
-  }
-  const questions: string[] = []
-  for (const item of items) {
-    const question = item.trim()
-    if (!question || [...question].length > 40 || questions.includes(question)) continue
-    questions.push(question)
-    if (questions.length === 4) break
-  }
-  if (!questions.length) throw new ApiError('你的模型没有返回有效的问题')
-  return questions
-}
-
 function preferenceMemory(previous: ChatPreferences | undefined, changes: ChatPreferences = {}) {
   const values = {...previous, ...changes}
   for (const key of PREFERENCE_KEYS) {
@@ -902,44 +870,18 @@ async function localIntent(config: LocalAI, messages: { role: string; content: s
   return readLocalIntent(await localCompletion(config, base))
 }
 
-async function readLocalQuestions(response: Response): Promise<string[]> {
-  let first
-  try {
-    const data = await response.json()
-    first = data?.choices?.[0]
-    if (first?.finish_reason === 'content_filter' || first?.message?.refusal) {
-      throw new ApiError('模型没有返回有效的问题')
-    }
-    if (!first?.message) throw new ApiError('你的模型没有返回内容')
-    if (first.finish_reason === 'length') throw new ApiError('你的模型返回的问题不完整，请重试')
-  } catch (error) {
-    if (error instanceof ApiError) throw error
-    throw new ApiError('无法读取你的模型响应，请确认它兼容 OpenAI Chat Completions')
-  }
-  return parseQuestionsContent(first.message.content || '')
-}
-
-async function localFollowups(config: LocalAI, messages: { role: string; content: string }[]) {
-  const base = { model: config.model, messages, stream: false, max_tokens: 300 }
-  const options = intentJSONOptions(config)
-  if (options) {
-    let response
-    try {
-      response = await localCompletion(config, { ...base, ...options })
-      return await readLocalQuestions(response)
-    } catch (error) {
-      if (!response && !(error instanceof ApiError && [400, 422].includes(error.status))) throw error
-    }
-  }
-  return readLocalQuestions(await localCompletion(config, base))
-}
-
 export async function syncLocalChat(eventId: number, turn: ChatTurn) {
   const { localId, plan, question, answer, model, intent, venueOrder, followups, preferenceChanges } = turn
-  await api(`/api/event/${eventId}/local-chat`, {
+  const data = await api<{ id?: number }>(`/api/event/${eventId}/local-chat`, {
     method: 'POST',
     body: { localId, plan, question, answer, model, intent, venueOrder, followups, preferences: preferenceChanges },
   })
+  return data?.id || 0
+}
+
+export async function requestFollowups(eventId: number, chat: number) {
+  const data = await api<{ followups?: string[] }>(`/api/event/${eventId}/suggest`, { method: 'POST', body: { chat } })
+  return data?.followups || []
 }
 
 export async function streamLocalChat(
@@ -1064,16 +1006,5 @@ export async function streamLocalChat(
       }
     }
   }
-  onEvent({ status: '正在整理你可能想问的问题…' })
-  let followups: string[] = []
-  try {
-    followups = await localFollowups(config, [
-      { role: 'system', content: localSuggestPrompt },
-      { role: 'user', content: JSON.stringify(recommendation) },
-    ])
-  } catch {
-    // 推荐问题生成失败不影响本次回答。
-  }
-  onEvent({ followups })
-  return { ...context, answer, followups }
+  return { ...context, answer }
 }

@@ -171,18 +171,9 @@ func (t *chatTurn) run(ctx context.Context) error {
 		}
 	}
 	t.chat.VenueOrder = encode(venueOrder(t.venues))
-	if err := t.send(object{"status": "正在整理你可能想问的问题…"}); err != nil {
-		return err
-	}
-	questions := []string{}
-	if generated, err := t.models.suggest(ctx, t.event, t.input, t.venues); err == nil {
-		questions = generated
-	}
-	t.chat.Followups = encode(questions)
-	if err := t.app.finishChat(t.user, t.chat, t.decision.Preferences); err != nil {
-		return err
-	}
-	if err := t.send(object{"followups": questions}); err != nil {
+	// 推荐问题由独立接口在回答完成后生成，不阻塞本次回复。
+	t.chat.Followups = "[]"
+	if err := t.app.finishChat(t.user, &t.chat, t.decision.Preferences); err != nil {
 		return err
 	}
 	return nil

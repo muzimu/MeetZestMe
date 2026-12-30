@@ -50,7 +50,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, multipleCities, quickChatIntent, session, streamLocalChat, streamPlatformChat, syncLocalChat } from './api.ts'
+import { api, ApiError, type ChatPacket, defaultCandidateCount, defaultSort, errorMessage, multipleCities, quickChatIntent, requestFollowups, session, streamLocalChat, streamPlatformChat, syncLocalChat } from './api.ts'
 import MapView from './MapView.tsx'
 import { eventOrganizationLabel, EventVisibilityBadge, EventVisibilityModal, formatDate, formatPlanTime } from './Events.tsx'
 import {
@@ -1233,6 +1233,14 @@ export default function Activity({
       setChatting(false)
     }
   }
+  async function loadFollowups(chat: number) {
+    try {
+      const followups = await requestFollowups(eventId, chat)
+      if (followups.length) await fetchEvent()
+    } catch {
+      // 推荐问题失败不影响主流程。
+    }
+  }
   async function sendQuestion(text = question) {
     const content = text.trim()
     if (!content) {
@@ -1269,8 +1277,10 @@ export default function Activity({
     let streamError = ''
     let finished = false
     let targetPlan = event.ActivePlan
+    let savedChat = 0
     let switching: Promise<EventDetail | null> | undefined
-    function handlePacket({ status, text, done, error, plan, copyHistory, followups }: ChatPacket) {
+    function handlePacket({ status, text, done, error, plan, copyHistory, chat }: ChatPacket) {
+      if (chat) savedChat = chat
       if (plan && Number(plan) !== targetPlan) {
         targetPlan = Number(plan)
         if (copyHistory) {
@@ -1283,7 +1293,6 @@ export default function Activity({
       }
       if (status) setLive((previous) => previous && { ...previous, status })
       if (text) setLive((previous) => previous && { ...previous, answer: previous.answer + text, status: '' })
-      if (followups) setLive((previous) => previous && { ...previous, followups, status: '' })
       if (done) finished = true
       if (error) {
         streamError = error
@@ -1302,7 +1311,7 @@ export default function Activity({
         if (streamError) throw new ApiError(streamError)
         const turn: ChatTurn = {
           plan: response.plan, model: response.model, question: content, answer: response.answer,
-          intent: response.intent, venueOrder: response.venueOrder, followups: response.followups,
+          intent: response.intent, venueOrder: response.venueOrder,
           preferences: response.preferences,
           preferenceChanges: response.preferenceChanges, localId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
           time: Math.floor(Date.now() / 1000), uid: me.id, name: me.name, avatar: me.avatar, local: true,
@@ -1310,7 +1319,7 @@ export default function Activity({
         setLive((previous) => previous && { ...previous, answer: turn.answer, status: '正在同步对话…' })
         setLocalHistory((previous) => [...previous, turn])
         try {
-          await syncLocalChat(eventId, turn)
+          savedChat = await syncLocalChat(eventId, turn)
         } catch (error) {
           notify('对话同步失败，' + errorMessage(error), 'error')
         }
@@ -1323,6 +1332,7 @@ export default function Activity({
       await fetchEvent(true)
       setLive(null)
       await refresh()
+      if (savedChat) void loadFollowups(savedChat)
     } catch (err) {
       await switching
       if (!switching) await fetchEvent()
