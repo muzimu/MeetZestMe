@@ -308,7 +308,7 @@ const (
 - search、refine、refresh：第一句点名首选和理由。接着按方案顺序列出“推荐数量”个地点，每个独占一行，格式为“1. 「店名（分店名）」——一句话说清取舍”。不足5个按实际数量写，不漏项、不凑数。
 全文用「」括住完整店名，保留分店名，同名地点用街区区分。结合本轮需求与方案偏好，优先说最影响选择的差别。特色标签、楼层、商圈、营业时间和关联设施仅在高德有记录时引用。关联设施不代表店内提供、免费或有余位，营业时间仅作参考，偏好不是已验证的事实。
 语气可以像“想省点就选这家”“这家口碑更好，就是贵一点”。结合大家的需求，优先比较品类、预算、评分、所在商圈或街区，有明显短板就直说。说清哪家更适合谁，别逐项报数或重复开头的理由。资料不足就坦白说，别从店名或评分猜口味、环境、包间、排队、营业时间或交通便利程度。评分和人均为 0 表示未知。
-跨城聚会先看全员可达性、最远成员用时和时间差，再看店铺。点明实际跨城交通和未匹配的偏好。用时仅覆盖去程，班次、余票和散场返程需另行确认，不能推断能赶上末班车。
+用时按参与人姓名标注，直接称呼姓名而非编号。跨城聚会先看全员可达性、最远成员用时和时间差，再看店铺。点明实际跨城交通和未匹配的偏好。用时仅覆盖去程，班次、余票和散场返程需另行确认，不能推断能赶上末班车。
 路上用时相近时，合起来说一句或略过。只有差距明显或用户追问时，才点出关键的平均或最长用时，取整到分钟。路线不全要标明，不能当作零分钟或据此说最快。不列方差、不算综合分、不写表格，尽量在 300 字内。`
 )
 
@@ -467,7 +467,7 @@ func messages(system string, e Event, in chatInput, candidates []Candidate) []*s
 		if len(in.Options.Keywords) > 0 {
 			data["意图"], data["点名地点"] = "named", in.Options.Keywords
 		}
-		data["候选"] = summary(candidates)
+		data["候选"] = summary(candidates, e.Guests)
 		data["推荐数量"] = len(candidates)
 	}
 	return append(msgs, schema.UserMessage(encode(data)))
@@ -494,7 +494,7 @@ func omittedVenues(answer string, venues []Candidate) string {
 	return "\n还可以看看「" + strings.Join(names, "」、「") + "」。"
 }
 
-func summary(candidates []Candidate) []object {
+func summary(candidates []Candidate, guests []Guest) []object {
 	out := make([]object, 0, len(candidates))
 	for _, c := range candidates {
 		var times []string
@@ -507,7 +507,14 @@ func summary(candidates []Candidate) []object {
 				}
 				v = strings.TrimSpace(fmt.Sprintf("%s %.1f分 %s", mode, float64(r.Seconds)/60, r.PreferenceNote))
 			}
-			times = append(times, fmt.Sprintf("成员%d %s", i+1, v))
+			name := ""
+			if i < len(guests) {
+				name = guests[i].Name
+			}
+			if name == "" {
+				name = fmt.Sprintf("成员%d", i+1)
+			}
+			times = append(times, name+" "+v)
 		}
 		row := object{
 			"地点": c.Place.Name, "地址": c.Place.Address, "品类": c.Place.Category, "分类": c.Place.CategoryGroup,
@@ -844,7 +851,7 @@ func (a *app) mcpHandler() http.Handler {
 			if err != nil {
 				return nil, nil, err
 			}
-			return nil, object{"venues": summary(result.Candidates), "sort": result.Options.Sort, "plan": result.planID}, nil
+			return nil, object{"venues": summary(result.Candidates, e.Guests), "sort": result.Options.Sort, "plan": result.planID}, nil
 		})
 		mcp.AddTool(server, &mcp.Tool{Name: "current_venues", Description: "查询这次活动当前方案的地点和路线耗时。"}, func(_ context.Context, _ *mcp.CallToolRequest, req currentRequest) (*mcp.CallToolResult, any, error) {
 			if req.Plan != nil && *req.Plan != e.ActivePlan {
@@ -853,7 +860,7 @@ func (a *app) mcpHandler() http.Handler {
 			if e.Result == nil || e.Stale {
 				return nil, nil, bad("请先搜索地点")
 			}
-			return nil, object{"venues": summary(e.Result.Candidates), "plan": e.ActivePlan, "sort": e.Result.Options.Sort}, nil
+			return nil, object{"venues": summary(e.Result.Candidates, e.Guests), "plan": e.ActivePlan, "sort": e.Result.Options.Sort}, nil
 		})
 		handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 		handler.ServeHTTP(w, r)

@@ -70,9 +70,12 @@ func TestBrandSearchFiltersBeforeRouting(t *testing.T) {
 	if len(result.Candidates) != 1 || result.Candidates[0].Place.ID != "store" {
 		t.Fatalf("unexpected matches: %v", result.Candidates)
 	}
-	row := summary(result.Candidates)[0]
+	row := summary(result.Candidates, e.Guests)[0]
 	if row["特色标签"] != "日式火锅" || row["关联设施"] != "商场停车场" || row["楼层"] != "3F" {
 		t.Errorf("wrong POI data: %v", row)
+	}
+	if times, ok := row["用时"].([]string); !ok || len(times) != len(e.Guests) || !strings.HasPrefix(times[0], e.Guests[0].Name+" ") {
+		t.Errorf("routes should use guest names: %v", row["用时"])
 	}
 	if searchBrand(Options{Keyword: "北京KTV"}) != "" {
 		t.Error("category treated as brand")

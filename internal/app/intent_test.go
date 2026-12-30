@@ -412,7 +412,7 @@ func TestRecommendationVenues(t *testing.T) {
 		result.Candidates = append(result.Candidates, Candidate{Place: Place{Name: name, Category: "川菜"}})
 	}
 	venues := recommendationVenues(result)
-	if len(venues) != 5 || len(summary(result.Candidates)) != 6 {
+	if len(venues) != 5 || len(summary(result.Candidates, nil)) != 6 {
 		t.Fatal("expected five recommendations and six MCP results")
 	}
 	msgs := messages(guide, Event{}, chatInput{}, venues)
