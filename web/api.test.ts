@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
 Object.defineProperty(globalThis, 'localStorage', { value: null, writable: true, configurable: true })
-const { ApiError, multipleCities, parseIntentContent, requestFollowups, session, streamLocalChat, syncLocalChat, testLocalAIConnection } = await import('./api.ts')
+const { ApiError, multipleCities, parseIntentContent, requestFollowups, session, streamLocalChat, streamPlatformChat, syncLocalChat, testLocalAIConnection } = await import('./api.ts')
 
 test('跨城选项只在已选出发地跨市时显示', () => {
   const place = (City: string) => ({ City, Location: '116.4,39.9' })
@@ -651,4 +651,37 @@ test('追问现有候选时忽略模型返回的筛选条件', async () => {
     {},
   )
   assert.equal(toolCall(state).name, 'current_venues')
+})
+
+test('取消请求会中止平台流式回答', async () => {
+  let received: AbortSignal | undefined
+  installBrowser((_url, init) => {
+    received = init?.signal ?? undefined
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    })
+  })
+  const controller = new AbortController()
+  const pending = streamPlatformChat(
+    42,
+    { Plan: 17, Question: '找KTV', Model: 'test-model', Options: { ...baseOptions(), reuse: false }, Manual: {} },
+    () => {},
+    controller.signal,
+  )
+  controller.abort()
+  await assert.rejects(pending)
+  assert.equal(received?.aborted, true)
+})
+
+test('取消个人模型请求会中止连接且不伪装成网络错误', async () => {
+  installBrowser(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      }),
+  )
+  const controller = new AbortController()
+  const pending = streamLocalChat(testEvent(), '找KTV', baseOptions(), () => {}, {}, controller.signal)
+  controller.abort()
+  await assert.rejects(pending, (error: unknown) => error instanceof DOMException && error.name === 'AbortError')
 })

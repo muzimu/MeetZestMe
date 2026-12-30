@@ -194,6 +194,7 @@ export async function streamPlatformChat(
   eventId: number,
   payload: { Plan: number; NewChat?: boolean; Question: string; Model: string; Options: SearchOptions; Manual: ManualOptions },
   onEvent: ChatHandler,
+  signal?: AbortSignal,
 ) {
   let response
   try {
@@ -201,8 +202,10 @@ export async function streamPlatformChat(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
       body: JSON.stringify(payload),
+      signal,
     })
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error
     throw new ApiError('网络似乎开了小差，请稍后重试')
   }
   if (!response.ok) {
@@ -219,7 +222,7 @@ export async function streamPlatformChat(
   })
 }
 
-async function mcpRPC(id: number, method: string, params = {}): Promise<MCPResult> {
+async function mcpRPC(id: number, method: string, params = {}, signal?: AbortSignal): Promise<MCPResult> {
   let response
   try {
     response = await fetch(`/mcp/${id}`, {
@@ -231,8 +234,10 @@ async function mcpRPC(id: number, method: string, params = {}): Promise<MCPResul
         'MCP-Protocol-Version': '2025-06-18',
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal,
     })
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error
     throw new ApiError('无法连接地点工具，请检查网络')
   }
   const text = await response.text()
@@ -261,21 +266,22 @@ async function mcpRPC(id: number, method: string, params = {}): Promise<MCPResul
   return data.result
 }
 
-async function initializeMCP(id: number) {
+async function initializeMCP(id: number, signal?: AbortSignal) {
   await mcpRPC(id, 'initialize', {
     protocolVersion: '2025-06-18',
     capabilities: {},
     clientInfo: { name: 'MeetZestMe Local AI', version: '1.0.0' },
-  })
+  }, signal)
 }
 
 export async function callMCP(
   id: number,
   name: string,
   args: Partial<SearchOptions> & { plan?: number; refresh?: boolean; newChat?: boolean; copyHistory?: boolean },
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  await initializeMCP(id)
-  const result = await mcpRPC(id, 'tools/call', { name, arguments: args })
+  await initializeMCP(id, signal)
+  const result = await mcpRPC(id, 'tools/call', { name, arguments: args }, signal)
   if (result?.isError) {
     const message = result.content?.map((item) => item.text).join('\n')
     throw new ApiError(message || '地点工具执行失败')
@@ -320,7 +326,8 @@ async function sendLocalCompletion(config: LocalAI, payload: Record<string, unkn
       body: JSON.stringify(payload),
       signal,
     })
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error
     throw new ApiError(
       '浏览器无法直连你的模型服务。请确认接口地址正确且允许当前站点跨域（CORS），密钥没有发送到碰个面服务器。',
     )
@@ -357,8 +364,8 @@ export async function testLocalAIConnection(config: LocalAI, signal: AbortSignal
   }
 }
 
-async function localCompletion(config: LocalAI, payload: Record<string, unknown>) {
-  const response = await sendLocalCompletion(config, payload)
+async function localCompletion(config: LocalAI, payload: Record<string, unknown>, signal?: AbortSignal) {
+  const response = await sendLocalCompletion(config, payload, signal)
   if (!response.ok) {
     let detail = ''
     try {
@@ -854,20 +861,20 @@ async function readLocalIntent(response: Response): Promise<IntentPatch> {
   return parseIntentContent(first.message.content || '')
 }
 
-async function localIntent(config: LocalAI, messages: { role: string; content: string }[]) {
+async function localIntent(config: LocalAI, messages: { role: string; content: string }[], signal?: AbortSignal) {
   const base = { model: config.model, messages, stream: false, max_tokens: 1200 }
   const options = intentJSONOptions(config)
   if (options) {
     let response
     try {
-      response = await localCompletion(config, { ...base, ...options })
+      response = await localCompletion(config, { ...base, ...options }, signal)
       return await readLocalIntent(response)
     } catch (error) {
       // 仅参数遭拒或已收到响应但解析失败时，使用基础请求重试一次。
       if (!response && !(error instanceof ApiError && [400, 422].includes(error.status))) throw error
     }
   }
-  return readLocalIntent(await localCompletion(config, base))
+  return readLocalIntent(await localCompletion(config, base, signal))
 }
 
 export async function syncLocalChat(eventId: number, turn: ChatTurn) {
@@ -890,6 +897,7 @@ export async function streamLocalChat(
   options: Partial<SearchOptions>,
   onEvent: ChatHandler,
   manual?: ManualOptions,
+  signal?: AbortSignal,
 ) {
   const config = session.localAI
   if (!config.enabled || !config.url || !config.key || !config.model)
@@ -916,7 +924,7 @@ export async function streamLocalChat(
     { role: 'system', content: localPlannerPrompt },
     ...history,
     { role: 'user', content: JSON.stringify(userData) },
-  ])
+  ], signal)
   const { options: resolved, intent, copyHistory } = resolveLocalOptions(event, question, options, patch, manual)
   const preferences = preferenceMemory(intent === 'search' ? undefined : previous, patch.preferences)
   const useCurrent = resolved.reuse && event.Result && sameCurrentOptions(resolved, normalizeClientOptions(event.Result.Options))
@@ -925,7 +933,7 @@ export async function streamLocalChat(
   const toolArgs = useCurrent
     ? { plan: event.ActivePlan }
     : { ...resolved, plan: event.ActivePlan, refresh: intent === 'refresh', newChat: event.NewChat || undefined, copyHistory }
-  const toolOutput = await callMCP(event.ID, toolName, toolArgs)
+  const toolOutput = await callMCP(event.ID, toolName, toolArgs, signal)
   const plan = Number(toolOutput?.plan)
   if (!Number.isSafeInteger(plan) || plan < 1 || (resolved.reuse && plan !== event.ActivePlan)) {
     throw new ApiError('方案已变化，请刷新后重试')
@@ -966,7 +974,7 @@ export async function streamLocalChat(
       ],
       stream: true,
       max_tokens: 1400,
-    })
+    }, signal)
     const type = response.headers.get('content-type') || ''
     const checkFinish = (reason?: string, refusal?: string) => {
       if (reason === 'content_filter' || refusal) throw new ApiError('模型回答被安全过滤，请调整需求后重试')

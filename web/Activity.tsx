@@ -42,6 +42,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Star,
   Trash2,
   TriangleAlert,
@@ -986,6 +987,7 @@ export default function Activity({
     session.model || state.ai?.Model || state.ai?.Models?.[0] || 'deepseek-flash',
   )
   const chatScroll = useRef<HTMLDivElement | null>(null)
+  const chatAbort = useRef<AbortController | null>(null)
   const composer = useRef<HTMLTextAreaElement | null>(null)
   const planMenu = useRef<HTMLDetailsElement | null>(null)
   const planTabs = useRef<HTMLDivElement | null>(null)
@@ -1262,6 +1264,8 @@ export default function Activity({
       Manual: manualOptions,
     }
     setChatting(true)
+    const controller = new AbortController()
+    chatAbort.current = controller
     setQuestion('')
     setSearchError('')
     setLive({
@@ -1307,6 +1311,7 @@ export default function Activity({
           payload.Options,
           handlePacket,
           manualOptions,
+          controller.signal,
         )
         if (streamError) throw new ApiError(streamError)
         const turn: ChatTurn = {
@@ -1324,7 +1329,7 @@ export default function Activity({
           notify('对话同步失败，' + errorMessage(error), 'error')
         }
       } else {
-        await streamPlatformChat(eventId, payload, handlePacket)
+        await streamPlatformChat(eventId, payload, handlePacket, controller.signal)
         if (streamError) throw new ApiError(streamError)
         if (!finished) throw new ApiError('选址连接中断，请稍后重试')
       }
@@ -1336,13 +1341,22 @@ export default function Activity({
     } catch (err) {
       await switching
       if (!switching) await fetchEvent()
+      if (controller.signal.aborted) {
+        setLive(null)
+        notify('已停止生成')
+        return
+      }
       setLive(
         (previous) =>
           previous && { ...previous, status: '', error: errorMessage(err) || 'AI 暂时无法回答，请稍后重试' },
       )
     } finally {
+      if (chatAbort.current === controller) chatAbort.current = null
       setChatting(false)
     }
+  }
+  function stopChat() {
+    chatAbort.current?.abort()
   }
   function handleModel(value: string) {
     setSelectedModel(value)
@@ -1609,9 +1623,15 @@ export default function Activity({
                 <small>
                   {quickIntent === 'sort' ? '直接排序 · 不扣额度' : localAI.enabled ? '直连个人模型 · 不扣平台额度' : `本次预计消耗 1 次 · 今日剩余 ${remaining} 次`}
                 </small>
-                <Button type="submit" loading={chatting} icon={localAI.enabled ? Sparkles : Send} className="send-btn" disabled={busy}>
-                  {sendLabel}
-                </Button>
+                {chatting ? (
+                  <Button type="button" icon={Square} className="send-btn" onClick={stopChat}>
+                    停止
+                  </Button>
+                ) : (
+                  <Button type="submit" icon={localAI.enabled ? Sparkles : Send} className="send-btn" disabled={busy}>
+                    {sendLabel}
+                  </Button>
+                )}
               </div>
             </form>
             <button className="local-ai-switch" onClick={() => navigate('profile', 'ai')}>
