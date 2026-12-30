@@ -1,4 +1,5 @@
 import type { SearchOptions } from './types.ts'
+import type { ChatPacket } from './api.ts'
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
@@ -93,6 +94,7 @@ interface MockRequest {
     enable_thinking?: boolean
     reasoning_effort?: string
     max_completion_tokens?: number
+    max_tokens?: number
     method?: string
     params?: { name: string; arguments: Partial<SearchOptions> & { plan?: number; refresh?: boolean; newChat?: boolean; copyHistory?: boolean } }
   }
@@ -103,11 +105,13 @@ function mockChat({
   fallbackOnResponseFormat = false,
   answer = '推荐测试地点',
   venues = ['测试地点'],
+  suggestions = ['哪个更合适？', '换一批'],
 }: {
   intents: string[]
   fallbackOnResponseFormat?: boolean
   answer?: string | Response
   venues?: string[]
+  suggestions?: string[] | null
 }) {
   const state = {
     provider: [] as MockRequest[],
@@ -122,6 +126,9 @@ function mockChat({
     if (target.includes('/chat/completions')) {
       state.provider.push({ url: target, headers, body })
       if (body.stream) return typeof answer === 'string' ? sseAnswer(answer) : answer
+      if (body.messages?.[0]?.content.includes('最可能想问')) {
+        return providerJSON(suggestions ? JSON.stringify({ questions: suggestions }) : '{}')
+      }
       if (fallbackOnResponseFormat && body.response_format && state.provider.length === 1) {
         return new Response(JSON.stringify({ error: { message: 'response_format unsupported' } }), {
           status: 400,
@@ -298,8 +305,10 @@ test('local planning and recommendations share four turns, including personal re
   const result = await streamLocalChat(event, question, baseOptions({ count: 8 }), (packet) => {
     if (packet.text) streamed += packet.text
   })
-  assert.equal(state.provider.length, 2)
-  for (const { body } of state.provider) {
+  assert.equal(state.provider.length, 3)
+  const chatRequests = state.provider.filter(({ body }) => !body.messages?.[0]?.content.includes('最可能想问'))
+  assert.equal(chatRequests.length, 2)
+  for (const { body } of chatRequests) {
     const messages = body.messages
     assert(messages)
     assert.equal(messages[0].role, 'system')
@@ -325,6 +334,7 @@ test('local planning and recommendations share four turns, including personal re
     }
   }
   assert.equal(result.answer, answer)
+  assert.deepEqual(result.followups, ['哪个更合适？', '换一批'])
   assert.equal(streamed, result.answer)
 })
 
@@ -446,7 +456,7 @@ test('local JSON mode falls back once when response_format is rejected', async (
   await streamLocalChat(testEvent(), '人均60以上', baseOptions(), (packet) => {
     if (packet.text) calls.push(packet.text)
   })
-  const planners = state.provider.filter((request) => !request.body.stream)
+  const planners = state.provider.filter((request) => !request.body.stream && !request.body.messages?.[0]?.content.includes('最可能想问'))
   assert.equal(planners.length, 2)
   assert.equal('response_format' in planners[0].body, true)
   assert.equal('response_format' in planners[1].body, false)
@@ -492,7 +502,7 @@ test('个人模型 JSON 输出无效时去掉整组可选参数，仅重试意�
     const state = mockChat({ intents: [invalid, '{"intent":"search","keyword":"KTV"}'] })
     session.localAI = { ...session.localAI, url: 'https://api.moonshot.cn/v1', model: 'kimi-k2.5' }
     await streamLocalChat(testEvent(), '找KTV', baseOptions(), () => {})
-    assert.equal(state.provider.length, 3)
+    assert.equal(state.provider.length, 4)
     const { response_format, thinking, ...base } = state.provider[0].body
     assert.ok(response_format && thinking)
     assert.deepEqual(state.provider[1].body, base)
@@ -580,17 +590,50 @@ test('sorting keeps the two-place plan, while refreshing requests five new candi
   const event = { ...testEvent({ count: 2 }), Preferences: { facilities: '无障碍' } }
   const sort = mockChat({ intents: [] })
   const sorted = await streamLocalChat(event, '按评分排序', baseOptions(), () => {}, {})
-  assert.equal(sort.provider.length, 0)
+  assert.equal(sort.provider.length, 1)
+  assert.deepEqual(sorted.followups, ['哪个更合适？', '换一批'])
   assert.equal(sorted.plan, 17)
   assert.equal(toolCall(sort).arguments.count, 2)
   assert.equal(toolCall(sort).arguments.reuse, true)
 
   const refresh = mockChat({ intents: [] })
   const refreshed = await streamLocalChat(event, '换一批', baseOptions(), () => {}, {})
-  assert.equal(refresh.provider.length, 1)
+  assert.equal(refresh.provider.length, 2)
   assert.equal(refreshed.plan, 18)
+  assert.deepEqual(refreshed.followups, ['哪个更合适？', '换一批'])
   assert.deepEqual(refreshed.preferences, event.Preferences)
   assert.equal(toolCall(refresh).arguments.refresh, true)
   assert.equal(toolCall(refresh).arguments.copyHistory, true)
   assert.equal(toolCall(refresh).arguments.count, 5)
+})
+
+test('新方案由个人模型生成你可能想问并带回前端', async () => {
+  const suggestions = ['哪家人均更便宜？', '「甲店」和「乙店」哪个更合适？']
+  const state = mockChat({
+    intents: ['{"intent":"search","keyword":"自助餐"}'],
+    venues: ['甲店', '乙店'],
+    suggestions,
+  })
+  const packets: ChatPacket[] = []
+  const result = await streamLocalChat(testEvent(), '找自助餐', baseOptions(), (packet) => packets.push(packet), {})
+  assert.deepEqual(result.followups, suggestions)
+  assert.deepEqual(packets.find((packet) => packet.followups)?.followups, suggestions)
+  const request = state.provider.find((item) => item.body.messages?.[0]?.content.includes('最可能想问'))
+  assert(request)
+  assert.equal(request.body.stream, false)
+  assert.deepEqual(request.body.response_format, { type: 'json_object' })
+  assert.equal(request.body.max_tokens, 300)
+  const context = JSON.parse(request.body.messages?.[1]?.content || '{}')
+  assert.equal(context.需求, '找自助餐')
+  assert.deepEqual(context.候选, [{ 地点: '甲店' }, { 地点: '乙店' }])
+})
+
+test('你可能想问生成失败不影响方案返回', async () => {
+  mockChat({
+    intents: ['{"intent":"search","keyword":"自助餐"}'],
+    suggestions: null,
+  })
+  const result = await streamLocalChat(testEvent(), '找自助餐', baseOptions(), () => {}, {})
+  assert.deepEqual(result.followups, [])
+  assert.equal(result.answer, '推荐测试地点')
 })

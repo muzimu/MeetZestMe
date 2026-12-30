@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +62,67 @@ func readIntent(msg *schema.Message) (intentPatch, error) {
 	return parseIntentContent(msg.Content)
 }
 
+func (m chatModels) suggest(ctx context.Context, e Event, in chatInput, candidates []Candidate) ([]string, error) {
+	msgs := messages(suggest, e, in, candidates)
+	limit := model.WithMaxTokens(300)
+	if m.json != nil {
+		msg, err := m.json.Generate(ctx, msgs, limit)
+		if err == nil {
+			if questions, parseErr := parseQuestions(msg); parseErr == nil {
+				return questions, nil
+			}
+		} else if !errors.Is(err, errors.ErrUnsupported) {
+			return nil, err
+		}
+	}
+	msg, err := m.plain.Generate(ctx, msgs, limit)
+	if err != nil {
+		return nil, err
+	}
+	return parseQuestions(msg)
+}
+
+func parseQuestions(msg *schema.Message) ([]string, error) {
+	if msg == nil {
+		return nil, errors.New("empty suggestion response")
+	}
+	if msg.ResponseMeta != nil {
+		switch msg.ResponseMeta.FinishReason {
+		case "content_filter", "length":
+			return nil, errors.New("incomplete suggestion response")
+		}
+	}
+	fields, err := decodeObjectFields([]byte(strings.TrimSpace(msg.Content)), func(key string) bool {
+		return key == "questions"
+	})
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := fields["questions"]
+	if !ok {
+		return nil, errors.New("missing questions")
+	}
+	var items []string
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	questions := make([]string, 0, len(items))
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if item == "" || len([]rune(item)) > 40 || slices.Contains(questions, item) {
+			continue
+		}
+		questions = append(questions, item)
+		if len(questions) == 4 {
+			break
+		}
+	}
+	if len(questions) == 0 {
+		return nil, errors.New("empty questions")
+	}
+	return questions, nil
+}
+
 // 编译后的链可并发复用，模型配置、方案和推送函数仅属于本次请求。
 var chatFlow = sync.OnceValues(func() (compose.Runnable[*chatTurn, *schema.Message], error) {
 	return compose.NewChain[*chatTurn, *schema.Message]().
@@ -108,7 +171,21 @@ func (t *chatTurn) run(ctx context.Context) error {
 		}
 	}
 	t.chat.VenueOrder = encode(venueOrder(t.venues))
-	return t.app.finishChat(t.user, t.chat, t.decision.Preferences)
+	if err := t.send(object{"status": "正在整理你可能想问的问题…"}); err != nil {
+		return err
+	}
+	questions := []string{}
+	if generated, err := t.models.suggest(ctx, t.event, t.input, t.venues); err == nil {
+		questions = generated
+	}
+	t.chat.Followups = encode(questions)
+	if err := t.app.finishChat(t.user, t.chat, t.decision.Preferences); err != nil {
+		return err
+	}
+	if err := t.send(object{"followups": questions}); err != nil {
+		return err
+	}
+	return nil
 }
 
 func interpretChat(ctx context.Context, t *chatTurn) (*chatTurn, error) {

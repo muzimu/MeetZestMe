@@ -935,6 +935,7 @@ interface LiveChat {
   status: string
   error: string
   local: boolean
+  followups: string[]
 }
 
 export default function Activity({
@@ -1263,12 +1264,13 @@ export default function Activity({
       answer: '',
       error: '',
       local: localAI.enabled,
+      followups: [],
     })
     let streamError = ''
     let finished = false
     let targetPlan = event.ActivePlan
     let switching: Promise<EventDetail | null> | undefined
-    function handlePacket({ status, text, done, error, plan, copyHistory }: ChatPacket) {
+    function handlePacket({ status, text, done, error, plan, copyHistory, followups }: ChatPacket) {
       if (plan && Number(plan) !== targetPlan) {
         targetPlan = Number(plan)
         if (copyHistory) {
@@ -1281,6 +1283,7 @@ export default function Activity({
       }
       if (status) setLive((previous) => previous && { ...previous, status })
       if (text) setLive((previous) => previous && { ...previous, answer: previous.answer + text, status: '' })
+      if (followups) setLive((previous) => previous && { ...previous, followups, status: '' })
       if (done) finished = true
       if (error) {
         streamError = error
@@ -1299,7 +1302,8 @@ export default function Activity({
         if (streamError) throw new ApiError(streamError)
         const turn: ChatTurn = {
           plan: response.plan, model: response.model, question: content, answer: response.answer,
-          intent: response.intent, venueOrder: response.venueOrder, preferences: response.preferences,
+          intent: response.intent, venueOrder: response.venueOrder, followups: response.followups,
+          preferences: response.preferences,
           preferenceChanges: response.preferenceChanges, localId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
           time: Math.floor(Date.now() / 1000), uid: me.id, name: me.name, avatar: me.avatar, local: true,
         }
@@ -1356,6 +1360,7 @@ export default function Activity({
   const liveSaved = showingLive && lastTurn?.uid === me.id && lastTurn.question === live.question &&
     !!lastTurn.local === live.local && (!lastTurn.answer || (chatting && lastTurn.answer === live.answer))
   const visibleTurns = liveSaved ? turns.slice(0, -1) : turns
+  const followups = live && showingLive && !live.error ? live.followups : lastTurn?.followups || []
   const completeCount = result?.Candidates?.filter((candidate) => candidate.Missing === 0).length || 0
   const quickIntent = quickChatIntent(event, question, options, manualOptions)?.intent
   const sendLabel = newChat || (!viewedPlan && !result) ? '让AI帮我选地方' : '发送'
@@ -1540,6 +1545,18 @@ export default function Activity({
                         </>
                       )}
                     </div>
+                  </div>
+                </div>
+              )}
+              {followups.length > 0 && (
+                <div className="followup-questions">
+                  <b>你可能想问</b>
+                  <div>
+                    {followups.map((item) => (
+                      <button key={item} type="button" disabled={busy} onClick={() => sendQuestion(item)}>
+                        {item}
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}

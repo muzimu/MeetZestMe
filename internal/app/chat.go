@@ -112,6 +112,7 @@ func (a *app) syncLocalChat(r *http.Request, u actor) (any, error) {
 		Plan                                     int
 		LocalID, Question, Answer, Model, Intent string
 		VenueOrder                               []string
+		Followups                                []string
 		Preferences                              map[string]string
 	}
 	if err := decode(r, &in); err != nil {
@@ -131,6 +132,14 @@ func (a *app) syncLocalChat(r *http.Request, u actor) (any, error) {
 			return nil, bad("候选地点名称无效")
 		}
 	}
+	if len(in.Followups) > 5 {
+		return nil, bad("你可能想问的内容无效")
+	}
+	for _, question := range in.Followups {
+		if !valid(question, 80) {
+			return nil, bad("你可能想问的内容无效")
+		}
+	}
 	for key, value := range in.Preferences {
 		if !preferenceKey(key) || len([]rune(value)) > 80 {
 			return nil, bad("方案偏好无效")
@@ -139,7 +148,7 @@ func (a *app) syncLocalChat(r *http.Request, u actor) (any, error) {
 	chat := ChatLog{
 		Event: integer(r.PathValue("id")), Plan: in.Plan, UID: u.ID, Created: time.Now().Unix(),
 		LocalID: in.LocalID, Model: strings.TrimSpace(in.Model), Question: in.Question, Answer: in.Answer,
-		Intent: in.Intent, VenueOrder: encode(in.VenueOrder),
+		Intent: in.Intent, VenueOrder: encode(in.VenueOrder), Followups: encode(in.Followups),
 	}
 	return nil, a.finishChat(u, chat, in.Preferences)
 }
@@ -173,7 +182,7 @@ func (a *app) finishChat(u actor, chat ChatLog, changes map[string]string) error
 				return err
 			}
 		} else {
-			if err := tx.Model(&chat).Updates(map[string]any{"answer": chat.Answer, "venue_order": chat.VenueOrder}).Error; err != nil {
+			if err := tx.Model(&chat).Updates(map[string]any{"answer": chat.Answer, "venue_order": chat.VenueOrder, "followups": chat.Followups}).Error; err != nil {
 				return err
 			}
 		}

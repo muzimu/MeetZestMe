@@ -193,6 +193,7 @@ export interface ChatTurn {
   plan: number
   intent?: ChatIntent
   venueOrder?: string[]
+  followups?: string[]
   preferences?: ChatPreferences
   id?: number
   uid: number

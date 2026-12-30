@@ -1019,6 +1019,7 @@ type ChatView struct {
 	Plan       int      `json:"plan"`
 	Intent     string   `json:"intent,omitempty"`
 	VenueOrder []string `json:"venueOrder,omitempty"`
+	Followups  []string `json:"followups,omitempty"`
 	ID         int      `json:"id"`
 	UID        int      `json:"uid"`
 	Avatar     string   `json:"avatar"`
@@ -1148,12 +1149,14 @@ func chatViews(chats []ChatLog, people map[int]eventParticipantView) []ChatView 
 	views := make([]ChatView, 0, len(chats))
 	for _, chat := range slices.Backward(chats) {
 		user := people[chat.UID]
-		var order []string
+		var order, followups []string
 		_ = json.Unmarshal([]byte(chat.VenueOrder), &order)
+		_ = json.Unmarshal([]byte(chat.Followups), &followups)
 		views = append(views, ChatView{
 			Local: chat.LocalID != "", LocalID: chat.LocalID,
 			ID: chat.ID, UID: chat.UID, Name: user.Name, Avatar: user.Avatar, Plan: chat.Plan,
-			Intent: chat.Intent, VenueOrder: order, Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created,
+			Intent: chat.Intent, VenueOrder: order, Followups: followups,
+			Question: chat.Question, Answer: chat.Answer, Model: chat.Model, Time: chat.Created,
 		})
 	}
 	return views

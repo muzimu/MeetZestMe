@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/tidwall/gjson"
 )
 
@@ -156,7 +157,8 @@ func TestLocalChatSync(t *testing.T) {
 	payload := object{
 		"plan": first.planID, "localId": "turn-1", "model": "deepseek/deepseek-flash",
 		"question": "去哪唱歌？", "answer": "推荐甲店", "intent": "search",
-		"venueOrder": []string{"甲店"}, "preferences": object{"area": "西单"},
+		"venueOrder": []string{"甲店"}, "followups": []string{"哪家更便宜？", "换一批"},
+		"preferences": object{"area": "西单"},
 	}
 	post("/api/event/1/local-chat", payload)
 	post("/api/event/1/local-chat", payload)
@@ -167,7 +169,8 @@ func TestLocalChatSync(t *testing.T) {
 	turn := after.Chats[0]
 	if !turn.Local || turn.LocalID != "turn-1" || turn.Model != payload["model"] || turn.UID != owner.ID ||
 		turn.Name != "muzimu" || turn.Question != payload["question"] || turn.Answer != payload["answer"] ||
-		len(turn.VenueOrder) != 1 || turn.VenueOrder[0] != "甲店" || after.Preferences["area"] != "西单" {
+		len(turn.VenueOrder) != 1 || turn.VenueOrder[0] != "甲店" || after.Preferences["area"] != "西单" ||
+		len(turn.Followups) != 2 || turn.Followups[0] != "哪家更便宜？" {
 		t.Fatalf("wrong local chat: %+v, preferences: %v", turn, after.Preferences)
 	}
 	var usage int64
@@ -200,6 +203,10 @@ func TestLocalChatSync(t *testing.T) {
 	if request(owner) == nil {
 		t.Fatal("accepted client-provided author")
 	}
+	payload["followups"] = []string{strings.Repeat("问", 81)}
+	if request(owner) == nil {
+		t.Fatal("accepted overlong followup")
+	}
 }
 
 func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
@@ -216,6 +223,15 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"回答\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 			return
 		}
+		if messages, ok := req["messages"].([]any); ok && len(messages) > 0 {
+			if first, ok := messages[0].(map[string]any); ok {
+				if system, _ := first["content"].(string); strings.Contains(system, "最可能想问") {
+					attempts = append(attempts, "suggest")
+					_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": `{"questions":["哪家评分最高？","换一批"]}`}}}})
+					return
+				}
+			}
+		}
 		content := `{"intent":"search","keyword":"KTV"}`
 		if req["response_format"] != nil {
 			attempts = append(attempts, "json")
@@ -230,12 +246,15 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := post("/api/event/1/chat", object{"Plan": 0, "Question": "找KTV", "Model": "test", "Options": Options{Count: 5}})
-	if !strings.Contains(result, `"done":"ok"`) || strings.Join(attempts, ",") != "json,plain,answer" {
+	if !strings.Contains(result, `"done":"ok"`) || strings.Join(attempts, ",") != "json,plain,answer,suggest" {
 		t.Fatalf("attempts=%v result=%s", attempts, result)
 	}
+	if !strings.Contains(result, `"followups":["哪家评分最高？","换一批"]`) {
+		t.Fatal(result)
+	}
 	e, err := a.loadEvent(1, actor{ID: 1})
-	if err != nil || len(e.Plans) != 1 || len(e.Chats) != 1 {
-		t.Fatalf("plans=%d chats=%d err=%v", len(e.Plans), len(e.Chats), err)
+	if err != nil || len(e.Plans) != 1 || len(e.Chats) != 1 || len(e.Chats[0].Followups) != 2 || e.Chats[0].Followups[0] != "哪家评分最高？" {
+		t.Fatalf("plans=%d chats=%+v err=%v", len(e.Plans), e.Chats, err)
 	}
 	var usage DailyUsage
 	if err := a.db.Where("uid = 1 AND model = ?", "test").First(&usage).Error; err != nil || usage.Count != 1 {
@@ -317,6 +336,10 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
+			return
+		}
+		if len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "最可能想问") {
+			_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": `{"questions":["哪家更合适？"]}`}}}})
 			return
 		}
 		last := req.Messages[len(req.Messages)-1].Content
@@ -406,5 +429,35 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	fresh, err := a.loadEvent(1, actor{ID: 1})
 	if err != nil || len(fresh.Chats) != 1 || fresh.Chats[0].Question != "新会话" || fresh.ActivePlan == first.ActivePlan {
 		t.Fatalf("new chat: %+v, err=%v", fresh.Chats, err)
+	}
+}
+
+func TestParseQuestionsValidatesAndDeduplicates(t *testing.T) {
+	msg := func(content string) *schema.Message { return schema.AssistantMessage(content, nil) }
+	questions, err := parseQuestions(msg(`{"questions":["哪家更合适？"," 哪家更合适？ ","换一批","","` + strings.Repeat("问", 41) + `"]}`))
+	if err != nil || len(questions) != 2 || questions[0] != "哪家更合适？" || questions[1] != "换一批" {
+		t.Fatalf("questions=%v err=%v", questions, err)
+	}
+	limited, err := parseQuestions(msg(`{"questions":["一","二","三","四","五"]}`))
+	if err != nil || len(limited) != 4 {
+		t.Fatalf("limited=%v err=%v", limited, err)
+	}
+	for _, invalid := range []string{
+		"",
+		"```json\n{\"questions\":[\"A\"]}\n```",
+		`{}`,
+		`{"questions":"A"}`,
+		`{"questions":[1]}`,
+		`{"questions":[]}`,
+		`{"questions":["A"],"extra":true}`,
+	} {
+		if _, err := parseQuestions(msg(invalid)); err == nil {
+			t.Fatalf("accepted invalid questions: %q", invalid)
+		}
+	}
+	filtered := schema.AssistantMessage(`{"questions":["A"]}`, nil)
+	filtered.ResponseMeta = &schema.ResponseMeta{FinishReason: "content_filter"}
+	if _, err := parseQuestions(filtered); err == nil {
+		t.Fatal("accepted filtered questions")
 	}
 }

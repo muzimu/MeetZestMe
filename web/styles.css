@@ -4388,6 +4388,37 @@ textarea {
   animation: pulseSoft 1s infinite;
   border-radius: 1px;
 }
+.followup-questions {
+  margin: 2px 0 13px 29px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.followup-questions b {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.followup-questions div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.followup-questions button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 10px;
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  text-align: left;
+  transition: all 0.15s;
+}
+.followup-questions button:hover {
+  border-color: #e6aa94;
+  color: var(--coral-dark);
+  background: #fff8f3;
+}
 .preset-chips {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

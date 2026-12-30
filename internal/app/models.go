@@ -266,6 +266,7 @@ type ChatLog struct {
 	Plan       int    `gorm:"not null;default:0;index"`
 	Intent     string `gorm:"size:16;not null;default:''"`
 	VenueOrder string `gorm:"type:text;not null;default:'[]'"`
+	Followups  string `gorm:"type:text;not null;default:'[]'"`
 	ID         int    `gorm:"primaryKey"`
 	Event      int    `gorm:"not null;index"`
 	UID        int    `gorm:"not null"`
