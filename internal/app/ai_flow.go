@@ -64,7 +64,7 @@ func readIntent(msg *schema.Message) (intentPatch, error) {
 
 func (m chatModels) suggest(ctx context.Context, e Event, in chatInput, candidates []Candidate) ([]string, error) {
 	msgs := messages(suggest, e, in, candidates)
-	limit := model.WithMaxTokens(300)
+	limit := model.WithMaxTokens(1200)
 	if m.json != nil {
 		msg, err := m.json.Generate(ctx, msgs, limit)
 		if err == nil {
@@ -259,7 +259,7 @@ func readStream(stream *schema.StreamReader[*schema.Message], emit func(string) 
 			case "content_filter":
 				return "", bad("模型回答被安全过滤，请调整需求后重试")
 			case "length":
-				return "", bad("模型回答被截断，请重试")
+				return "", bad("模型 Token 超过限制，请精简内容后重试")
 			}
 		}
 		if msg.Content == "" {

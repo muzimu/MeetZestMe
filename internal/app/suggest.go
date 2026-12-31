@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 
@@ -112,6 +113,7 @@ func (a *app) runFollowups(ctx context.Context, e Event, chat ChatLog, u actor) 
 	s.Model = s.suggestModel()
 	questions, err := s.chatModels().suggest(ctx, e, input, candidates)
 	if err != nil {
+		log.Printf("suggest failed: %v", err)
 		return nil, err
 	}
 	if err := a.saveFollowups(eventID, chat.ID, questions); err != nil {

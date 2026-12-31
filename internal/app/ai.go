@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -184,10 +185,40 @@ func (s settings) request(ctx context.Context, path string, payload any) (io.Rea
 		return nil, err
 	}
 	if status != 200 {
-		_ = body.Close()
+		text := s.logModelError(status, body)
+		if tokenLimitError(text) {
+			return nil, bad("模型 Token 超过限制，请精简内容后重试")
+		}
 		return nil, bad(fmt.Sprintf("模型服务返回 %d，请检查配置或稍后重试", status))
 	}
 	return body, nil
+}
+
+func (s settings) logModelError(status int, body io.ReadCloser) string {
+	defer body.Close()
+	data, _ := io.ReadAll(io.LimitReader(body, 4<<10))
+	text := strings.TrimSpace(string(data))
+	if runes := []rune(text); len(runes) > 500 {
+		text = string(runes[:500])
+	}
+	log.Printf("llm http error model=%s status=%d body=%q", s.Model, status, text)
+	return text
+}
+
+func tokenLimitError(text string) bool {
+	lower := strings.ToLower(text)
+	for _, key := range []string{
+		"context_length_exceeded", "maximum context length", "context length", "context window",
+		"too many tokens", "token limit", "tokens limit", "tokens per minute", "tokens per day",
+		"prompt is too long", "input is too long", "reduce the length",
+		"max_tokens is too large", "max_tokens too large",
+		"超出最大", "超过最大", "上下文长度", "token 超过", "token超过",
+	} {
+		if strings.Contains(lower, key) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) models(r *http.Request, _ actor) (any, error) {
@@ -691,19 +722,27 @@ func (m gatewayModel) payload(msgs []*schema.Message, stream bool, opts ...model
 	return payload
 }
 
-func (m gatewayModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+func (m gatewayModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (msg *schema.Message, err error) {
+	start := time.Now()
+	defer func() {
+		log.Printf("llm model=%s mode=generate json=%t messages=%d duration=%v err=%v", m.Model, m.extra != nil, len(msgs), time.Since(start), err)
+	}()
 	payload := m.payload(msgs, false, opts...)
 	body, status, err := m.requestRaw(ctx, "/chat/completions", payload)
 	if err != nil {
 		return nil, err
 	}
-	defer body.Close()
 	if status != http.StatusOK {
+		text := m.logModelError(status, body)
+		if tokenLimitError(text) {
+			return nil, bad("模型 Token 超过限制，请精简内容后重试")
+		}
 		if m.extra != nil && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
 			return nil, errors.ErrUnsupported
 		}
 		return nil, bad(fmt.Sprintf("模型服务返回 %d，请检查配置或稍后重试", status))
 	}
+	defer body.Close()
 	data, err := io.ReadAll(io.LimitReader(body, 128<<10))
 	if err != nil {
 		return nil, bad("模型响应中断，请重试")
@@ -727,24 +766,31 @@ func (m gatewayModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 	if first.Message.Refusal != "" {
 		first.FinishReason = "content_filter"
 	}
-	msg := schema.AssistantMessage(first.Message.Content, nil)
+	if first.FinishReason == "length" {
+		return nil, bad("模型 Token 超过限制，请精简内容后重试")
+	}
+	msg = schema.AssistantMessage(first.Message.Content, nil)
 	msg.ResponseMeta = &schema.ResponseMeta{FinishReason: first.FinishReason}
 	return msg, nil
 }
 
 func (m gatewayModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	start := time.Now()
 	payload := m.payload(msgs, true, opts...)
 	body, err := m.request(ctx, "/chat/completions", payload)
 	if err != nil {
+		log.Printf("llm model=%s mode=stream json=%t messages=%d duration=%v err=%v", m.Model, m.extra != nil, len(msgs), time.Since(start), err)
 		return nil, err
 	}
 	reader, writer := schema.Pipe[*schema.Message](1)
 	go func() {
 		defer body.Close()
 		defer writer.Close()
-		if err := streamGateway(body, writer); err != nil {
+		err := streamGateway(body, writer)
+		if err != nil {
 			writer.Send(nil, err)
 		}
+		log.Printf("llm model=%s mode=stream json=%t messages=%d duration=%v err=%v", m.Model, m.extra != nil, len(msgs), time.Since(start), err)
 	}()
 	return reader, nil
 }
@@ -769,6 +815,9 @@ func streamGateway(body io.Reader, writer *schema.StreamWriter[*schema.Message])
 		reason := gjson.Get(line, "choices.0.finish_reason").String()
 		if gjson.Get(line, "choices.0.delta.refusal").String() != "" {
 			reason = "content_filter"
+		}
+		if reason == "length" {
+			return bad("模型 Token 超过限制，请精简内容后重试")
 		}
 		if reason == "stop" {
 			finished = true

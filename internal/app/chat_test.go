@@ -283,7 +283,7 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 func TestPlatformChatRefundsInterruptedStream(t *testing.T) {
 	for _, tt := range []struct{ name, lastChoice, message string }{
 		{"disconnect", "", "模型响应中断，请重试"},
-		{"length", `{"finish_reason":"length"}`, "模型回答被截断，请重试"},
+		{"length", `{"finish_reason":"length"}`, "模型 Token 超过限制，请精简内容后重试"},
 		{"filter", `{"finish_reason":"content_filter"}`, "模型回答被安全过滤，请调整需求后重试"},
 		{"refusal", `{"delta":{"refusal":"refused"},"finish_reason":"stop"}`, "模型回答被安全过滤，请调整需求后重试"},
 	} {

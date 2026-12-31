@@ -631,20 +631,22 @@ func TestInterpretRejectsInvalidOrIncompleteModelOutput(t *testing.T) {
 		status       int
 		finishReason string
 		content      string
+		responseBody string
 		wantRequests int
 	}{
-		{"empty content", 200, "stop", "", 2},
-		{"markdown fenced JSON", 200, "stop", "```json\n{\"keyword\":\"美食\"}\n```", 2},
-		{"truncated by tokens", 200, "length", `{"keyword":"美食"`, 2},
-		{"unknown field", 200, "stop", `{"keyword":"美食","minCost":60}`, 2},
-		{"out of range rating", 200, "stop", `{"constraints":{"minRating":{"value":5.2}}}`, 2},
-		{"invalid response envelope", 200, "stop", "", 2},
-		{"parameter rejected", 422, "stop", "", 2},
-		{"content filter", 200, "content_filter", "", 1},
-		{"rejected intent", 200, "stop", `{"reject":true}`, 1},
-		{"unauthorized", 401, "stop", "", 1},
-		{"rate limit", 429, "stop", "", 1},
-		{"gateway failure does not retry", 500, "stop", `{"keyword":"美食"}`, 1},
+		{"empty content", 200, "stop", "", "", 2},
+		{"markdown fenced JSON", 200, "stop", "```json\n{\"keyword\":\"美食\"}\n```", "", 2},
+		{"truncated by tokens", 200, "length", `{"keyword":"美食"`, "", 1},
+		{"unknown field", 200, "stop", `{"keyword":"美食","minCost":60}`, "", 2},
+		{"out of range rating", 200, "stop", `{"constraints":{"minRating":{"value":5.2}}}`, "", 2},
+		{"invalid response envelope", 200, "stop", "", "", 2},
+		{"parameter rejected", 422, "stop", "", "", 2},
+		{"upstream token limit", 400, "stop", "", "maximum context length exceeded", 1},
+		{"content filter", 200, "content_filter", "", "", 1},
+		{"rejected intent", 200, "stop", `{"reject":true}`, "", 1},
+		{"unauthorized", 401, "stop", "", "", 1},
+		{"rate limit", 429, "stop", "", "", 1},
+		{"gateway failure does not retry", 500, "stop", `{"keyword":"美食"}`, "", 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -659,7 +661,11 @@ func TestInterpretRejectsInvalidOrIncompleteModelOutput(t *testing.T) {
 					t.Errorf("request %d: response_format present = %t", requests, ok)
 				}
 				if test.status != 200 {
-					http.Error(w, "upstream error", test.status)
+					body := test.responseBody
+					if body == "" {
+						body = "upstream error"
+					}
+					http.Error(w, body, test.status)
 					return
 				}
 				if test.name == "invalid response envelope" {
