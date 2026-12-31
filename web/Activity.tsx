@@ -988,6 +988,7 @@ export default function Activity({
   )
   const chatScroll = useRef<HTMLDivElement | null>(null)
   const chatAbort = useRef<AbortController | null>(null)
+  const pendingFollowups = useRef(new Set<number>())
   const composer = useRef<HTMLTextAreaElement | null>(null)
   const planMenu = useRef<HTMLDetailsElement | null>(null)
   const planTabs = useRef<HTMLDivElement | null>(null)
@@ -1102,6 +1103,13 @@ export default function Activity({
       plans.has(turn.plan) && !(turn.plan === event.ActivePlan && turn.localId && synced.has(turn.localId)),
     ))
   }, [event?.Plans, event?.Chats, state.uid])
+  // 上次离开页面时推荐问题可能还没生成或未保存，进入页面时补一次。
+  useEffect(() => {
+    if (!event || loading || newChat || chatting) return
+    const last = turns.at(-1)
+    if (!last?.id || last.uid !== me.id || last.followups?.length) return
+    void loadFollowups(last.id)
+  }, [event?.Chats, event?.ActivePlan, loading, newChat, chatting, me.id])
   useEffect(() => {
     try {
       if (localHistory.length) sessionStorage.setItem(historyKey, JSON.stringify(localHistory))
@@ -1236,11 +1244,15 @@ export default function Activity({
     }
   }
   async function loadFollowups(chat: number) {
+    if (!chat || pendingFollowups.current.has(chat)) return
+    pendingFollowups.current.add(chat)
     try {
       const followups = await requestFollowups(eventId, chat)
       if (followups.length) await fetchEvent()
     } catch {
       // 推荐问题失败不影响主流程。
+    } finally {
+      pendingFollowups.current.delete(chat)
     }
   }
   async function sendQuestion(text = question) {
@@ -1333,11 +1345,11 @@ export default function Activity({
         if (streamError) throw new ApiError(streamError)
         if (!finished) throw new ApiError('选址连接中断，请稍后重试')
       }
+      if (savedChat) void loadFollowups(savedChat)
       await switching
       await fetchEvent(true)
       setLive(null)
       await refresh()
-      if (savedChat) void loadFollowups(savedChat)
     } catch (err) {
       await switching
       if (!switching) await fetchEvent()

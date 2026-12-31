@@ -270,6 +270,10 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 	if err != nil || len(e.Chats) != 1 || len(e.Chats[0].Followups) != 2 || e.Chats[0].Followups[0] != "哪家评分最高？" {
 		t.Fatalf("chats=%+v err=%v", e.Chats, err)
 	}
+	cached := post("/api/event/1/suggest", object{"Chat": e.Chats[0].ID})
+	if !strings.Contains(cached, `"followups":["哪家评分最高？","换一批"]`) || strings.Join(attempts, ",") != "json,plain,answer,suggest:fast" {
+		t.Fatalf("cached attempts=%v suggested=%s", attempts, cached)
+	}
 	var usage DailyUsage
 	if err := a.db.Where("uid = 1 AND model = ?", "test").First(&usage).Error; err != nil || usage.Count != 1 {
 		t.Fatalf("usage=%d err=%v", usage.Count, err)

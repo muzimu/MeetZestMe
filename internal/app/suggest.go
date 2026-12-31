@@ -24,6 +24,10 @@ func (a *app) suggestChat(r *http.Request, u actor) (any, error) {
 	if in.Chat <= 0 || a.db.Where("id = ? AND event = ? AND uid = ?", in.Chat, eventID, u.ID).First(&chat).Error != nil {
 		return nil, bad("对话不存在或已删除")
 	}
+	var cached []string
+	if json.Unmarshal([]byte(chat.Followups), &cached) == nil && len(cached) > 0 {
+		return object{"followups": cached}, nil
+	}
 	plan, err := findEventPlan(a.db, eventID, chat.Plan)
 	if err != nil {
 		return nil, err
