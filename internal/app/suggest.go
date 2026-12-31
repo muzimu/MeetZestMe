@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -61,12 +62,66 @@ func (a *app) generateFollowups(ctx context.Context, e Event, chat ChatLog, u ac
 	return flight.questions, flight.err
 }
 
+type followupRequest struct {
+	e          Event
+	input      chatInput
+	candidates []Candidate
+	settings   settings
+	uid        int
+}
+
+// 在回答流开始前生成推荐问题，等对话落库拿到 ID 后再保存。
+func (a *app) beginFollowups(e Event, chat ChatLog, u actor) (*followupFlight, chan int, context.CancelFunc) {
+	flight := &followupFlight{done: make(chan struct{})}
+	saveID := make(chan int, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	req, err := a.prepareFollowups(e, chat, u)
+	go func() {
+		defer close(flight.done)
+		defer cancel()
+		if err != nil {
+			flight.err = err
+		} else if req != nil {
+			flight.questions, flight.err = a.askFollowups(ctx, *req)
+		}
+		id := <-saveID
+		if id != 0 && req != nil && flight.err == nil {
+			if err := a.saveFollowups(e.ID, id, flight.questions); err != nil {
+				flight.err = err
+			}
+		}
+		if id != 0 {
+			a.followupFlights.CompareAndDelete(id, flight)
+		}
+	}()
+	return flight, saveID, cancel
+}
+
 func (a *app) runFollowups(ctx context.Context, e Event, chat ChatLog, u actor) ([]string, error) {
 	eventID := e.ID
 	var cached []string
 	if json.Unmarshal([]byte(chat.Followups), &cached) == nil && len(cached) > 0 {
 		return cached, nil
 	}
+	req, err := a.prepareFollowups(e, chat, u)
+	if err != nil {
+		return nil, err
+	}
+	if req == nil {
+		return nil, nil
+	}
+	questions, err := a.askFollowups(ctx, *req)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.saveFollowups(eventID, chat.ID, questions); err != nil {
+		return nil, err
+	}
+	return questions, nil
+}
+
+func (a *app) prepareFollowups(e Event, chat ChatLog, u actor) (*followupRequest, error) {
+	eventID := e.ID
 	plan, err := findEventPlan(a.db, eventID, chat.Plan)
 	if err != nil {
 		return nil, err
@@ -107,16 +162,17 @@ func (a *app) runFollowups(ctx context.Context, e Event, chat ChatLog, u actor) 
 	if err != nil {
 		return nil, err
 	}
-	if err := a.limit(fmt.Sprintf("suggest:%d", u.ID), 60, 20); err != nil {
+	s.Model = s.suggestModel()
+	return &followupRequest{e: e, input: input, candidates: candidates, settings: s, uid: u.ID}, nil
+}
+
+func (a *app) askFollowups(ctx context.Context, req followupRequest) ([]string, error) {
+	if err := a.limit(fmt.Sprintf("suggest:%d", req.uid), 60, 20); err != nil {
 		return nil, err
 	}
-	s.Model = s.suggestModel()
-	questions, err := s.chatModels().suggest(ctx, e, input, candidates)
+	questions, err := req.settings.chatModels().suggest(ctx, req.e, req.input, req.candidates)
 	if err != nil {
 		log.Printf("suggest failed: %v", err)
-		return nil, err
-	}
-	if err := a.saveFollowups(eventID, chat.ID, questions); err != nil {
 		return nil, err
 	}
 	return questions, nil

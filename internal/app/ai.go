@@ -896,13 +896,6 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	charged = true
 	_ = send(object{"done": "ok", "chat": turn.chat.ID})
-	// 推荐问题后台生成并写回，前端通过页面补生成或事件轮询获取，不阻塞回答结束。
-	chat := turn.chat
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		_, _ = a.generateFollowups(ctx, e, chat, u)
-	}()
 }
 
 type venueRequest struct {

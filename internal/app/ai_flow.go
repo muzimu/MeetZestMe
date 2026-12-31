@@ -133,16 +133,20 @@ var chatFlow = sync.OnceValues(func() (compose.Runnable[*chatTurn, *schema.Messa
 })
 
 type chatTurn struct {
-	app      *app
-	user     actor
-	event    Event
-	input    chatInput
-	models   chatModels
-	send     func(object) error
-	quick    bool
-	decision chatDecision
-	chat     ChatLog
-	venues   []Candidate
+	app              *app
+	user             actor
+	event            Event
+	input            chatInput
+	models           chatModels
+	send             func(object) error
+	quick            bool
+	decision         chatDecision
+	chat             ChatLog
+	venues           []Candidate
+	followups        *followupFlight
+	followupID       chan int
+	followupCancel   context.CancelFunc
+	followupAttached bool
 }
 
 func (t *chatTurn) run(ctx context.Context) error {
@@ -152,6 +156,15 @@ func (t *chatTurn) run(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer func() {
+		if t.followupID != nil && !t.followupAttached {
+			t.followupCancel()
+			if t.chat.ID != 0 && t.followups != nil {
+				t.app.followupFlights.CompareAndDelete(t.chat.ID, t.followups)
+			}
+			t.followupID <- 0
+		}
+	}()
 	stream, err := flow.Stream(ctx, t)
 	if err != nil {
 		return err
@@ -171,10 +184,15 @@ func (t *chatTurn) run(ctx context.Context) error {
 		}
 	}
 	t.chat.VenueOrder = encode(venueOrder(t.venues))
-	// 推荐问题由独立接口在回答完成后生成，不阻塞本次回复。
+	// 推荐问题与回答流并行生成并写回，不阻塞本次回复。
 	t.chat.Followups = "[]"
 	if err := t.app.finishChat(t.user, &t.chat, t.decision.Preferences); err != nil {
 		return err
+	}
+	if t.followups != nil && t.chat.ID != 0 {
+		t.app.followupFlights.LoadOrStore(t.chat.ID, t.followups)
+		t.followupID <- t.chat.ID
+		t.followupAttached = true
 	}
 	return nil
 }
@@ -223,7 +241,16 @@ func planChat(ctx context.Context, t *chatTurn) (*chatTurn, error) {
 	if d.Intent == "sort" {
 		t.chat.Answer = sortAnswer(result)
 	}
-	return t, t.send(object{"plan": fmt.Sprint(t.chat.Plan), "copyHistory": d.CopyHistory})
+	if err := t.send(object{"plan": fmt.Sprint(t.chat.Plan), "copyHistory": d.CopyHistory}); err != nil {
+		return nil, err
+	}
+	// 推荐问题只依赖本轮问题和候选，不依赖回答，方案确定后即可与回答流并行。
+	t.chat.VenueOrder = encode(venueOrder(t.venues))
+	t.followups, t.followupID, t.followupCancel = t.app.beginFollowups(t.event, t.chat, t.user)
+	if t.chat.ID != 0 {
+		t.app.followupFlights.Store(t.chat.ID, t.followups)
+	}
+	return t, nil
 }
 
 func answerChat(ctx context.Context, t *chatTurn) (*schema.StreamReader[*schema.Message], error) {

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -220,7 +222,16 @@ func TestLocalChatSync(t *testing.T) {
 
 func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 	a, post := chatTestApp(t)
+	var mu sync.Mutex
 	var attempts []string
+	var sawQuestion bool
+	record := func(name string) {
+		mu.Lock()
+		attempts = append(attempts, name)
+		mu.Unlock()
+	}
+	suggestSeen := make(chan struct{})
+	var suggestOnce sync.Once
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req object
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -228,14 +239,27 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 			return
 		}
 		if req["stream"] == true {
-			attempts = append(attempts, "answer")
+			select {
+			case <-suggestSeen:
+			case <-time.After(2 * time.Second):
+				t.Error("suggest did not start before answer stream")
+			}
+			record("answer")
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"回答\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 			return
 		}
 		if messages, ok := req["messages"].([]any); ok && len(messages) > 0 {
 			if first, ok := messages[0].(map[string]any); ok {
 				if system, _ := first["content"].(string); strings.Contains(system, "最可能想问") {
-					attempts = append(attempts, "suggest:"+fmt.Sprint(req["model"]))
+					suggestOnce.Do(func() { close(suggestSeen) })
+					record("suggest:" + fmt.Sprint(req["model"]))
+					if last, ok := messages[len(messages)-1].(map[string]any); ok {
+						if content, _ := last["content"].(string); strings.Contains(content, `"需求":"找KTV"`) {
+							mu.Lock()
+							sawQuestion = true
+							mu.Unlock()
+						}
+					}
 					_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": `{"questions":["哪家评分最高？","换一批"]}`}}}})
 					return
 				}
@@ -243,10 +267,10 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 		}
 		content := `{"intent":"search","keyword":"KTV"}`
 		if req["response_format"] != nil {
-			attempts = append(attempts, "json")
+			record("json")
 			content = "   "
 		} else {
-			attempts = append(attempts, "plain")
+			record("plain")
 		}
 		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": content}}}})
 	}))
@@ -263,16 +287,24 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 		t.Fatalf("plans=%d chats=%+v err=%v", len(e.Plans), e.Chats, err)
 	}
 	suggested := post("/api/event/1/suggest", object{"Chat": e.Chats[0].ID})
-	if !strings.Contains(suggested, `"followups":["哪家评分最高？","换一批"]`) || strings.Join(attempts, ",") != "json,plain,answer,suggest:fast" {
-		t.Fatalf("attempts=%v suggested=%s", attempts, suggested)
+	mu.Lock()
+	got := slices.Clone(attempts)
+	sawQ := sawQuestion
+	mu.Unlock()
+	slices.Sort(got)
+	if !strings.Contains(suggested, `"followups":["哪家评分最高？","换一批"]`) || strings.Join(got, ",") != "answer,json,plain,suggest:fast" || !sawQ {
+		t.Fatalf("attempts=%v sawQuestion=%t suggested=%s", got, sawQ, suggested)
 	}
 	e, err = a.loadEvent(1, actor{ID: 1})
 	if err != nil || len(e.Chats) != 1 || len(e.Chats[0].Followups) != 2 || e.Chats[0].Followups[0] != "哪家评分最高？" {
 		t.Fatalf("chats=%+v err=%v", e.Chats, err)
 	}
 	cached := post("/api/event/1/suggest", object{"Chat": e.Chats[0].ID})
-	if !strings.Contains(cached, `"followups":["哪家评分最高？","换一批"]`) || strings.Join(attempts, ",") != "json,plain,answer,suggest:fast" {
-		t.Fatalf("cached attempts=%v suggested=%s", attempts, cached)
+	mu.Lock()
+	got = slices.Clone(attempts)
+	mu.Unlock()
+	if !strings.Contains(cached, `"followups":["哪家评分最高？","换一批"]`) || len(got) != 4 {
+		t.Fatalf("cached attempts=%v suggested=%s", got, cached)
 	}
 	var usage DailyUsage
 	if err := a.db.Where("uid = 1 AND model = ?", "test").First(&usage).Error; err != nil || usage.Count != 1 {
