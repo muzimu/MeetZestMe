@@ -473,13 +473,13 @@ test('local JSON mode falls back once when response_format is rejected', async (
   assert.equal(calls.join(''), '推荐测试地点')
 })
 
-test('个人模型按接口和模型选择 JSON Mode，仅在解析意图时启用', async () => {
+test('个人模型按接口和模型选择 JSON Mode 与推理开关', async () => {
   for (const [url, model, base, mode, extra] of [
     ['https://ai.muzimu.cn', 'moonshot-cn/kimi-k2.6', '/v1', true, { thinking: { type: 'disabled' } }],
     ['https://ai.muzimu.cn', 'moonshot-cn/kimi-k2.7-code', '/v1', true, {}],
     ['https://ai.muzimu.cn', 'auto/kimi-k3.1-pro-highspeed', '/v1', true, { reasoning_effort: 'low' }],
     ['https://ai.muzimu.cn', 'antmaas/glm-5.4', '/v1', true, { reasoning_effort: 'low' }],
-    ['https://ai.muzimu.cn', 'antmaas/deepseek-flash', '/v1', true, { thinking: { type: 'disabled' } }],
+    ['https://ai.muzimu.cn', 'antmaas/deepseek-flash', '/v1', true, { thinking: { type: 'disabled' }, reasoning_effort: 'none' }],
     ['https://api.deepseek.com', 'deepseek-v4-flash', '/v1', true, { thinking: { type: 'disabled' } }],
     ['https://api.moonshot.cn', 'kimi-k2.5', '/v1', true, { thinking: { type: 'disabled' } }],
     ['https://api.moonshot.ai', 'kimi-k3', '/v1', true, { reasoning_effort: 'low' }],
@@ -501,19 +501,21 @@ test('个人模型按接口和模型选择 JSON Mode，仅在解析意图时启�
     assert.deepEqual(planner.body.response_format, mode ? { type: 'json_object' } : undefined, model)
     assert.equal(guide.body.response_format, undefined)
     const fields = ['thinking', 'enable_thinking', 'reasoning_effort']
-    assert.deepEqual(Object.fromEntries(Object.entries(planner.body).filter(([key]) => fields.includes(key))), extra, model)
+    const reasoning = (body: Record<string, unknown>) => Object.fromEntries(Object.entries(body).filter(([key]) => fields.includes(key)))
+    assert.deepEqual(reasoning(planner.body), extra, model)
+    assert.deepEqual(reasoning(guide.body), extra, model)
     if (model === 'gpt-5') assert.equal(planner.body.max_completion_tokens, 1200)
   }
 })
 
-test('个人模型 JSON 输出无效时去掉整组可选参数，仅重试意图', async () => {
+test('个人模型 JSON 输出无效时去掉 response_format 重试意图', async () => {
   for (const invalid of ['   ', '{bad json', '{"dependsOnHistory":"true"}']) {
     const state = mockChat({ intents: [invalid, '{"intent":"search","keyword":"KTV"}'] })
     session.localAI = { ...session.localAI, url: 'https://api.moonshot.cn/v1', model: 'kimi-k2.5' }
     await streamLocalChat(testEvent(), '找KTV', baseOptions(), () => {})
     assert.equal(state.provider.length, 3)
-    const { response_format, thinking, ...base } = state.provider[0].body
-    assert.ok(response_format && thinking)
+    const { response_format, ...base } = state.provider[0].body
+    assert.ok(response_format && base.thinking)
     assert.deepEqual(state.provider[1].body, base)
     assert.equal(state.mcp.filter((req) => req.body.method === 'tools/call').length, 1)
   }

@@ -621,56 +621,78 @@ func (s settings) modelFamily() string {
 	return model
 }
 
-// 中转的 deepseek 模型会忽略 thinking，需显式关闭推理，避免推理占满 max_tokens 后回答被截断。
+// 所有模型请求统一关闭推理；各厂商参数名与支持模型不同，未知接口不附加专有参数。
 func (s settings) completionExtras() object {
-	if (s.providerHost() == "api.deepseek.com" || s.providerHost() == "ai.muzimu.cn") && strings.HasPrefix(s.modelFamily(), "deepseek-") {
-		extra := object{"thinking": object{"type": "disabled"}}
-		if s.providerHost() == "ai.muzimu.cn" {
-			extra["reasoning_effort"] = "none"
+	model, host := s.modelFamily(), s.providerHost()
+	switch host {
+	case "api.deepseek.com":
+		if strings.HasPrefix(model, "deepseek-") {
+			return object{"thinking": object{"type": "disabled"}}
 		}
-		return extra
+	case "api.moonshot.cn", "api.moonshot.ai":
+		if model == "kimi-k2.5" || model == "kimi-k2.6" {
+			return object{"thinking": object{"type": "disabled"}}
+		}
+		if strings.HasPrefix(model, "kimi-k3") {
+			return object{"reasoning_effort": "low"}
+		}
+	case "ai.muzimu.cn":
+		// 中转的 deepseek 模型会忽略 thinking，需显式关闭推理，避免推理占满 max_tokens 后回答被截断。
+		if strings.HasPrefix(model, "deepseek-") {
+			return object{"thinking": object{"type": "disabled"}, "reasoning_effort": "none"}
+		}
+		if model == "kimi-k2.5" || model == "kimi-k2.6" {
+			return object{"thinking": object{"type": "disabled"}}
+		}
+		if strings.HasPrefix(model, "kimi-k3") || model == "glm-5.4" {
+			return object{"reasoning_effort": "low"}
+		}
+	case "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com":
+		if dashscopeThinkingModel(host, model) || strings.Contains(model, "instruct") || strings.Contains(model, "coder") {
+			return nil
+		}
+		// 仅对要求非思考模式的系列设置开关，部分新版模型只允许开启思考。
+		if slices.Contains([]string{"glm-5", "glm-5.1", "glm-5.2"}, strings.TrimPrefix(model, "zhipu/")) {
+			return object{"enable_thinking": false}
+		}
+		for _, prefix := range []string{"qwen3-", "qwen3.5-", "qwen3.6-", "qwen-plus", "qwen-flash", "qwen-turbo"} {
+			if strings.HasPrefix(model, prefix) {
+				return object{"enable_thinking": false}
+			}
+		}
 	}
 	return nil
 }
 
+func dashscopeThinkingModel(host, model string) bool {
+	switch host {
+	case "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com":
+		return strings.HasPrefix(model, "qwq-") || (strings.HasPrefix(model, "qwen3-") && strings.Contains(model, "-thinking"))
+	}
+	return false
+}
+
 // 网关可能改写模型名。仅对已知接口添加专有参数，其他兼容接口优先尝试标准 JSON Mode。
 func (s settings) intentJSONOptions() object {
-	model := s.modelFamily()
-	opts := object{"response_format": object{"type": "json_object"}}
-	host := s.providerHost()
-	switch host {
-	case "api.anthropic.com":
-		return nil // Claude 的 Chat Completions 兼容接口不支持 json_object。
-	case "api.deepseek.com", "api.moonshot.cn", "api.moonshot.ai", "ai.muzimu.cn":
-		if strings.HasPrefix(model, "deepseek-") || model == "kimi-k2.5" || model == "kimi-k2.6" {
-			opts["thinking"] = object{"type": "disabled"}
-		} else if strings.HasPrefix(model, "kimi-k3") || (host == "ai.muzimu.cn" && model == "glm-5.4") {
-			opts["reasoning_effort"] = "low"
-		}
-	case "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com":
-		if strings.HasPrefix(model, "qwq-") || (strings.HasPrefix(model, "qwen3-") && strings.Contains(model, "-thinking")) {
-			return nil
-		}
-		// 仅对要求非思考模式的系列设置开关，部分新版模型只允许开启思考。
-		if strings.Contains(model, "instruct") || strings.Contains(model, "coder") {
-			return opts
-		}
-		if slices.Contains([]string{"glm-5", "glm-5.1", "glm-5.2"}, strings.TrimPrefix(model, "zhipu/")) {
-			opts["enable_thinking"] = false
-		}
-		for _, prefix := range []string{"qwen3-", "qwen3.5-", "qwen3.6-", "qwen-plus", "qwen-flash", "qwen-turbo"} {
-			if strings.HasPrefix(model, prefix) {
-				opts["enable_thinking"] = false
-				break
-			}
-		}
+	model, host := s.modelFamily(), s.providerHost()
+	if host == "api.anthropic.com" || dashscopeThinkingModel(host, model) {
+		return nil // Claude 的 Chat Completions 兼容接口不支持 json_object；部分思考模型不接受开关参数。
 	}
+	opts := object{"response_format": object{"type": "json_object"}}
+	maps.Copy(opts, s.completionExtras())
 	return opts
 }
 
-func (m gatewayModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	payload := m.completionPayload(msgs, false, opts...)
+// 所有生成请求（含 JSON 重试与降级）统一携带 provider 级推理开关。
+func (m gatewayModel) payload(msgs []*schema.Message, stream bool, opts ...model.Option) object {
+	payload := m.completionPayload(msgs, stream, opts...)
+	maps.Copy(payload, m.completionExtras())
 	maps.Copy(payload, m.extra)
+	return payload
+}
+
+func (m gatewayModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	payload := m.payload(msgs, false, opts...)
 	body, status, err := m.requestRaw(ctx, "/chat/completions", payload)
 	if err != nil {
 		return nil, err
@@ -711,8 +733,7 @@ func (m gatewayModel) Generate(ctx context.Context, msgs []*schema.Message, opts
 }
 
 func (m gatewayModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	payload := m.completionPayload(msgs, true, opts...)
-	maps.Copy(payload, m.completionExtras())
+	payload := m.payload(msgs, true, opts...)
 	body, err := m.request(ctx, "/chat/completions", payload)
 	if err != nil {
 		return nil, err

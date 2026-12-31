@@ -448,7 +448,7 @@ func TestIntentProviders(t *testing.T) {
 		{magpie, "moonshot-cn/kimi-k2.7-code-highspeed", magpie + "/v1", standard},
 		{magpie, "auto/kimi-k3.1-pro-highspeed", magpie + "/v1", low},
 		{magpie, "antmaas/glm-5.4", magpie + "/v1", low},
-		{magpie, "antmaas/deepseek-flash", magpie + "/v1", disabled},
+		{magpie, "antmaas/deepseek-flash", magpie + "/v1", `{"reasoning_effort":"none","response_format":{"type":"json_object"},"thinking":{"type":"disabled"}}`},
 		{"https://api.deepseek.com", "deepseek-v4-flash", "https://api.deepseek.com/v1", `{"response_format":{"type":"json_object"},"thinking":{"type":"disabled"}}`},
 		{"https://api.moonshot.cn/v1/", "kimi-k2.5", "https://api.moonshot.cn/v1", `{"response_format":{"type":"json_object"},"thinking":{"type":"disabled"}}`},
 		{"https://api.moonshot.ai", "kimi-k3", "https://api.moonshot.ai/v1", `{"reasoning_effort":"low","response_format":{"type":"json_object"}}`},
@@ -486,6 +486,40 @@ func TestCompletionDisablesRelayReasoning(t *testing.T) {
 		_, ok := got["reasoning_effort"]
 		if ok != tt.want {
 			t.Errorf("%s %s: reasoning_effort present=%v, want %v", tt.url, tt.model, ok, tt.want)
+		}
+	}
+}
+
+func TestAllRequestsDisableReasoning(t *testing.T) {
+	s := settings{URL: "https://ai.muzimu.cn", Model: "deepseek-flash"}
+	models := s.chatModels()
+	for name, payload := range map[string]object{
+		"json":   models.json.(gatewayModel).payload(nil, false),
+		"plain":  models.plain.(gatewayModel).payload(nil, false),
+		"stream": models.plain.(gatewayModel).payload(nil, true),
+	} {
+		if payload["reasoning_effort"] != "none" || encode(payload["thinking"]) != `{"type":"disabled"}` {
+			t.Fatalf("%s payload=%v", name, payload)
+		}
+	}
+	kimi := settings{URL: "https://api.moonshot.cn/v1", Model: "kimi-k2.5"}
+	for name, payload := range map[string]object{
+		"json":   kimi.chatModels().json.(gatewayModel).payload(nil, false),
+		"plain":  kimi.chatModels().plain.(gatewayModel).payload(nil, false),
+		"stream": kimi.chatModels().plain.(gatewayModel).payload(nil, true),
+	} {
+		if encode(payload["thinking"]) != `{"type":"disabled"}` {
+			t.Fatalf("%s kimi payload=%v", name, payload)
+		}
+	}
+	other := settings{URL: "https://gateway.example/api", Model: "deepseek/deepseek-v4-flash"}
+	for name, payload := range map[string]object{
+		"json":   other.chatModels().json.(gatewayModel).payload(nil, false),
+		"plain":  other.chatModels().plain.(gatewayModel).payload(nil, false),
+		"stream": other.chatModels().plain.(gatewayModel).payload(nil, true),
+	} {
+		if payload["thinking"] != nil || payload["reasoning_effort"] != nil {
+			t.Fatalf("%s unknown provider payload=%v", name, payload)
 		}
 	}
 }

@@ -816,8 +816,7 @@ function normalizeVenueText(text: string) {
   return text.toLowerCase().replaceAll('（', '(').replaceAll('）', ')').replaceAll(' ', '')
 }
 
-// 与平台端 intentJSONOptions 保持一致，第三方网关只探测标准 JSON Mode。
-function intentJSONOptions(config: LocalAI) {
+function localTarget(config: LocalAI) {
   let hostname
   try {
     hostname = new URL(config.url).hostname
@@ -827,21 +826,38 @@ function intentJSONOptions(config: LocalAI) {
   // Magpie 的渠道前缀只用于路由，请求保留原始 ID。
   const id = config.model.toLowerCase()
   const model = hostname === 'ai.muzimu.cn' ? id.replace(/^[^/]+\//, '') : id
-  const options: Record<string, unknown> = { response_format: { type: 'json_object' } }
-  if (hostname === 'api.anthropic.com') return null
+  return { hostname, model }
+}
+
+function dashscopeThinkingModel(hostname: string, model: string) {
+  return dashScopeHosts.has(hostname) && (model.startsWith('qwq-') || (model.startsWith('qwen3-') && model.includes('-thinking')))
+}
+
+// 与平台端 completionExtras 保持一致，所有本地模型请求统一关闭推理。
+function thinkingOptions(config: LocalAI) {
+  const { hostname, model } = localTarget(config)
+  const options: Record<string, unknown> = {}
   if (['api.deepseek.com', 'api.moonshot.cn', 'api.moonshot.ai', 'ai.muzimu.cn'].includes(hostname)) {
     if (model.startsWith('deepseek-') || model === 'kimi-k2.5' || model === 'kimi-k2.6') {
       options.thinking = { type: 'disabled' }
+      if (hostname === 'ai.muzimu.cn' && model.startsWith('deepseek-')) options.reasoning_effort = 'none'
     } else if (model.startsWith('kimi-k3') || (hostname === 'ai.muzimu.cn' && model === 'glm-5.4')) {
       options.reasoning_effort = 'low'
     }
   } else if (dashScopeHosts.has(hostname)) {
-    if (model.startsWith('qwq-') || (model.startsWith('qwen3-') && model.includes('-thinking'))) return null
+    if (dashscopeThinkingModel(hostname, model)) return options
     const qwen = /^(qwen3(\.[56])?-|qwen-(plus|flash|turbo))/.test(model) && !/instruct|coder/.test(model)
     const glm = /^(zhipu\/)?glm-5(\.[12])?$/.test(model)
     if (qwen || glm) options.enable_thinking = false
   }
   return options
+}
+
+// 与平台端 intentJSONOptions 保持一致，第三方网关只探测标准 JSON Mode。
+function intentJSONOptions(config: LocalAI) {
+  const { hostname, model } = localTarget(config)
+  if (hostname === 'api.anthropic.com' || dashscopeThinkingModel(hostname, model)) return null
+  return { response_format: { type: 'json_object' }, ...thinkingOptions(config) }
 }
 
 async function readLocalIntent(response: Response): Promise<IntentPatch> {
@@ -862,7 +878,7 @@ async function readLocalIntent(response: Response): Promise<IntentPatch> {
 }
 
 async function localIntent(config: LocalAI, messages: { role: string; content: string }[], signal?: AbortSignal) {
-  const base = { model: config.model, messages, stream: false, max_tokens: 1200 }
+  const base = { model: config.model, messages, stream: false, max_tokens: 1200, ...thinkingOptions(config) }
   const options = intentJSONOptions(config)
   if (options) {
     let response
@@ -974,6 +990,7 @@ export async function streamLocalChat(
       ],
       stream: true,
       max_tokens: 1400,
+      ...thinkingOptions(config),
     }, signal)
     const type = response.headers.get('content-type') || ''
     const checkFinish = (reason?: string, refusal?: string) => {
