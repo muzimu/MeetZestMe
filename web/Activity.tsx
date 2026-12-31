@@ -1337,6 +1337,7 @@ export default function Activity({
         setLocalHistory((previous) => [...previous, turn])
         try {
           savedChat = await syncLocalChat(eventId, turn)
+          if (savedChat) void loadFollowups(savedChat)
         } catch (error) {
           notify('对话同步失败，' + errorMessage(error), 'error')
         }
@@ -1345,7 +1346,6 @@ export default function Activity({
         if (streamError) throw new ApiError(streamError)
         if (!finished) throw new ApiError('选址连接中断，请稍后重试')
       }
-      if (savedChat) void loadFollowups(savedChat)
       await switching
       await fetchEvent(true)
       setLive(null)

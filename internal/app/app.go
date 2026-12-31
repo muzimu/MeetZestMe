@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -43,6 +44,8 @@ type app struct {
 	db   *gorm.DB
 	cfg  config
 	maps *mapClient
+	// 按对话合并进行中的推荐问题生成，避免刷新补生成与后台任务重复调用模型。
+	followupFlights sync.Map
 }
 
 func encode(v any) string {

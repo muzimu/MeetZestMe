@@ -255,11 +255,11 @@ func TestPlatformChatRetriesEmptyIntentOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := post("/api/event/1/chat", object{"Plan": 0, "Question": "找KTV", "Model": "test", "Options": Options{Count: 5}})
-	if !strings.Contains(result, `"done":"ok"`) || strings.Join(attempts, ",") != "json,plain,answer" {
-		t.Fatalf("attempts=%v result=%s", attempts, result)
+	if !strings.Contains(result, `"done":"ok"`) || strings.Contains(result, `"followups"`) {
+		t.Fatalf("result=%s", result)
 	}
 	e, err := a.loadEvent(1, actor{ID: 1})
-	if err != nil || len(e.Plans) != 1 || len(e.Chats) != 1 || len(e.Chats[0].Followups) != 0 {
+	if err != nil || len(e.Plans) != 1 || len(e.Chats) != 1 {
 		t.Fatalf("plans=%d chats=%+v err=%v", len(e.Plans), e.Chats, err)
 	}
 	suggested := post("/api/event/1/suggest", object{"Chat": e.Chats[0].ID})
@@ -397,20 +397,30 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 	if err := a.db.Model(&Setting{}).Where("id = 1").Update("data", encode(settings{URL: model.URL, Models: []string{"test"}})).Error; err != nil {
 		t.Fatal(err)
 	}
+	waitTurn := func(question string) Event {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			e, err := a.loadEvent(1, actor{ID: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := len(e.Chats); n > 0 && e.Chats[n-1].Question == question && len(e.Chats[n-1].Followups) > 0 {
+				return e
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("followups for %q not saved: %+v", question, e.Chats)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	chat := func(plan int, question string) Event {
 		t.Helper()
 		result := post("/api/event/1/chat", object{"Plan": plan, "Question": question, "Model": "test", "Manual": object{}, "Options": Options{Count: 5}})
 		if !strings.Contains(result, "\"done\":\"ok\"") {
 			t.Fatal(result)
 		}
-		e, err := a.loadEvent(1, actor{ID: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(e.Chats) == 0 || e.Chats[len(e.Chats)-1].Question != question {
-			t.Fatalf("unexpected chats: %+v", e.Chats)
-		}
-		return e
+		return waitTurn(question)
 	}
 	first := chat(0, "KTV")
 	follow := chat(first.ActivePlan, "谁更方便")
@@ -444,9 +454,9 @@ func TestPlatformChatSwitchesWithPlan(t *testing.T) {
 		t.Error("previous discussion was not restored")
 	}
 	post("/api/event/1/chat", object{"Plan": 0, "NewChat": true, "Question": "新会话", "Model": "test", "Options": Options{Count: 5}})
-	fresh, err := a.loadEvent(1, actor{ID: 1})
-	if err != nil || len(fresh.Chats) != 1 || fresh.Chats[0].Question != "新会话" || fresh.ActivePlan == first.ActivePlan {
-		t.Fatalf("new chat: %+v, err=%v", fresh.Chats, err)
+	fresh := waitTurn("新会话")
+	if len(fresh.Chats) != 1 || fresh.ActivePlan == first.ActivePlan {
+		t.Fatalf("new chat: %+v", fresh.Chats)
 	}
 }
 

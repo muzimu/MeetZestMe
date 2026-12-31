@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,9 +25,46 @@ func (a *app) suggestChat(r *http.Request, u actor) (any, error) {
 	if in.Chat <= 0 || a.db.Where("id = ? AND event = ? AND uid = ?", in.Chat, eventID, u.ID).First(&chat).Error != nil {
 		return nil, bad("对话不存在或已删除")
 	}
+	questions, err := a.generateFollowups(r.Context(), e, chat, u)
+	if err != nil {
+		return nil, err
+	}
+	if questions == nil {
+		questions = []string{}
+	}
+	return object{"followups": questions}, nil
+}
+
+type followupFlight struct {
+	done      chan struct{}
+	questions []string
+	err       error
+}
+
+func (a *app) generateFollowups(ctx context.Context, e Event, chat ChatLog, u actor) ([]string, error) {
+	flight := &followupFlight{done: make(chan struct{})}
+	if existing, loaded := a.followupFlights.LoadOrStore(chat.ID, flight); loaded {
+		flight = existing.(*followupFlight)
+		select {
+		case <-flight.done:
+			return flight.questions, flight.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	defer func() {
+		close(flight.done)
+		a.followupFlights.Delete(chat.ID)
+	}()
+	flight.questions, flight.err = a.runFollowups(ctx, e, chat, u)
+	return flight.questions, flight.err
+}
+
+func (a *app) runFollowups(ctx context.Context, e Event, chat ChatLog, u actor) ([]string, error) {
+	eventID := e.ID
 	var cached []string
 	if json.Unmarshal([]byte(chat.Followups), &cached) == nil && len(cached) > 0 {
-		return object{"followups": cached}, nil
+		return cached, nil
 	}
 	plan, err := findEventPlan(a.db, eventID, chat.Plan)
 	if err != nil {
@@ -48,7 +86,7 @@ func (a *app) suggestChat(r *http.Request, u actor) (any, error) {
 		candidates = recommendationVenues(&result)
 	}
 	if len(candidates) == 0 {
-		return object{"followups": []string{}}, nil
+		return nil, nil
 	}
 	var history []ChatLog
 	if err := a.db.Where("event = ? AND plan = ? AND id <> ? AND answer <> ''", eventID, chat.Plan, chat.ID).Order("id").Find(&history).Error; err != nil {
@@ -72,14 +110,14 @@ func (a *app) suggestChat(r *http.Request, u actor) (any, error) {
 		return nil, err
 	}
 	s.Model = s.suggestModel()
-	questions, err := s.chatModels().suggest(r.Context(), e, input, candidates)
+	questions, err := s.chatModels().suggest(ctx, e, input, candidates)
 	if err != nil {
 		return nil, err
 	}
 	if err := a.saveFollowups(eventID, chat.ID, questions); err != nil {
 		return nil, err
 	}
-	return object{"followups": questions}, nil
+	return questions, nil
 }
 
 func (a *app) saveFollowups(eventID, chatID int, questions []string) error {
